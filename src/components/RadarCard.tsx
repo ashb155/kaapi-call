@@ -5,6 +5,7 @@ import {
   Bell,
   Check,
   Clock,
+  Ear,
   MessageCircle,
   Phone,
   PhoneMissed,
@@ -16,11 +17,12 @@ import {
 import { playAudioUrl } from "@/lib/audio";
 import { COUNTRIES, normalisePhone } from "@/lib/countries";
 import { LANGUAGES } from "@/lib/languages";
-import type { RadarCard as Card } from "@/lib/radar";
+import { oneAtATime } from "@/lib/drafts";
+import type { NoteReason as Note, RadarCard as Card } from "@/lib/radar";
 import type { CallLogEntry, CallReminder, FamilyMember, SupportedLang, VoiceNote } from "@/lib/types";
 
 export const BUTTON =
-  "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold disabled:opacity-60";
+  "inline-flex min-h-11 min-w-0 max-w-full items-center justify-center gap-2 rounded-xl px-3 py-1.5 text-center text-sm font-semibold wrap-anywhere disabled:opacity-60 [&>svg]:shrink-0";
 export const QUIET = `${BUTTON} border border-[#CDBBA2] bg-[#FAF5EC] text-[#4E3F33]`;
 
 /** In this phone's own time zone. */
@@ -108,6 +110,7 @@ const SAGE = "bg-[#2F6B55]/12 text-[#225241]";
 function badgeFor(card: Card): { label: string; Icon: typeof Bell; style: string } {
   if (card.callNow) return { label: "Call now", Icon: TriangleAlert, style: "bg-[#9F3E1E] text-white" };
   if (card.group === "worry") return { label: "Ask about this", Icon: MessageCircle, style: TERRACOTTA };
+  if (card.listening) return { label: "Listening", Icon: Ear, style: TERRACOTTA };
   if (card.unread) return { label: "Not read yet", Icon: Volume2, style: TERRACOTTA };
   if (card.group === "wants_call") {
     return { label: card.quote ? "Wants a call" : "New note", Icon: MessageCircle, style: TERRACOTTA };
@@ -117,27 +120,59 @@ function badgeFor(card: Card): { label: string; Icon: typeof Bell; style: string
   return { label: "All good", Icon: Check, style: SAGE };
 }
 
-function reasonFor(card: Card, member: FamilyMember, note?: VoiceNote, followUp?: CallReminder): string {
-  const name = firstName(member);
-  if (card.unread) return `We couldn't read ${name}'s note.${note?.audioUrl ? " Please listen to it." : ""}`;
-  if (card.noteId) {
-    const why =
-      card.group !== "worry"
-        ? card.quote && `This sounds like ${name} would like a call.`
-        : card.callNow
-          ? `${name} said something that may be a worry now.`
-          : `${name} mentioned a worry that sounds over.`;
-    const noQuote = `We couldn't pick out one sentence. ${note?.audioUrl ? "Please listen to the note." : "Here is the whole note."}`;
-    return [why, !card.quote && noQuote].filter(Boolean).join(" ");
-  }
-  if (card.group === "follow_up") return followUp ? followUp.title : `A reminder about ${name} is due.`;
+/** Why this note asks for a call. */
+function noteReason(reason: Note, name: string, note?: VoiceNote): string {
+  if (reason.listening) return `Listening to ${name}'s new note.`;
+  if (reason.unread) return `We couldn't read ${name}'s note.${note?.audioUrl ? " Please listen to it." : ""}`;
+  const why =
+    reason.group !== "worry"
+      ? reason.quote && `This sounds like ${name} would like a call.`
+      : reason.callNow
+        ? `${name} said something that may be a worry now.`
+        : `${name} mentioned a worry that sounds over.`;
+  const noQuote = `We couldn't pick out one sentence. ${note?.audioUrl ? "Please listen to the note." : "Here is the whole note."}`;
+  return [why, !reason.quote && noQuote].filter(Boolean).join(" ");
+}
+
+function reasonFor(card: Card, member: FamilyMember, followUp?: CallReminder): string {
+  if (card.group === "follow_up") return followUp ? followUp.title : `A reminder about ${firstName(member)} is due.`;
   const goal = member.targetEveryDays === 1 ? "every day" : `every ${member.targetEveryDays} days`;
   return card.group === "overdue" ? `It's time for a call. Your goal is ${goal}.` : `Your goal is ${goal}.`;
 }
 
+/** Whose recap a follow-up came from. Undefined for a reminder that isn't from one. */
+export function recapSource(reminder: CallReminder | undefined, meId: string, members: FamilyMember[]): string | undefined {
+  if (reminder?.source !== "recap") return undefined;
+  if (reminder.callerId === meId) return "from your recap";
+  const caller = members.find((m) => m.id === reminder.callerId);
+  return caller ? `from ${firstName(caller)}'s recap` : "from a call recap";
+}
+
+/** A note whose words must be seen before calling, because "We spoke" clears it. The rest can be a count. */
+const needsShowing = (r: Note) => r.group === "worry" || r.unread || r.listening || !r.quote;
+
+/** What else is waiting, said above the Call button. Null when there is only one note. */
+function moreWords(card: Card): string | null {
+  if (!card.noteId || card.more.length === 0) return null;
+  const all: Note[] = [{ ...card, noteId: card.noteId }, ...card.more];
+  const count = (n: number, one: string, many: string) => n > 0 && `${n} ${n === 1 ? one : many}`;
+  const worries = all.filter((r) => r.group === "worry").length;
+  const unread = all.filter((r) => r.unread).length;
+  const listening = all.filter((r) => r.listening).length;
+  const rest = all.length - worries - unread - listening;
+  const other = rest < all.length ? "other " : "";
+  const words = [
+    count(worries, "worry", "worries"),
+    count(unread, "note we couldn't read", "notes we couldn't read"),
+    count(listening, "note being read", "notes being read"),
+    count(rest, `${other}note`, `${other}notes`),
+  ].filter(Boolean);
+  return `${words.join(", ")}${card.daysSinceCall === null ? "" : " since the last call"}. More below.`;
+}
+
 /** What was said in the reader's language, or in English. Null when there is no real translation to show. */
-function translationFor(card: Card, note: VoiceNote, lang: SupportedLang): { label: string; text: string } | null {
-  const isWholeNote = !card.quote || card.quote === note.originalTranscript.trim();
+function translationFor(reason: Note, note: VoiceNote, lang: SupportedLang): { label: string; text: string } | null {
+  const isWholeNote = !reason.quote || reason.quote === note.originalTranscript.trim();
   for (const to of [lang, "en-IN" as const]) {
     if (to === note.language) return null; // they can read the original
     const quote = isWholeNote ? undefined : note.quoteTranslations?.[to];
@@ -148,106 +183,24 @@ function translationFor(card: Card, note: VoiceNote, lang: SupportedLang): { lab
   return { label: "", text: "" };
 }
 
-interface RadarCardProps {
-  card: Card;
-  member: FamilyMember;
+interface NoteWordsProps {
+  reason: Note;
   note?: VoiceNote;
-  followUp?: CallReminder;
-  missedAt?: string; // when someone last tried, if nobody has got through since
-  isSample: boolean;
+  name: string;
   displayLang: SupportedLang;
   seniorMode: boolean;
-  onLog: (outcome: CallLogEntry["outcome"]) => Promise<void>;
   onRetryNote: (noteId: string) => void;
-  onEditFamily: () => void;
 }
 
-/** One person on Radar: why they need a call, in their own words, and the button to call them. */
-export function RadarCard({
-  card,
-  member,
-  note,
-  followUp,
-  missedAt,
-  isSample,
-  displayLang,
-  seniorMode,
-  onLog,
-  onRetryNote,
-  onEditFamily,
-}: RadarCardProps) {
-  const [asking, setAsking] = useState(false); // did they call? then how did it go?
-  const [sampleNotice, setSampleNotice] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const busy = useRef(false); // two quick taps can both arrive before the buttons are drawn as disabled
-
-  const name = firstName(member);
-  const badge = badgeFor(card);
-  const words = card.quote ?? (note?.status === "ready" ? note.originalTranscript.trim() : "");
-  const translation = note && words ? translationFor(card, note, displayLang) : null;
+/** One note on the card: why it matters, its own words, where they came from, and the recording. */
+function NoteWords({ reason, note, name, displayLang, seniorMode, onRetryNote }: NoteWordsProps) {
+  const words = reason.quote ?? (note?.status === "ready" ? note.originalTranscript.trim() : "");
+  const translation = note && words ? translationFor(reason, note, displayLang) : null;
   const language = note ? languageName(note.language) : "";
-  const emergency = card.callNow ? COUNTRIES.find((c) => c.code === member.country) : undefined;
-  const number = normalisePhone(member.phone, member.country ?? "");
   const small = seniorMode ? "text-base" : "text-sm";
-  const callButton = `${BUTTON} min-h-12 w-full text-base text-white ${card.callNow ? "bg-[#9F3E1E]" : "bg-[#2F6B55]"}`;
-  const callLabel = (
-    <>
-      <Phone className="h-4 w-4" />
-      {card.callNow ? `Call now: ${name}` : `Call ${name}`}
-    </>
-  );
-
-  async function log(outcome: CallLogEntry["outcome"]) {
-    if (busy.current) return;
-    busy.current = true;
-    setSaving(true);
-    setError(null);
-    try {
-      await onLog(outcome);
-      setAsking(false);
-      setSampleNotice(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "That wasn't saved. Please try again.");
-    } finally {
-      busy.current = false;
-      setSaving(false);
-    }
-  }
-
   return (
-    <article
-      aria-label={`${member.name}: ${badge.label}`}
-      className={`space-y-2.5 rounded-3xl border bg-[#FFFBF4] p-4 shadow-sm ${
-        card.callNow ? "border-[#9F3E1E]" : "border-[#E8DCCA]"
-      }`}
-    >
-      <div className="flex items-start gap-3">
-        <div
-          aria-hidden
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-sm font-bold text-white"
-          style={{ backgroundColor: member.accentColor }}
-        >
-          {member.avatarInitials}
-        </div>
-        <div className="min-w-0 flex-1">
-          <h3 className={`break-words font-semibold text-[#231A14] ${seniorMode ? "text-xl" : "text-base"}`}>
-            {member.name}
-          </h3>
-          <p className="text-xs text-[#6E5B4B]">
-            {isSample && <strong className="text-[#6B4212]">Sample · </strong>}
-            {card.daysSinceCall === null ? "No call saved yet" : `Last call: ${daysWords(card.daysSinceCall)} ago`}
-          </p>
-        </div>
-        <span
-          className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${badge.style}`}
-        >
-          <badge.Icon className="h-3.5 w-3.5" />
-          {badge.label}
-        </span>
-      </div>
-
-      <p className={`break-words text-[#4E3F33] ${small}`}>{reasonFor(card, member, note, followUp)}</p>
+    <div className="space-y-2.5">
+      <p className={`break-words text-[#4E3F33] ${small}`}>{noteReason(reason, name, note)}</p>
 
       {words && (
         <blockquote className="border-l-4 border-[#D99429] pl-3">
@@ -274,18 +227,132 @@ export function RadarCard({
 
       {note && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="min-w-0 flex-1 basis-36 text-xs text-[#6E5B4B]">
+          <p className="min-w-0 flex-1 basis-36 break-words text-xs text-[#6E5B4B]">
             From {name}&apos;s {note.sourceMode === "demo" ? "sample note" : note.audioUrl ? "voice note" : "typed note"}
             {language && ` in ${language}`}, {whenWords(note.createdAt)}
             {note.sourceMode === "demo" && ". It has no recording."}
           </p>
           {note.audioUrl && <Listen url={note.audioUrl} label={`Listen to ${name}`} />}
-          {card.unread && (
+          {reason.unread && (
             <button type="button" onClick={() => onRetryNote(note.id)} className={QUIET}>
               Try again
             </button>
           )}
         </div>
+      )}
+    </div>
+  );
+}
+
+interface RadarCardProps {
+  card: Card;
+  member: FamilyMember;
+  notes: VoiceNote[]; // the family's
+  followUp?: CallReminder;
+  followUpFrom?: string; // from recapSource
+  missedAt?: string; // when someone last tried, if nobody has got through since
+  isSample: boolean;
+  displayLang: SupportedLang;
+  seniorMode: boolean;
+  onLog: (outcome: CallLogEntry["outcome"]) => Promise<void>;
+  onRetryNote: (noteId: string) => void;
+  onEditFamily: () => void;
+}
+
+/** One person on Radar: why they need a call, in their own words, and the button to call them. */
+export function RadarCard({
+  card,
+  member,
+  notes,
+  followUp,
+  followUpFrom,
+  missedAt,
+  isSample,
+  displayLang,
+  seniorMode,
+  onLog,
+  onRetryNote,
+  onEditFamily,
+}: RadarCardProps) {
+  const [asking, setAsking] = useState(false); // did they call? then how did it go?
+  const [sampleNotice, setSampleNotice] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [guard] = useState(oneAtATime);
+
+  const name = firstName(member);
+  const badge = badgeFor(card);
+  const noteWith = (id: string) => notes.find((n) => n.id === id);
+  const shown = card.more.filter(needsShowing);
+  const uncounted = card.more.length - shown.length;
+  const waiting = moreWords(card);
+  const wordsProps = { name, displayLang, seniorMode, onRetryNote };
+  const emergency = card.callNow ? COUNTRIES.find((c) => c.code === member.country) : undefined;
+  const number = normalisePhone(member.phone, member.country ?? "");
+  const small = seniorMode ? "text-base" : "text-sm";
+  const callButton = `${BUTTON} min-h-12 w-full text-base text-white ${card.callNow ? "bg-[#9F3E1E]" : "bg-[#2F6B55]"}`;
+  const callLabel = (
+    <>
+      <Phone className="h-4 w-4" />
+      {card.callNow ? `Call now: ${name}` : `Call ${name}`}
+    </>
+  );
+
+  const log = (outcome: CallLogEntry["outcome"]) => guard(async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await onLog(outcome);
+      setAsking(false);
+      setSampleNotice(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That wasn't saved. Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  });
+
+  return (
+    <article
+      aria-label={`${member.name}: ${badge.label}`}
+      className={`space-y-2.5 rounded-3xl border bg-[#FFFBF4] p-4 shadow-sm ${
+        card.callNow ? "border-[#9F3E1E]" : "border-[#E8DCCA]"
+      }`}
+    >
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+        <div
+          aria-hidden
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-sm font-bold text-white"
+          style={{ backgroundColor: member.accentColor }}
+        >
+          {member.avatarInitials}
+        </div>
+        <div className="min-w-0 flex-1 basis-24">
+          <h3 className={`break-words font-semibold text-[#231A14] ${seniorMode ? "text-xl" : "text-base"}`}>
+            {member.name}
+          </h3>
+          <p className="text-xs text-[#6E5B4B]">
+            {isSample && <strong className="text-[#6B4212]">Sample · </strong>}
+            {card.daysSinceCall === null ? "No call saved yet" : `Last call: ${daysWords(card.daysSinceCall)} ago`}
+          </p>
+        </div>
+        <span
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${badge.style}`}
+        >
+          <badge.Icon className="h-3.5 w-3.5" />
+          {badge.label}
+        </span>
+      </div>
+
+      {card.noteId ? (
+        <NoteWords reason={{ ...card, noteId: card.noteId }} note={noteWith(card.noteId)} {...wordsProps} />
+      ) : (
+        <p className={`break-words text-[#4E3F33] ${small}`}>
+          {reasonFor(card, member, followUp)}
+          {followUpFrom && (
+            <span className="block text-xs text-[#6E5B4B]">{followUpFrom.replace("from", "From")}</span>
+          )}
+        </p>
       )}
 
       {card.group === "worry" && (
@@ -298,6 +365,8 @@ export function RadarCard({
           This app can miss things.
         </p>
       )}
+
+      {waiting && <p className={`font-semibold text-[#8A3416] ${small}`}>{waiting}</p>}
 
       {missedAt && (
         <p className="flex items-center gap-1.5 text-xs font-semibold text-[#6B4212]">
@@ -347,7 +416,7 @@ export function RadarCard({
       )}
 
       {asking && (
-        <div role="group" aria-label={`How did the call with ${name} go?`} className="grid grid-cols-3 gap-2">
+        <div role="group" aria-label={`How did the call with ${name} go?`} className="flex flex-wrap gap-2 *:flex-1">
           <button
             type="button"
             disabled={saving}
@@ -377,6 +446,23 @@ export function RadarCard({
         <p role="alert" className="text-sm font-semibold text-[#8A3416]">
           {error}
         </p>
+      )}
+
+      {card.more.length > 0 && (
+        <ul aria-label={`More from ${name}`} className="space-y-3">
+          {shown.map((reason) => (
+            <li key={reason.noteId} className="border-t border-[#E8DCCA] pt-3">
+              <NoteWords reason={reason} note={noteWith(reason.noteId)} {...wordsProps} />
+            </li>
+          ))}
+          {uncounted > 0 && (
+            <li className={`border-t border-[#E8DCCA] pt-3 text-[#4E3F33] ${small}`}>
+              {uncounted === 1
+                ? `1 more note sounds like ${name} would like a call.`
+                : `${uncounted} more notes sound like ${name} would like a call.`}
+            </li>
+          )}
+        </ul>
       )}
     </article>
   );

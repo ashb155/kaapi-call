@@ -29,7 +29,9 @@ export const POST = privateRoute({ body: "form" }, async ({ session, body: form 
       );
     }
 
-    const { recap, done } = await receiveRecap(session.familyId, callId, {
+    const sentId = String(form.get("id") || "");
+    const { recap, done } = await receiveRecap(session.familyId, session.memberId, callId, {
+      id: /^[0-9a-f]{32}$/.test(sentId) ? sentId : undefined,
       audio,
       filename: audio instanceof File ? audio.name : "recap.webm",
       typedText,

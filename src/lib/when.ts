@@ -49,10 +49,42 @@ function offset(utc: number, timeZone: string): number {
  */
 export function eveningFor(timeZone: string, daysAhead: number, now: Date): Date {
   const today = wallClock(now, timeZone);
-  const wall = Date.UTC(today.year, today.month - 1, today.day + daysAhead, 18, 30);
+  return atWall(Date.UTC(today.year, today.month - 1, today.day + daysAhead, 18, 30), timeZone);
+}
+
+/** The instant when the zone's clock shows `wall`, which is written as if it were UTC. */
+function atWall(wall: number, timeZone: string): Date {
   // The second pass corrects for a clock change between the guess and the real time.
   const guess = wall - offset(wall, timeZone);
   return new Date(wall - offset(guess, timeZone));
+}
+
+const DAY_MS = 86_400_000;
+
+/**
+ * Something that is due every `days` days: when it was last due, and when it is due next. The next one is
+ * always after both `now` and `due`. It keeps its clock time where the person is, if we know where that is.
+ * Worked out with arithmetic, never a loop, because `due` can be any date at all.
+ */
+export function repeatsAround(due: Date, days: 1 | 7, now: Date, timeZone?: string): [last: Date, next: Date] {
+  const start = due.getTime();
+  const every = days * DAY_MS;
+  let at = (n: number) => new Date(start + n * every);
+  const ahead = isTimeZone(timeZone) ? offset(start, timeZone) : NaN;
+  // Before the year 100 the calendar arithmetic is wrong, and so is this
+  if (Math.abs(ahead) <= DAY_MS) at = (n) => (n === 0 ? due : atWall(start + ahead + n * every, timeZone!));
+
+  const late = Math.max(1, Math.floor((now.getTime() - start) / every));
+  // A clock change moves it by an hour, so the right one is this or one of the next two
+  const next = [late, late + 1, late + 2].find((n) => at(n) > now) ?? late + 2;
+  return [at(next - 1), at(next)];
+}
+
+/** A date someone chose for a reminder, or null if it can't be read or can't be meant. */
+export function reminderDate(value: unknown): Date | null {
+  const date = new Date(value as string);
+  const days = (date.getTime() - Date.now()) / DAY_MS;
+  return days >= -365 && days <= 3653 ? date : null;
 }
 
 export function isSameLocalDay(a: Date, b: Date, timeZone: string): boolean {

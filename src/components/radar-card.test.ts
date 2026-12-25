@@ -3,13 +3,13 @@ import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { RadarCard as Card } from "@/lib/radar";
-import type { FamilyMember, SupportedLang, VoiceNote } from "@/lib/types";
-import { RadarCard } from "./RadarCard";
+import type { CallReminder, FamilyMember, SupportedLang, VoiceNote } from "@/lib/types";
+import { RadarCard, recapSource } from "./RadarCard";
 
 const KANNADA = "ನನಗೆ ಎದೆ ನೋವು ಇದೆ.";
 const card = (over: Partial<Card> = {}): Card => ({
   memberId: "ajji", group: "worry", callNow: true, unread: false, noteId: "n", quote: KANNADA,
-  followUpId: null, daysSinceCall: 3, waitingSince: "2026-12-25T10:00:00.000Z", ...over,
+  followUpId: null, daysSinceCall: 3, waitingSince: "2026-12-25T10:00:00.000Z", listening: false, more: [], ...over,
 });
 const member = (over: Partial<FamilyMember> = {}): FamilyMember => ({
   id: "ajji", name: "Ajji Rao", relation: "Grandmother", city: "Leeds", phone: "+447700900123", preferredLang: "kn-IN",
@@ -22,14 +22,14 @@ const note = (over: Partial<VoiceNote> = {}): VoiceNote => ({
   audioUrl: "/api/media/notes/a.webm", sourceMode: "live", status: "ready", ...over,
 });
 const none = () => {};
-function show(props: { card?: Card; member?: FamilyMember; note?: VoiceNote; isSample?: boolean; displayLang?: SupportedLang } = {}) {
+function show({ note: only, notes, ...props }: { card?: Card; member?: FamilyMember; note?: VoiceNote; notes?: VoiceNote[]; followUp?: CallReminder; followUpFrom?: string; isSample?: boolean; displayLang?: SupportedLang } = {}) {
   const html = renderToStaticMarkup(
     createElement(RadarCard, {
-      card: card(), member: member(), note: note(), isSample: false, displayLang: "en-IN" as const, seniorMode: false,
+      card: card(), member: member(), notes: notes ?? [only ?? note()], isSample: false, displayLang: "en-IN" as const, seniorMode: false,
       onLog: async () => {}, onRetryNote: none, onEditFamily: none, ...props,
     })
   );
-  return { html, text: html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ") };
+  return { html, text: html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ") };
 }
 
 test("a worry now: her words, the labelled translation, where it came from, and Call now with her country's number", () => {
@@ -92,4 +92,52 @@ test("less than 24 hours is never called today", () => {
   assert.match(text, /Last call: less than a day ago/);
   assert.doesNotMatch(text, /today/i);
   assert.match(show({ card: card({ daysSinceCall: null }) }).text, /No call saved yet/);
+});
+
+test("another worry is on the card with its own words and recording, and the count is above Call", () => {
+  const more = [
+    { noteId: "fell", group: "worry", callNow: true, unread: false, listening: false, quote: "I fell in the bathroom." },
+    { noteId: "past", group: "worry", callNow: false, unread: false, listening: false, quote: "I had a fever." },
+    { noteId: "bad", group: "wants_call", callNow: false, unread: true, listening: false, quote: null },
+    { noteId: "unsure", group: "wants_call", callNow: false, unread: false, listening: false, quote: null },
+    { noteId: "w1", group: "wants_call", callNow: false, unread: false, listening: false, quote: "Call me." },
+    { noteId: "w2", group: "wants_call", callNow: false, unread: false, listening: false, quote: "Ring me." },
+  ] satisfies Card["more"];
+  const said = (id: string, text: string) => note({ id, language: "en-IN", originalTranscript: text, translations: {}, quoteTranslations: {}, audioUrl: `/api/media/notes/${id}.webm` });
+  const { html, text } = show({
+    card: card({ more }),
+    notes: [note(), said("fell", "I fell in the bathroom."), said("past", "I had a fever."), note({ id: "bad", status: "failed", originalTranscript: "" }), said("unsure", "The lamp is odd."), said("w1", "Call me."), said("w2", "Ring me.")],
+  });
+  assert.match(text, /3 worries, 1 note we couldn't read, 3 other notes since the last call. More below.*Call now: Ajji.*I fell in the bathroom.*I had a fever.*couldn't read.*The lamp is odd/);
+  assert.equal(html.split("Listen to Ajji").length - 1, 5); // the first note, and four more
+  assert.match(text, /2 more notes sound like Ajji would like a call/);
+  assert.doesNotMatch(text, /Ring me/);
+  assert.doesNotMatch(show().text, /since the last call|below/); // one note needs no count
+  const plain = show({ card: card({ group: "wants_call", callNow: false, more: [more[4]] }) }).text;
+  assert.match(plain, / 2 notes since the last call. More below/); // counting the one at the top, so not "other"
+});
+
+test("a note being read says so, keeps its recording, and is never all good", () => {
+  const { text } = show({
+    card: card({ group: "wants_call", callNow: false, quote: null, listening: true }),
+    note: note({ status: "processing", originalTranscript: "" }),
+  });
+  assert.match(text, /Listening to Ajji's new note/);
+  assert.match(text, /Listen to Ajji/);
+  assert.doesNotMatch(text, /All good|Try again|couldn't/);
+});
+
+test("a follow-up says whose recap it is from", () => {
+  const { text } = show({
+    card: card({ group: "follow_up", callNow: false, noteId: null, quote: null, followUpId: "r" }),
+    followUp: { id: "r", title: 'Ask about: "the doctor"' } as CallReminder, followUpFrom: "from Ravi's recap", notes: [],
+  });
+  assert.match(text, /Ask about: "the doctor" From Ravi's recap/i);
+  const reminder = { source: "recap", callerId: "ravi" } as CallReminder;
+  const family = [member({ id: "ravi", name: "Ravi K" })];
+  assert.equal(recapSource(reminder, "ravi", family), "from your recap");
+  assert.equal(recapSource(reminder, "asha", family), "from Ravi's recap");
+  assert.equal(recapSource({ ...reminder, callerId: "" }, "asha", family), "from a call recap");
+  assert.equal(recapSource(reminder, "asha", []), "from a call recap");
+  assert.equal(recapSource({ ...reminder, source: "manual" }, "asha", family), undefined);
 });

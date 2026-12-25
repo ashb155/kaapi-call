@@ -552,7 +552,7 @@ export function KaapiCallApp() {
       >
         {/* Top Bar */}
         <header className="sticky top-0 z-20 border-b border-[#E8DCCA] bg-[#FAF5EC]/92 px-4 pb-3 pt-4 backdrop-blur-md">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#C2522D] text-white shadow-sm">
                 <Radio className="h-4.5 w-4.5" />

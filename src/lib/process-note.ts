@@ -17,7 +17,7 @@ import { isSupportedLang } from "./languages";
 import { splitSentences } from "./radar";
 import { readNote } from "./read-note";
 import { chatCompletionJson, hasSarvamKey, transcribeAudio, translateText, type SttResult } from "./sarvam";
-import { resolveMediaUrl, saveUploadedMedia } from "./storage";
+import { deleteMediaByUrl, resolveMediaUrl, saveUploadedMedia } from "./storage";
 import type { CallRecap, MoodTag, SupportedLang, VoiceNote } from "./types";
 import { eveningFor, isTimeZone } from "./when";
 
@@ -183,17 +183,35 @@ async function translate(
   }
 }
 
-/** Saves a recap to disk and to the database, and only then starts reading it. `done` never rejects. */
+/**
+ * Saves a recap to disk and to the database, and only then starts reading it. `done` never rejects.
+ * `id` is made on the phone. If I already saved a recap with it, that one is returned and nothing is added.
+ */
 export async function receiveRecap(
   familyId: string,
+  callerId: string,
   callId: string,
-  input: { audio?: Blob; filename?: string; typedText: string }
-): Promise<{ recap: CallRecap; done: Promise<void> }> {
-  const recap = insertPendingRecap(familyId, callId, {
-    text: input.typedText,
-    audioUrl: input.audio && (await saveUploadedMedia("recaps", input.audio, input.filename)).url,
-  });
-  return { recap, done: processRecap(familyId, recap.id) };
+  input: { id?: string; audio?: Blob; filename?: string; typedText: string }
+): Promise<{ recap: Pick<CallRecap, "id" | "status">; done: Promise<void> }> {
+  const saved = () => {
+    const recap = input.id ? getRecap(familyId, input.id) : null;
+    return recap?.callerId === callerId ? { recap, done: Promise.resolve() } : null;
+  };
+  const before = saved();
+  if (before) return before;
+
+  const audioUrl = input.audio && (await saveUploadedMedia("recaps", input.audio, input.filename)).url;
+  let id = input.id ?? crypto.randomUUID();
+  if (!insertPendingRecap(familyId, callId, { id, text: input.typedText, audioUrl })) {
+    const meanwhile = saved(); // the same recap, sent twice at once
+    if (meanwhile) {
+      deleteMediaByUrl(audioUrl);
+      return meanwhile;
+    }
+    id = crypto.randomUUID(); // somebody else's id
+    insertPendingRecap(familyId, callId, { id, text: input.typedText, audioUrl });
+  }
+  return { recap: { id, status: "processing" }, done: processRecap(familyId, id) };
 }
 
 /** Reads a saved recap: 230 s at most. Never throws: a problem marks it failed and keeps the recording. */
@@ -201,7 +219,7 @@ export async function processRecap(familyId: string, recapId: string): Promise<v
   const recap = getRecap(familyId, recapId);
   if (recap?.status !== "processing") return;
   const settle = (result: Parameters<typeof settleRecap>[3]) =>
-    settleRecap(familyId, recapId, recap.processingStartedAt, result);
+    settleRecap(familyId, recapId, recap.triedAt, result);
   try {
     let words = recap.text;
     if (recap.audioUrl) {
@@ -224,6 +242,7 @@ export async function processRecap(familyId: string, recapId: string): Promise<v
         : new Date(said.getTime() + next.days * 86400000)
       ).toISOString(),
       source: "recap",
+      callerId: recap.callerId,
     });
   } catch (err) {
     console.error(`Recap ${recapId} could not be read:`, err instanceof Error ? err.name : err);

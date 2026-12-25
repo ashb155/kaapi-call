@@ -96,8 +96,8 @@ export async function transcribeAudio(
 }
 
 // The app calls a note interrupted after 5 minutes (300 s). Worst case for one note:
-// transcription 180 s (first request and batch job together) + chat 2 x 25 s
-// + translation 45 s (the languages run side by side) = 275 s.
+// transcription 180 s (first request and batch job together) + 105 s for the longest of the jobs
+// that follow it side by side = 285 s. process-note.ts adds them up.
 const TRANSCRIBE_LIMIT_MS = 180_000;
 const POLL_MS = 5000;
 

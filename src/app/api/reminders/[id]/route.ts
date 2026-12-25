@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { deleteReminder, getFullState, updateReminder } from "@/lib/db";
 import { privateRoute } from "@/lib/session";
 import type { CallReminder } from "@/lib/types";
+import { reminderDate } from "@/lib/when";
 
 export const PATCH = privateRoute({ body: "json" }, async ({ session, params: { id }, body: sent }) => {
   try {
@@ -13,9 +14,9 @@ export const PATCH = privateRoute({ body: "json" }, async ({ session, params: { 
 
     const moveTo =
       body.snoozeHours && body.snoozeHours > 0 ? Date.now() + body.snoozeHours * 3600 * 1000 : body.dueAt;
-    const due = moveTo ? new Date(moveTo) : undefined;
-    if (due && Number.isNaN(due.getTime())) {
-      return NextResponse.json({ error: "Pick a date and time first." }, { status: 400 });
+    const due = moveTo ? reminderDate(moveTo) : undefined;
+    if (due === null) {
+      return NextResponse.json({ error: "Pick a date and time from the last year to 10 years ahead." }, { status: 400 });
     }
 
     const updated = updateReminder(session.familyId, id, { status: body.status, dueAt: due?.toISOString() });

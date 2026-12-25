@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Mic, Square } from "lucide-react";
-import { fetchAs, holdAudio, useDraft, useGone, type UnsentRecording } from "@/lib/drafts";
+import { fetchAs, holdAudio, oneAtATime, sendId, sentOk, useDraft, useGone, type UnsentRecording } from "@/lib/drafts";
 import type { CallLogEntry, CallRecap, CallReminder, FamilyMember } from "@/lib/types";
 import { BUTTON, firstName, Listen, QUIET } from "./RadarCard";
 
@@ -12,6 +12,13 @@ const FAILED: Record<NonNullable<CallRecap["failReason"]>, string> = {
   service: "We couldn't read this. It is kept.",
   interrupted: "We couldn't read this. It is kept.",
 };
+
+/** The newest calls, and any older one whose recap still needs someone, or was read in the last hour. */
+export const callsToList = (calls: CallLogEntry[]) =>
+  calls.filter(
+    (c, i) =>
+      i < 5 || c.recaps.some((r) => r.status !== "ready" || Date.now() - Date.parse(r.triedAt) < 3600_000)
+  );
 
 /** What was said about one call, and how reading it went. */
 export function Recaps({
@@ -73,14 +80,16 @@ interface AfterCallProps {
 
 /** Shown once a call is logged, apart from the card, because the card may have gone by then. */
 export function AfterCall({ meId, call, member, onData, onClose, onNotSent }: AfterCallProps) {
-  const [text, setText] = useDraft(meId, `recap:${call.id}`);
+  const field = `recap:${call.id}`;
+  const [text, setText] = useDraft(meId, field);
   const [recording, setRecording] = useState(false);
   const [busy, setBusy] = useState(false);
   const [unsent, setUnsent] = useState<Blob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const panel = useRef<HTMLElement | null>(null);
-  const saving = useRef(false); // two quick taps can both arrive before the button is drawn as disabled
+  const [guard] = useState(oneAtATime);
+  const sentId = useRef<string | null>(null);
   const gone = useGone();
   const name = firstName(member);
 
@@ -97,18 +106,31 @@ export function AfterCall({ meId, call, member, onData, onClose, onNotSent }: Af
       durationSec: 0,
       text: text.trim(),
       recap: true,
+      sendId: sendId(meId, field, text.trim(), audioBlob),
     });
     setText("");
   };
   const [hold] = useState(() => holdAudio<Blob>((audio) => keep.current(audio)));
   useEffect(() => {
     hold.enter();
+    panel.current?.focus({ preventScroll: true }); // the button that was tapped may be gone
     panel.current?.scrollIntoView({ block: "center" });
     return () => {
       hold.leave();
       if (recorder.current?.state === "recording") recorder.current.stop();
     };
   }, [hold]);
+
+  // The answer to Save can be lost after the recap was saved. Once it shows up, there is nothing left to send.
+  const arrived = call.recaps.some((r) => r.id === sentId.current);
+  useEffect(() => {
+    if (!arrived) return;
+    hold.sent(true);
+    sentOk(meId, field);
+    setUnsent(null);
+    setError(null);
+    setText("");
+  }, [arrived]);
 
   async function record() {
     if (recording) {
@@ -144,10 +166,8 @@ export function AfterCall({ meId, call, member, onData, onClose, onNotSent }: Af
     }
   }
 
-  async function save() {
-    if (saving.current) return;
+  const save = () => guard(async () => {
     if (!text.trim() && !unsent) return setError("Record or type what you talked about first.");
-    saving.current = true;
     setBusy(true);
     setError(null);
     hold.sending();
@@ -156,12 +176,15 @@ export function AfterCall({ meId, call, member, onData, onClose, onNotSent }: Af
       const form = new FormData();
       form.append("memberId", call.memberId);
       form.append("callId", call.id);
+      sentId.current = sendId(meId, field, text.trim(), unsent);
+      form.append("id", sentId.current);
       if (text.trim()) form.append("text", text.trim());
       if (unsent) form.append("file", unsent, "recap.webm");
       const res = await fetchAs(meId, "/api/calls/recap", { method: "POST", body: form });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       saved = true;
+      sentOk(meId, field);
       setText("");
       setUnsent(null);
       onData(data);
@@ -171,12 +194,11 @@ export function AfterCall({ meId, call, member, onData, onClose, onNotSent }: Af
       );
     } finally {
       hold.sent(saved);
-      saving.current = false;
       setBusy(false);
     }
-  }
+  });
 
-  async function undo() {
+  const undo = () => guard(async () => {
     setBusy(true);
     setError(null);
     try {
@@ -189,15 +211,16 @@ export function AfterCall({ meId, call, member, onData, onClose, onNotSent }: Af
       setError("That didn't work. Please try again.");
       setBusy(false);
     }
-  }
+  });
 
   const spoke = call.outcome === "spoke";
   const hasRecap = call.recaps.length > 0;
   return (
     <section
       ref={panel}
+      tabIndex={-1}
       aria-label={`After the call with ${name}`}
-      className="space-y-2.5 rounded-3xl border border-[#2F6B55] bg-[#FFFBF4] p-4 shadow-sm"
+      className="space-y-2.5 rounded-3xl border border-[#2F6B55] bg-[#FFFBF4] p-4 shadow-sm focus:outline-none"
     >
       <div className="flex items-center justify-between gap-2">
         <p role="status" className="text-sm font-semibold text-[#225241]">
@@ -238,12 +261,12 @@ export function AfterCall({ meId, call, member, onData, onClose, onNotSent }: Af
           {unsent && !recording && !error && <p className="text-sm font-semibold text-[#225241]">Recording ready. Tap Save.</p>}
         </>
       )}
-      {error && (
+      {error && !hasRecap && (
         <p role="alert" className="text-sm font-semibold text-[#8A3416]">
           {error}
         </p>
       )}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         {spoke && !hasRecap && (
           <button
             type="button"

@@ -7,9 +7,9 @@ import { fetchAs, useDraft, type UnsentRecording } from "@/lib/drafts";
 import { downloadReminderIcs, formatReminderWhen } from "@/lib/reminders";
 import { canUse } from "@/lib/features";
 import { eveningFor, formatBoth, isTimeZone } from "@/lib/when";
-import { AfterCall, Recaps } from "./AfterCall";
+import { AfterCall, callsToList, Recaps } from "./AfterCall";
 import { AskFamilyBar } from "./AskFamilyBar";
-import { BUTTON, daysWords, firstName, QUIET, RadarCard, whenWords } from "./RadarCard";
+import { BUTTON, daysWords, firstName, QUIET, RadarCard, recapSource, whenWords } from "./RadarCard";
 import type { RadarCard as Card } from "@/lib/radar";
 import type { Session } from "@/lib/session";
 import type {
@@ -100,6 +100,8 @@ export function TodayTab({
   const openCall = callLogs.find((c) => c.id === openCallId);
   const spokenCalls = callLogs.filter((c) => c.outcome === "spoke" && c.id !== openCallId && memberMap.has(c.memberId));
   const needsCall = radar.some((card) => card.group !== "good");
+  // Mine, or one from someone who isn't on my Radar. Until it is read, nobody can say who needs a call.
+  const beingRead = notes.find((n) => n.status === "processing");
 
   // Evenings are the other person's. With no time zone we can't know one, so a time has to be picked.
   const myZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -222,7 +224,9 @@ export function TodayTab({
         ) : (
           !needsCall && (
             <p className="rounded-2xl border border-[#2F6B55]/40 bg-[#2F6B55]/10 px-3 py-3 text-sm text-[#225241]">
-              Nobody needs a call right now. You can still say hello.
+              {beingRead
+                ? `Listening to ${beingRead.memberId === meId ? "your" : `${firstName(memberMap.get(beingRead.memberId))}'s`} new note.`
+                : "Nobody needs a call right now. You can still say hello."}
             </p>
           )
         )}
@@ -230,14 +234,16 @@ export function TodayTab({
         {radar.map((card) => {
           const member = memberMap.get(card.memberId);
           if (!member) return null;
+          const followUp = reminders.find((r) => r.id === card.followUpId);
           const lastTry = callLogs.find((c) => c.memberId === member.id); // the newest is first
           return (
             <RadarCard
               key={member.id}
               card={card}
               member={member}
-              note={notes.find((n) => n.id === card.noteId)}
-              followUp={reminders.find((r) => r.id === card.followUpId)}
+              notes={notes}
+              followUp={followUp}
+              followUpFrom={recapSource(followUp, meId, members)}
               missedAt={lastTry?.outcome === "no_answer" ? lastTry.calledAt : undefined}
               isSample={session.kind === "sample"}
               displayLang={displayLang}
@@ -278,7 +284,7 @@ export function TodayTab({
           <h2 id="calls-title" className="px-0.5 font-display text-lg font-semibold text-[#231A14]">
             Recent calls
           </h2>
-          {spokenCalls.slice(0, 5).map((call) => {
+          {callsToList(spokenCalls).map((call) => {
             const caller = memberMap.get(call.callerId);
             return (
               <div key={call.id} className="space-y-2 rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3">
@@ -405,12 +411,13 @@ export function TodayTab({
         )}
         {pendingReminders.map((rem) => {
           const member = memberMap.get(rem.memberId);
+          const from = recapSource(rem, meId, members);
           return (
             <div key={rem.id} className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3">
               <p className="text-xs font-semibold text-[#2F6B55]">
                 {firstName(member)} · {reminderWhen(rem)}
                 {rem.recurrence !== "once" && ` · ${rem.recurrence}`}
-                {rem.source === "recap" && " · from your recap"}
+                {from && ` · ${from}`}
               </p>
               <p className="mt-1 break-words text-sm font-medium text-[#231A14]">{rem.title}</p>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -548,14 +555,14 @@ export function TodayTab({
                 className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3"
               >
                 <div className="mb-1 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <span
-                      className="inline-flex h-5 w-5 items-center justify-center rounded-full text-[9px] font-bold text-white"
+                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-bold text-white"
                       style={{ backgroundColor: member?.accentColor || "#6E5B4B" }}
                     >
                       {member?.avatarInitials || "FM"}
                     </span>
-                    <span className="text-xs font-semibold text-[#231A14]">
+                    <span className="min-w-0 text-xs font-semibold wrap-anywhere text-[#231A14]">
                       {member?.name.split(" ")[0] || "Family"}
                     </span>
                     {String(note.language) !== "unknown" && (

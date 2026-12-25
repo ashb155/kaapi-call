@@ -21,7 +21,7 @@ import type {
   VoiceNote,
   WeeklyEpisode,
 } from "./types";
-import { eveningFor, isSameLocalDay, isTimeZone } from "./when";
+import { eveningFor, isSameLocalDay, isTimeZone, repeatsAround } from "./when";
 
 /** The made-up family. In a database from before private links it is the only one. */
 export const SAMPLE_FAMILY_ID = "fam-kaapi-default";
@@ -269,6 +269,7 @@ function initSchema(db: DatabaseSync): void {
     // Every call logged before this was one where they spoke
     "call_logs ADD COLUMN outcome TEXT NOT NULL DEFAULT 'spoke'",
     "call_logs ADD COLUMN caller_id TEXT NOT NULL DEFAULT ''",
+    "call_reminders ADD COLUMN caller_id TEXT NOT NULL DEFAULT ''", // whose recap it came from
   ]) {
     try {
       db.exec(`ALTER TABLE ${column};`);
@@ -500,6 +501,7 @@ function rowToRecap(r: Record<string, unknown>): CallRecap {
     text: String(r.text),
     audioUrl: r.audio_url ? String(r.audio_url) : undefined,
     createdAt: String(r.created_at),
+    triedAt: String(r.processing_started_at),
     status: String(r.status) as CallRecap["status"],
     failReason: r.fail_reason ? (String(r.fail_reason) as CallRecap["failReason"]) : undefined,
   };
@@ -552,11 +554,24 @@ export function getMembers(familyId: string): FamilyMember[] {
 }
 
 /** When a reminder was last due. One that repeats comes round again even if nobody ticked it off. */
-function lastDue(reminder: CallReminder, now: Date): string {
-  const every = { once: 0, daily: 86400000, weekly: 7 * 86400000 }[reminder.recurrence];
-  const late = now.getTime() - new Date(reminder.dueAt).getTime();
-  if (!every || !(late > every)) return reminder.dueAt;
-  return new Date(now.getTime() - (late % every)).toISOString();
+function lastDue(reminder: CallReminder, now: Date, timeZone?: string): string {
+  const due = new Date(reminder.dueAt);
+  if (reminder.recurrence === "once" || Number.isNaN(due.getTime())) return reminder.dueAt;
+  return repeatsAround(due, reminder.recurrence === "daily" ? 1 : 7, now, timeZone)[0].toISOString();
+}
+
+// Before recaps had their own table, a recap where nothing was heard was saved as this sentence, and a
+// follow-up was made from it. Nobody said any of it, so the rows stay but are never shown.
+const madeUpRecap = (name: string) => `Caught up warmly with ${name} — schedule a friendly follow-up check-in.`;
+const isMadeUpRecap = (note: unknown) => /^Caught up warmly with .+ — schedule a friendly follow-up check-in\.$/.test(String(note));
+
+/** Rebuilds the old title from the name in it, so only that exact title matches. */
+function isMadeUpTitle(title: string): boolean {
+  const start = "Follow up with ";
+  const end = title.indexOf(": Caught up warmly with ");
+  if (!title.startsWith(start) || end < 0) return false;
+  const name = title.slice(start.length, end);
+  return title === `${start}${name}: ${madeUpRecap(name).slice(0, 60)}`.trim().slice(0, 140);
 }
 
 /** Everything the family's phones show. With `me`, Radar and its counts leave that person out. */
@@ -641,8 +656,15 @@ export function getFullState(familyId: string, me?: string): {
     .prepare("SELECT * FROM recaps WHERE family_id = ? ORDER BY created_at ASC")
     .all(familyId) as Array<Record<string, unknown>>;
   const logRows = db
-    .prepare("SELECT * FROM call_logs WHERE family_id = ? ORDER BY called_at DESC LIMIT 30")
-    .all(familyId) as Array<Record<string, unknown>>;
+    .prepare(
+      `SELECT * FROM call_logs WHERE family_id = ?1 AND (
+         id IN (SELECT id FROM call_logs WHERE family_id = ?1 ORDER BY called_at DESC LIMIT 30)
+         -- Older ones too while their recap needs someone, or its recording could never be reached.
+         -- And for an hour after, so its words are seen when they arrive. callsToList has the same rule.
+         OR id IN (SELECT call_id FROM recaps WHERE family_id = ?1 AND (status <> 'ready' OR processing_started_at > ?2))
+       ) ORDER BY called_at DESC`
+    )
+    .all(familyId, new Date(Date.now() - 3600_000).toISOString()) as Array<Record<string, unknown>>;
   const callLogs: CallLogEntry[] = logRows.map((r) => {
     const recaps = recapRows.filter((recap) => recap.call_id === r.id).map(rowToRecap);
     return {
@@ -652,18 +674,35 @@ export function getFullState(familyId: string, me?: string): {
       outcome: String(r.outcome) as CallLogEntry["outcome"],
       calledAt: String(r.called_at),
       // A call from before recaps had their own table keeps its words in `note`
-      note: [r.note, ...recaps.map((recap) => recap.text)].filter(Boolean).join("\n") || undefined,
+      note: [isMadeUpRecap(r.note) ? null : r.note, ...recaps.map((recap) => recap.text)].filter(Boolean).join("\n") || undefined,
       recaps,
     };
   });
 
-  const remRows = db
-    .prepare(
-      `SELECT * FROM call_reminders WHERE family_id = ?
-         AND member_id IS NOT ?
-       ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'snoozed' THEN 1 ELSE 2 END, due_at ASC LIMIT 40`
-    )
-    .all(familyId, me ?? null) as Array<Record<string, unknown>>;
+  const madeUpCalls = (
+    db
+      .prepare("SELECT member_id, called_at, note FROM call_logs WHERE family_id = ? AND note LIKE 'Caught up warmly with %'")
+      .all(familyId) as Array<Record<string, unknown>>
+  ).filter((c) => isMadeUpRecap(c.note));
+  // With a key, the AI wrote the title from the made-up sentence. The call and it were saved in one go.
+  const fromMadeUp = (r: Record<string, unknown>) =>
+    r.source === "recap" &&
+    (isMadeUpTitle(String(r.title)) ||
+      madeUpCalls.some((c) => {
+        const after = Date.parse(String(r.created_at)) - Date.parse(String(c.called_at));
+        return c.member_id === r.member_id && after >= 0 && after < 1000;
+      }));
+  const remRows = (
+    db
+      .prepare(
+        `SELECT * FROM call_reminders WHERE family_id = ?
+           AND member_id IS NOT ?
+         ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'snoozed' THEN 1 ELSE 2 END, due_at ASC`
+      )
+      .all(familyId, me ?? null) as Array<Record<string, unknown>>
+  )
+    .filter((r) => !fromMadeUp(r))
+    .slice(0, 40);
   const reminders: CallReminder[] = remRows.map((r) => ({
     id: String(r.id),
     memberId: String(r.member_id),
@@ -672,6 +711,7 @@ export function getFullState(familyId: string, me?: string): {
     recurrence: String(r.recurrence) as CallReminder["recurrence"],
     status: String(r.status) as CallReminder["status"],
     source: String(r.source) as CallReminder["source"],
+    callerId: String(r.caller_id),
     createdAt: String(r.created_at),
   }));
 
@@ -699,13 +739,13 @@ export function getFullState(familyId: string, me?: string): {
     followUps: reminders.map((r) => ({
       id: r.id,
       memberId: r.memberId,
-      dueAt: lastDue(r, now),
+      dueAt: lastDue(r, now, members.find((m) => m.id === r.memberId)?.timezone),
       done: r.status === "done",
     })),
   });
 
-  // The newest 50, and any older one that a card is about
-  const onRadar = new Set(radar.map((card) => card.noteId));
+  // The newest 50, and any older one that is on a card
+  const onRadar = new Set(radar.flatMap((card) => [card.noteId, ...card.more.map((m) => m.noteId)]));
   const notes: VoiceNote[] = noteRows
     .filter((r, i) => i < 50 || onRadar.has(String(r.id)))
     .map((r) => ({ ...rowToNote(r), urgency: onRadar.has(String(r.id)) ? "today" : "calm" }));
@@ -1031,36 +1071,37 @@ export function callForRecap(
   return row?.id ?? null;
 }
 
+/** False if the id is taken: this recap was already saved, or it is somebody else's id. */
 export function insertPendingRecap(
   familyId: string,
   callId: string,
-  recap: { text: string; audioUrl?: string }
-): CallRecap {
-  const id = crypto.randomUUID();
+  recap: { id: string; text: string; audioUrl?: string }
+): boolean {
   const now = new Date().toISOString();
-  getDb()
+  const added = getDb()
     .prepare(
       `INSERT INTO recaps (id, family_id, call_id, text, audio_url, created_at, status, processing_started_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'processing', ?)`
+       VALUES (?, ?, ?, ?, ?, ?, 'processing', ?) ON CONFLICT(id) DO NOTHING`
     )
-    .run(id, familyId, callId, recap.text, recap.audioUrl ?? null, now, now);
+    .run(recap.id, familyId, callId, recap.text, recap.audioUrl ?? null, now, now);
+  if (Number(added.changes) === 0) return false;
   emitLiveUpdate(familyId, "calls");
-  return getRecap(familyId, id)!;
+  return true;
 }
 
-/** With who was called, and which try this is. */
+/** With who called, who was called, and which try this is. */
 export function getRecap(
   familyId: string,
   id: string
-): (CallRecap & { memberId: string; processingStartedAt: string }) | null {
+): (CallRecap & { callerId: string; memberId: string }) | null {
   const r = getDb()
     .prepare(
-      `SELECT r.*, c.member_id FROM recaps r JOIN call_logs c ON c.id = r.call_id AND c.family_id = r.family_id
+      `SELECT r.*, c.member_id, c.caller_id FROM recaps r JOIN call_logs c ON c.id = r.call_id AND c.family_id = r.family_id
        WHERE r.family_id = ? AND r.id = ?`
     )
     .get(familyId, id) as Record<string, unknown> | undefined;
   return r
-    ? { ...rowToRecap(r), memberId: String(r.member_id), processingStartedAt: String(r.processing_started_at) }
+    ? { ...rowToRecap(r), callerId: String(r.caller_id), memberId: String(r.member_id) }
     : null;
 }
 
@@ -1383,6 +1424,7 @@ export function createReminder(familyId: string, input: {
   dueAt: string;
   recurrence?: CallReminder["recurrence"];
   source?: CallReminder["source"];
+  callerId?: string;
 }): CallReminder {
   const db = getDb();
   const rem: CallReminder = {
@@ -1393,12 +1435,13 @@ export function createReminder(familyId: string, input: {
     recurrence: input.recurrence || "once",
     status: "pending",
     source: input.source || "manual",
+    callerId: input.callerId ?? "",
     createdAt: new Date().toISOString(),
   };
 
   db.prepare(`
-    INSERT INTO call_reminders (id, family_id, member_id, title, due_at, recurrence, status, source, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO call_reminders (id, family_id, member_id, title, due_at, recurrence, status, source, caller_id, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     rem.id,
     familyId,
@@ -1408,6 +1451,7 @@ export function createReminder(familyId: string, input: {
     rem.recurrence,
     rem.status,
     rem.source,
+    rem.callerId,
     rem.createdAt
   );
   emitLiveUpdate(familyId, "reminders");
@@ -1432,9 +1476,8 @@ export function updateReminder(
   const recurrence = String(existing.recurrence) as CallReminder["recurrence"];
   let finalStatus = status;
   if (status === "done" && recurrence !== "once") {
-    const next = new Date(dueAt);
-    do next.setDate(next.getDate() + (recurrence === "daily" ? 1 : 7));
-    while (next.getTime() <= Date.now());
+    const zone = getMemberById(familyId, String(existing.member_id))?.timezone;
+    const [, next] = repeatsAround(new Date(dueAt), recurrence === "daily" ? 1 : 7, new Date(), zone);
     dueAt = next.toISOString();
     finalStatus = "pending";
   }
@@ -1455,6 +1498,7 @@ export function updateReminder(
     recurrence,
     status: finalStatus,
     source: String(existing.source) as CallReminder["source"],
+    callerId: String(existing.caller_id),
     createdAt: String(existing.created_at),
   };
 }

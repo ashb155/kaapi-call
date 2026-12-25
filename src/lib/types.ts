@@ -45,6 +45,7 @@ export interface CallReminder {
   recurrence: "once" | "daily" | "weekly";
   status: "pending" | "done" | "snoozed";
   source: "manual" | "recap" | "auto";
+  callerId: string; // whose recap it came from, "" when it isn't from one or we didn't keep it
   createdAt: string;
 }
 
@@ -91,6 +92,7 @@ export interface CallRecap {
   text: string; // exactly what was typed and said, "" when neither gave words
   audioUrl?: string;
   createdAt: string;
+  triedAt: string; // when we last started reading it
   status: NoteStatus;
   failReason?: VoiceNote["failReason"];
 }

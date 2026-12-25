@@ -13,6 +13,7 @@ export interface UnsentRecording {
   durationSec: number;
   text?: string; // words typed with it
   recap?: boolean; // about a call, not a voice note
+  sendId?: string; // from sendId() below, if it was already sent once and the answer may have been lost
 }
 
 export function canSend(recording: UnsentRecording, meId: string): boolean {
@@ -90,6 +91,41 @@ export function useGone() {
     };
   }, []);
   return gone;
+}
+
+const sending = new Map<string, { id: string; text: string; audio: Blob | null }>();
+
+/**
+ * The id to send with something new. The server saves an id once, so sending the same words and recording
+ * again after a lost reply adds nothing. Anything changed gets a new id, or the change would be dropped.
+ * Call sentOk() once it is saved.
+ */
+export function sendId(meId: string, field: string, text: string, audio: Blob | null): string {
+  const key = `${meId}:${field}`;
+  const last = sending.get(key);
+  if (last && last.text === text && last.audio === audio) return last.id;
+  // Not randomUUID, which browsers only have on https
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+  sending.set(key, { id, text, audio });
+  return id;
+}
+
+export function sentOk(meId: string, field: string): void {
+  sending.delete(`${meId}:${field}`);
+}
+
+/** Runs one thing at a time and ignores the rest. Two quick taps can both arrive before a button is drawn as disabled. */
+export function oneAtATime() {
+  let busy = false;
+  return async (fn: () => Promise<void>): Promise<void> => {
+    if (busy) return;
+    busy = true;
+    try {
+      await fn();
+    } finally {
+      busy = false;
+    }
+  };
 }
 
 /** fetch that says whose page or draft this is. The server refuses if someone else's link is open by now. */

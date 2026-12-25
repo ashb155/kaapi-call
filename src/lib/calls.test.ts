@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { before, beforeEach, mock, test } from "node:test";
+import { callsToList } from "../components/AfterCall";
 import { call } from "./call-route.fixture";
 import type { RadarCard } from "./radar";
 
@@ -396,6 +397,10 @@ test("phone, country and time zone are checked before they are saved", async () 
     [{ phone: 5 }, /Start with \+/],
     [{ country: "India" }, /country/],
     [{ country: "XX" }, /country/],
+    [{ country: "ZZ" }, /country/],
+    [{ country: "EU" }, /country/],
+    [{ preferredLang: "fr-FR" }, /language/],
+    [{ preferredLang: 5 }, /language/],
     [{ country: 5 }, /country/],
     [{ timezone: "Mars/Base" }, /time zone/],
     [{ timezone: "+05:30" }, /time zone/],
@@ -463,4 +468,130 @@ test("a reminder's date is refused if it can't be read, and never breaks the pag
   const change = { method: "PATCH", params: { id: reminder.id }, json: { dueAt: "soon" } };
   assert.equal((await post("api/reminders/[id]", f.cookie, change)).status, 400);
   assert.equal((await call("api/state", { cookie: f.cookie })).status, 200);
+});
+
+test("two worries from one person are both on the card, and their notes come with it", async () => {
+  const f = await family();
+  prism = reads(0.9, 0.1, 0.1);
+  await f.says("My chest hurts.");
+  await f.says("I fell in the bathroom.");
+  stt = () => new Response("down", { status: 503 });
+  await post("api/voice-note", f.cookie, { form: { file: recording(), memberId: f.ajji, sourceLabel: "whatsapp" } });
+  sql("UPDATE voice_notes SET created_at = ? WHERE original_transcript LIKE 'My chest%'", ago(DAY));
+  const card = await f.card();
+  assert.equal(card.quote, "My chest hurts.");
+  assert.deepEqual(card.more.map((m) => [m.quote, m.unread]), [["I fell in the bathroom.", false], [null, true]]);
+  const { notes } = await f.state();
+  for (const { noteId } of card.more) {
+    const note = notes.find((n: { id: string }) => n.id === noteId);
+    assert.ok(note.audioUrl);
+    assert.equal(note.urgency, "today"); // Group marks these as being on Radar
+  }
+  await f.spoke();
+  assert.deepEqual([(await f.card()).group, (await f.card()).more], ["good", []]);
+});
+
+test("Try again keeps an unread note's place on Radar until it is really read", async () => {
+  const f = await family();
+  await f.spoke();
+  stt = () => new Response("down", { status: 503 });
+  await post("api/voice-note", f.cookie, { form: { file: recording(), memberId: f.ajji, sourceLabel: "whatsapp" } });
+  const unread = await f.card();
+  assert.deepEqual([unread.group, unread.unread], ["wants_call", true]);
+  const during: RadarCard[] = [];
+  const again = () =>
+    post("api/voice-note/[id]/retry", f.cookie, { method: "POST", params: { id: unread.noteId! } });
+  stt = async () => (during.push(await f.card()), new Response("down", { status: 503 }));
+  await again();
+  stt = async () => (during.push(await f.card()), Response.json({ transcript: "I fell down.", language_code: "en-IN" }));
+  prism = reads(0.9, 0.1, 0.1);
+  assert.equal((await f.card()).unread, true);
+  await again();
+  for (const card of during) {
+    assert.deepEqual([card.group, card.listening, card.noteId, card.waitingSince], ["wants_call", true, unread.noteId, unread.waitingSince]);
+  }
+  assert.equal(during.length, 2);
+  assert.deepEqual([(await f.card()).group, (await f.card()).quote], ["worry", "I fell down."]);
+});
+
+test("a recap that failed can be reached however many calls came after it", async () => {
+  const f = await family();
+  const { callId } = await f.spoke();
+  stt = () => new Response("down", { status: 503 });
+  await f.recap({ callId, file: recording() });
+  sql("UPDATE call_logs SET called_at = ? WHERE id = ?", ago(9 * DAY), callId);
+  for (let i = 0; i < 31; i++) db.logCall(f.familyId, f.me, f.ajji, "spoke");
+  const { callLogs } = await f.state();
+  assert.equal(callLogs.length, 31);
+  assert.equal(callLogs.at(-1).id, callId);
+  const listed = async () => callsToList((await f.state()).callLogs).map((c) => c.id);
+  const withOld = [...callLogs.slice(0, 5).map((c: { id: string }) => c.id), callId];
+  assert.deepEqual(await listed(), withOld);
+  // Tried again and read: it stays for a while, so its words don't vanish as they arrive
+  stt = () => Response.json({ transcript: "She was happy.", language_code: "en-IN" });
+  await post("api/calls/recap/[id]/retry", f.cookie, { method: "POST", params: { id: callLogs.at(-1).recaps[0].id } });
+  assert.equal((await f.state()).callLogs.at(-1).note, "She was happy.");
+  assert.deepEqual(await listed(), withOld);
+  sql("UPDATE recaps SET processing_started_at = ? WHERE call_id = ?", ago(DAY / 12), callId);
+  assert.equal((await listed()).length, 5);
+});
+
+test("a recap sent again with the same id is saved once", async () => {
+  const f = await family();
+  await f.spoke();
+  const id = "ab".repeat(16);
+  const files = () => fs.readdirSync(path.join(dataDir, "media", "recaps")).length;
+  const before = files();
+  const both = await Promise.all([1, 2].map(() => f.recap({ id, text: "Hello.", file: recording() })));
+  both.push(await f.recap({ id, text: "Hello.", file: recording() })); // and once more, much later
+  assert.deepEqual(both.map((r) => [r.status, r.recap.id]), [[200, id], [200, id], [200, id]]);
+  const { callLogs } = await f.state();
+  assert.equal(callLogs[0].recaps.length, 1);
+  assert.equal(callLogs[0].note, "Hello.\nShe sounded fine.");
+  assert.equal(files(), before + 1); // no recording left that nothing points to
+
+  // Another family's id is no reason to lose mine, or to learn that it exists
+  const g = await family();
+  await g.spoke();
+  const sent = await g.recap({ id, text: "Mine." });
+  assert.equal(sent.status, 200);
+  assert.notEqual(sent.recap.id, id);
+  assert.equal((await g.state()).callLogs[0].note, "Mine.");
+  // Nor is one from somebody else in my own family
+  const { member: ravi } = await post("api/members", f.cookie, { json: { name: "Ravi", role: "caller" } });
+  const asRavi = db.createLink(f.familyId, ravi.id, "caller");
+  await post("api/calls", asRavi, { json: { memberId: f.ajji, outcome: "spoke" } });
+  assert.notEqual((await post("api/calls/recap", asRavi, { form: { memberId: f.ajji, id, text: "Ravi's." } })).recap.id, id);
+});
+
+test("a follow-up says whose recap it came from", async () => {
+  const f = await family();
+  await f.spoke();
+  chat = () => chatSays({ sentence: 1, days: 2 });
+  await f.recap({ text: "She sees the doctor." });
+  await post("api/reminders", f.cookie, { json: { memberId: f.ajji, title: "Ring her" } });
+  const { reminders } = await f.state();
+  assert.deepEqual(reminders.map((r: { callerId: string }) => r.callerId).sort(), ["", f.me].sort());
+});
+
+test("an extreme date is refused, and one already saved can't stop the server", async () => {
+  const f = await family();
+  const json = { memberId: f.ajji, title: "Ring her", recurrence: "daily" };
+  const { reminder } = await post("api/reminders", f.cookie, { json });
+  const change = (body: object) =>
+    post("api/reminders/[id]", f.cookie, { method: "PATCH", params: { id: reminder.id }, json: body });
+  for (const dueAt of ["-100000-01-01T00:00:00Z", ago(367 * DAY), ago(-3660 * DAY), "+200000-01-01T00:00:00Z", -9e14]) {
+    assert.equal((await post("api/reminders", f.cookie, { json: { ...json, dueAt } })).status, 400, String(dueAt));
+    assert.equal((await change({ dueAt, status: "done" })).status, 400, String(dueAt));
+  }
+  assert.equal((await change({ snoozeHours: 1e9 })).status, 400);
+  assert.equal((await change({ snoozeHours: 1e300 })).status, 400);
+  for (const old of ["-100000-01-01T00:00:00.000Z", "0050-06-01T00:00:00.000Z"]) {
+    sql("UPDATE call_reminders SET due_at = ? WHERE id = ?", old, reminder.id);
+    const started = Date.now();
+    assert.equal((await change({ status: "done" })).status, 200);
+    assert.ok(Date.now() - started < 500, `${Date.now() - started} ms`);
+    const due = Date.parse((await f.state()).reminders[0].dueAt);
+    assert.ok(due > Date.now() && due <= Date.now() + 2 * DAY, new Date(due).toISOString());
+  }
 });

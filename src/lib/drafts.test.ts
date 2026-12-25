@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { canSend, draftOf, fetchAs, holdAudio, onlyWhile, saveDraft, type UnsentRecording } from "./drafts";
+import { canSend, draftOf, fetchAs, holdAudio, oneAtATime, onlyWhile, saveDraft, sendId, sentOk, type UnsentRecording } from "./drafts";
 
 test("typed words stay with whoever typed them", () => {
   saveDraft("asha", "drop", "Amma fell yesterday");
@@ -98,4 +98,34 @@ test("every tab and sheet starts again for a new person", () => {
   assert.deepEqual(keyed.join().match(/<\w+(Tab|Sheet)\r?\n/g), used);
   // Two neighbours with the same key would leave the last person's sheet on screen
   assert.equal(app.split("key={session.memberId}").length - 1, keyed.length);
+});
+
+test("the same thing sent again has the same id, and anything else has a new one", () => {
+  const audio = new Blob(["a"]);
+  const first = sendId("asha", "recap:1", "Hello", audio);
+  assert.match(first, /^[0-9a-f]{32}$/);
+  assert.equal(sendId("asha", "recap:1", "Hello", audio), first);
+  // Changed words must not be swallowed as a repeat
+  assert.notEqual(sendId("asha", "recap:1", "Hello again", audio), first);
+  const now = sendId("asha", "recap:1", "Hello", audio);
+  for (const [me, field, text, clip] of [
+    ["diya", "recap:1", "Hello", audio],
+    ["asha", "recap:2", "Hello", audio],
+    ["asha", "recap:1", "Hello", new Blob(["a"])],
+  ] as const) assert.notEqual(sendId(me, field, text, clip), now);
+  // Once it is saved, the same words are a new thing to say
+  const again = sendId("asha", "recap:1", "Hello", null);
+  sentOk("asha", "recap:1");
+  assert.notEqual(sendId("asha", "recap:1", "Hello", null), again);
+});
+
+test("three taps in the same instant do one thing, and a later tap works again", async () => {
+  const guard = oneAtATime();
+  let done = 0;
+  const tap = () => guard(async () => { await Promise.resolve(); done++; });
+  await Promise.all([tap(), tap(), tap()]);
+  assert.equal(done, 1);
+  await assert.rejects(guard(async () => { throw new Error("no network"); }));
+  await tap();
+  assert.equal(done, 2);
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { eveningFor, formatBoth, isSameLocalDay } from "./when";
+import { eveningFor, formatBoth, isSameLocalDay, repeatsAround } from "./when";
 
 const iso = (zone: string, daysAhead: number, now: string) =>
   eveningFor(zone, daysAhead, new Date(now)).toISOString();
@@ -72,4 +72,18 @@ test("an unknown time zone throws", () => {
     assert.throws(() => formatBoth(now, bad, "Asia/Kolkata", "Ajji"), /Unknown time zone/);
     assert.throws(() => formatBoth(now, "Asia/Kolkata", bad, "Ajji"), /Unknown time zone/);
   }
+});
+
+test("a repeat keeps the clock time where the person is, across a clock change", () => {
+  const around = (due: string, days: 1 | 7, now: string, zone?: string) =>
+    repeatsAround(new Date(due), days, new Date(now), zone).map((d) => d.toISOString());
+  // 18:30 in London before and after 28 March 2027
+  assert.deepEqual(around("2027-03-26T18:30:00Z", 1, "2027-03-28T12:00:00Z", "Europe/London"), ["2027-03-27T18:30:00.000Z", "2027-03-28T17:30:00.000Z"]);
+  assert.deepEqual(around("2027-03-21T18:30:00Z", 7, "2027-03-28T18:00:00Z", "Europe/London"), ["2027-03-28T17:30:00.000Z", "2027-04-04T17:30:00.000Z"]);
+  assert.deepEqual(around("2026-10-24T17:30:00Z", 1, "2026-10-25T18:00:00Z", "Europe/London"), ["2026-10-24T17:30:00.000Z", "2026-10-25T18:30:00.000Z"]);
+  // No zone: whole days
+  assert.deepEqual(around("2027-03-26T18:30:00Z", 1, "2027-03-28T12:00:00Z"), ["2027-03-27T18:30:00.000Z", "2027-03-28T18:30:00.000Z"]);
+  // Done early, or at the very moment
+  assert.deepEqual(around("2027-01-05T10:00:00Z", 7, "2027-01-01T00:00:00Z", "Asia/Kolkata"), ["2027-01-05T10:00:00.000Z", "2027-01-12T10:00:00.000Z"]);
+  assert.deepEqual(around("2027-01-01T10:00:00Z", 1, "2027-01-02T10:00:00Z", "Asia/Kolkata"), ["2027-01-02T10:00:00.000Z", "2027-01-03T10:00:00.000Z"]);
 });

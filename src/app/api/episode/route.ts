@@ -56,7 +56,7 @@ export const POST = privateRoute({ feature: ["radio", "change"], body: "json" },
       );
     }
     const picks = dbState.radar
-      .filter((card) => card.group !== "good")
+      .filter((card) => card.group !== "good" && !card.listening)
       .slice(0, 2)
       .map((card) => ({ name: membersMap.get(card.memberId)?.name || "Family", quote: card.quote }));
     const memories = dbState.memories;
