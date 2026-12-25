@@ -23,6 +23,7 @@ Update `docs/STATUS.md`: what changed, what was tested, what's next. Add new dec
 |---|---|
 | `npm ci` | Install packages. Needs Node 22.13 or newer; 24 is best. |
 | `npm run dev` | Run locally at http://localhost:3000 |
+| `npm test` | Run the tests. They never call Sarvam. |
 | `npm run typecheck` | Check types |
 | `npm run build` | Production build. Don't run it while `dev` is running: they share `.next`. |
 
@@ -33,6 +34,8 @@ Update `docs/STATUS.md`: what changed, what was tested, what's next. Add new dec
 | `src/app/api/**/route.ts` | Server routes |
 | `src/lib/sarvam.ts` | All calls to Sarvam |
 | `src/lib/db.ts` | SQLite tables and queries |
+| `src/lib/process-note.ts` | Saves a note, then reads it |
+| `src/middleware.ts` | Shared site password |
 | `src/lib/storage.ts` | Audio and photo files in `data/media/` |
 | `src/lib/languages.ts` | The 11 languages and their voices |
 | `src/lib/seed.ts` | Sample family |
