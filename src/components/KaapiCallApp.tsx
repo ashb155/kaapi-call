@@ -31,7 +31,7 @@ import { GroupChatTab } from "./GroupChatTab";
 type TabKey = "today" | "group" | "radio" | "memories";
 
 export function KaapiCallApp() {
-  const [tab, setTab] = useState<TabKey>("today");
+  const [tab, setTab] = useState<TabKey>("group");
   const [displayLang, setDisplayLang] = useState<SupportedLang>("en-IN");
   const [seniorMode, setSeniorMode] = useState(false);
   const [appMode, setAppMode] = useState<"live" | "demo">("demo");
@@ -117,7 +117,8 @@ export function KaapiCallApp() {
     const t = params.get("tab");
     const l = params.get("lang");
     const s = params.get("senior");
-    if (t === "today" || t === "group" || t === "radio" || t === "memories") setTab(t);
+    if (t === "radar") setTab("today");
+    else if (t === "today" || t === "group" || t === "radio" || t === "memories") setTab(t);
     if (l === "en-IN" || l === "hi-IN" || l === "kn-IN") setDisplayLang(l);
     if (s === "1" || s === "true") setSeniorMode(true);
 
@@ -550,19 +551,8 @@ export function KaapiCallApp() {
           </div>
         )}
 
-        {/* Bottom Mobile Navigation (4 cohesive tabs) */}
+        {/* Bottom Mobile Navigation (Group first!) */}
         <nav className="sticky bottom-0 z-20 grid grid-cols-4 border-t border-[#E8DCCA] bg-[#FFFBF4]/95 px-1.5 pb-2 pt-2 backdrop-blur-md">
-          <button
-            type="button"
-            onClick={() => setTab("today")}
-            className={`flex flex-col items-center gap-1 rounded-2xl py-1.5 transition ${
-              tab === "today" ? "text-[#C2522D]" : "text-[#8E7A68]"
-            }`}
-          >
-            <PhoneCall className="h-5 w-5" />
-            <span className="text-[10px] font-bold">Radar</span>
-          </button>
-
           <button
             type="button"
             onClick={() => setTab("group")}
@@ -577,6 +567,17 @@ export function KaapiCallApp() {
                 {notes.length}
               </span>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTab("today")}
+            className={`flex flex-col items-center gap-1 rounded-2xl py-1.5 transition ${
+              tab === "today" ? "text-[#C2522D]" : "text-[#8E7A68]"
+            }`}
+          >
+            <PhoneCall className="h-5 w-5" />
+            <span className="text-[10px] font-bold">Radar</span>
           </button>
 
           <button
