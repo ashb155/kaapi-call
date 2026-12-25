@@ -47,45 +47,75 @@ test("countries are sorted by name, unique and well formed", () => {
     assert.match(c.code, /^[A-Z]{2}$/);
     assert.match(c.dial, /^\+[1-9]\d{0,2}$/);
     if (c.emergency !== null) assert.match(c.emergency, /^\d{3,5}$/);
+    // Every country has a length entry, so this returns instead of throwing.
+    assert.equal(normalisePhone("1", c.code), null);
   }
 });
 
-// This number may be dialled in a real emergency. Change one only after
-// opening an official page, and put its address beside it in countries.ts.
-test("emergency numbers match what official pages confirmed", () => {
-  const confirmed = {
-    AU: "000",
-    BH: null,
-    BD: "999",
-    CA: "911",
-    FJ: "910",
-    FR: "112",
-    DE: "112",
-    HK: "999",
-    IN: "112",
-    IE: "112",
-    IT: "112",
-    JP: "119",
-    KE: "112",
-    KW: "112",
-    MY: "999",
-    MU: "114",
-    NP: "102",
-    NL: "112",
-    NZ: "111",
-    OM: "9999",
-    QA: "999",
-    SA: "997",
-    SG: "995",
-    ZA: "10177",
-    KR: "119",
-    ES: "112",
-    LK: "1990",
-    SE: "112",
-    CH: "144",
-    AE: "998",
-    GB: "999",
-    US: "911",
+test("a number of the wrong length can't ring a stranger", () => {
+  const rows: [string, string, string | null][] = [
+    ["919876543210", "IN", "+919876543210"],
+    ["919876543210", "US", null],
+    ["001 91 9876543210", "SG", null],
+    ["9876543210", "SG", null],
+    ["0919876543210", "IN", "+919876543210"],
+    ["447911123456", "GB", "+447911123456"],
+    ["393331234567", "IT", "+393331234567"],
+    ["0011 91 98765 43210", "AU", null],
+    ["5552671", "US", null],
+    ["1234567", "IN", null],
+    ["+91 98765 4321", "", null],
+    ["+91 98765 4321", "IN", null],
+    ["+91 98765 4321", "US", null],
+    ["9198765432", "IN", "+919198765432"],
+    ["(415) 555-2671", "US", "+14155552671"],
+    ["(415) 555-2671", "CA", "+14155552671"],
+    ["06 6982 1234", "IT", "+390669821234"],
+    ["+44 20 7946 0958", "IN", "+442079460958"],
+    ["112", "IN", null],
+    ["919876543210", "", null],
+  ];
+  for (const [raw, country, expected] of rows) {
+    assert.equal(normalisePhone(raw, country), expected, `${raw} + ${country}`);
+  }
+});
+
+test("pasted forms give the normal number", () => {
+  for (const raw of [
+    "(+91) 98765 43210",
+    "98765.43210",
+    "98765\u201143210",
+    "98765\u201343210",
+    "\uFF0B91 98765 43210",
+    "\u200E+91 98765 43210\u200F",
+    "\u202A+91 98765 43210\u202C",
+    "\u2066\u202B\u202D\u202E+91 98765 43210\u2067\u2068\u2069",
+  ]) {
+    assert.equal(normalisePhone(raw, "IN"), "+919876543210", JSON.stringify(raw));
+  }
+  assert.equal(normalisePhone("415.555.2671", "US"), "+14155552671");
+  for (const bad of ["(+91) 98765 4321O", "..........", "98765_43210", "9876543210 (+91)"]) {
+    assert.equal(normalisePhone(bad, "IN"), null, bad);
+  }
+});
+
+test("Indian-script digits are read as 0 to 9", () => {
+  // Devanagari, Bengali, Gurmukhi, Gujarati, Odia, Tamil, Telugu, Kannada, Malayalam.
+  for (const zero of [0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66]) {
+    const typed = "9876543210".replace(/\d/g, (d) => String.fromCodePoint(zero + Number(d)));
+    assert.equal(normalisePhone(typed, "IN"), "+919876543210", typed);
+  }
+});
+
+// A copy of the table: it can't prove a number is right. This number may be
+// dialled in a real emergency, so change one only after opening an official
+// page, and put its address beside it in countries.ts.
+test("emergency numbers change only on purpose", () => {
+  const expected = {
+    AU: "000", BH: null, BD: "999", CA: null, FJ: null, FR: "112", DE: "112", HK: "999",
+    IN: null, IE: "112", IT: "112", JP: "119", KE: "922", KW: "112", MY: "999", MU: "114",
+    NP: null, NL: "112", NZ: "111", OM: "9999", QA: "999", SA: "997", SG: "995", ZA: null,
+    KR: "119", ES: "112", LK: "1990", SE: "112", CH: "144", AE: "998", GB: "999", US: "911",
   };
-  assert.deepEqual(Object.fromEntries(COUNTRIES.map((c) => [c.code, c.emergency])), confirmed);
+  assert.deepEqual(Object.fromEntries(COUNTRIES.map((c) => [c.code, c.emergency])), expected);
 });

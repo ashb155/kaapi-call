@@ -3,39 +3,44 @@
 // Otherwise it is null and the app shows no number.
 
 export const COUNTRIES: { code: string; name: string; dial: string; emergency: string | null }[] = [
-  // https://www.ambulance.vic.gov.au/calling-ambulance
+  // https://www.healthdirect.gov.au/calling-triple-zero
   { code: "AU", name: "Australia", dial: "+61", emergency: "000" },
   { code: "BH", name: "Bahrain", dial: "+973", emergency: null },
   // https://bard.gov.bd/pages/static-pages/6922e00f933eb65569e25441
   { code: "BD", name: "Bangladesh", dial: "+880", emergency: "999" },
-  // https://www.canada.ca/en/public-health/services/diseases/heart-health/stroke.html
-  { code: "CA", name: "Canada", dial: "+1", emergency: "911" },
-  // https://www.nfa.com.fj/
-  { code: "FJ", name: "Fiji", dial: "+679", emergency: "910" },
+  // None: 911 is not everywhere. Nunavut has no 911 service.
+  // https://rcmp.ca/en/nunavut/news/2025/12/4348432
+  { code: "CA", name: "Canada", dial: "+1", emergency: null },
+  // None: official pages disagree. The fire authority says 910 (https://www.nfa.com.fj/),
+  // the Health Ministry's contact page says 911.
+  { code: "FJ", name: "Fiji", dial: "+679", emergency: null },
   // https://digital-strategy.ec.europa.eu/en/policies/112
   { code: "FR", name: "France", dial: "+33", emergency: "112" },
   // https://digital-strategy.ec.europa.eu/en/policies/112
   { code: "DE", name: "Germany", dial: "+49", emergency: "112" },
   // https://www.hkfsd.gov.hk/eng/source/safety/uambu.htm
   { code: "HK", name: "Hong Kong", dial: "+852", emergency: "999" },
-  // https://112.gov.in/about
-  { code: "IN", name: "India", dial: "+91", emergency: "112" },
+  // None: 112 is live everywhere, but the official page says ambulance "will be
+  // integrated". https://112.gov.in/about
+  { code: "IN", name: "India", dial: "+91", emergency: null },
   // https://digital-strategy.ec.europa.eu/en/policies/112
   { code: "IE", name: "Ireland", dial: "+353", emergency: "112" },
   // https://digital-strategy.ec.europa.eu/en/policies/112
   { code: "IT", name: "Italy", dial: "+39", emergency: "112" },
-  // https://www.hokeniryo.metro.tokyo.lg.jp/iryo/iryo_hoken/medical_info_eng/emergency_call
+  // https://www.fdma.go.jp/publication/portal/items/portal002_english.pdf
   { code: "JP", name: "Japan", dial: "+81", emergency: "119" },
-  // http://www.ca.go.ke/sites/default/files/2026-04/Numbering%20Plan%20Kenya%20April%202026.pdf
-  { code: "KE", name: "Kenya", dial: "+254", emergency: "112" },
+  // https://gaa.go.ke/national-ambulance-dispatch-centre-revolutionise-emergency-response
+  // and page 37 of the Communications Authority numbering plan, April 2026.
+  { code: "KE", name: "Kenya", dial: "+254", emergency: "922" },
   // https://www.moi.gov.kw/main/
   { code: "KW", name: "Kuwait", dial: "+965", emergency: "112" },
-  // https://jknsabah.moh.gov.my/hkm/index.php/component/content/article/ng-mers-999-transformasi-baharu-sistem-kecemasan-negara-melalui-aplikasi-saveme-999?Itemid=101&catid=72
+  // https://www.mygov.gov.my/ms-MY/blog/68a2f1c3bad5160ae6cf0055
   { code: "MY", name: "Malaysia", dial: "+60", emergency: "999" },
   // https://ndrrmc.govmu.org/pages/general.aspx
   { code: "MU", name: "Mauritius", dial: "+230", emergency: "114" },
+  // None: the official page does not say 102 covers the whole country.
   // https://heoc.mohp.gov.np/information-portal/ambulance-nepal
-  { code: "NP", name: "Nepal", dial: "+977", emergency: "102" },
+  { code: "NP", name: "Nepal", dial: "+977", emergency: null },
   // https://digital-strategy.ec.europa.eu/en/policies/112
   { code: "NL", name: "Netherlands", dial: "+31", emergency: "112" },
   // https://www.police.govt.nz/contact-us/calling-emergency-111
@@ -48,9 +53,10 @@ export const COUNTRIES: { code: string; name: string; dial: string; emergency: s
   { code: "SA", name: "Saudi Arabia", dial: "+966", emergency: "997" },
   // https://scdf.gov.sg/home/about-us/information-on-ems/scdf-emergency-medical-services
   { code: "SG", name: "Singapore", dial: "+65", emergency: "995" },
+  // None: only a provincial page confirms 10177.
   // https://www.westerncape.gov.za/local-government/know-who-you-can-call-emergency
-  { code: "ZA", name: "South Africa", dial: "+27", emergency: "10177" },
-  // https://world.seoul.go.kr/service/living/medical-facilities/
+  { code: "ZA", name: "South Africa", dial: "+27", emergency: null },
+  // https://english.visitkorea.or.kr/svc/contents/contentsView.do?vcontsId=248145
   { code: "KR", name: "South Korea", dial: "+82", emergency: "119" },
   // https://digital-strategy.ec.europa.eu/en/policies/112
   { code: "ES", name: "Spain", dial: "+34", emergency: "112" },
@@ -60,7 +66,7 @@ export const COUNTRIES: { code: string; name: string; dial: string; emergency: s
   { code: "SE", name: "Sweden", dial: "+46", emergency: "112" },
   // https://www.ch.ch/en/safety-and-justice/emergencies-and-danger
   { code: "CH", name: "Switzerland", dial: "+41", emergency: "144" },
-  // https://nationalambulance.ae/en/contact-us
+  // https://u.ae/en/information-and-services/justice-safety-and-the-law/safety/handling-emergencies
   { code: "AE", name: "United Arab Emirates", dial: "+971", emergency: "998" },
   // https://www.gov.uk/guidance/999-and-112-the-uks-national-emergency-numbers
   { code: "GB", name: "United Kingdom", dial: "+44", emergency: "999" },
@@ -74,13 +80,43 @@ const TRUNK_ZERO = new Set(
   "AU BD CH DE FR GB IE IN JP KE KR LK MY NL NP NZ AE SA SE ZA".split(" "),
 );
 
+// Shortest and longest national number: digits after the country code, without
+// a trunk 0. From national numbering plans filed with the ITU, the ITU dialling
+// annex (Operational Bulletin 994) and regulators. Sources are in the Task 7 report.
+const LENGTHS: Record<string, [number, number]> = {
+  AU: [9, 9], BH: [8, 8], BD: [6, 10], CA: [10, 10], FJ: [7, 7], FR: [9, 9], DE: [5, 11],
+  HK: [8, 8], IN: [10, 10], IE: [7, 9], IT: [6, 11], JP: [9, 10], KE: [7, 9], KW: [8, 8],
+  MY: [7, 10], MU: [7, 8], NP: [8, 10], NL: [9, 9], NZ: [8, 10], OM: [8, 8], QA: [8, 8],
+  SA: [9, 9], SG: [8, 8], ZA: [9, 9], KR: [8, 11], ES: [9, 9], LK: [9, 9], SE: [7, 9],
+  CH: [9, 9], AE: [8, 9], GB: [9, 10], US: [10, 10],
+};
+
+function fits(code: string, national: string): boolean {
+  const [min, max] = LENGTHS[code];
+  return national.length >= min && national.length <= max;
+}
+
+// Devanagari to Malayalam digits sit at the same place in each script's block.
+const INDIC_DIGIT = /[\u0966-\u096F\u09E6-\u09EF\u0A66-\u0A6F\u0AE6-\u0AEF\u0B66-\u0B6F\u0BE6-\u0BEF\u0C66-\u0C6F\u0CE6-\u0CEF\u0D66-\u0D6F]/g;
+
+/** Turns what people paste into plain digits, spaces, dashes, dots, brackets and "+". */
+function tidy(raw: string): string {
+  return raw
+    .normalize("NFKC") // full-width plus and digits, non-breaking space and hyphen
+    .replace(/[\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, "") // direction marks
+    .replace(INDIC_DIGIT, (d) => String((d.charCodeAt(0) & 0x7f) - 0x66))
+    .trim()
+    .replace(/^\(\s*\+/, "+(");
+}
+
 /**
  * Returns "+" and digits (E.164 shape), or null. A country code is added only
- * from the country the person chose.
+ * from the country the person chose. A listed country's number of the wrong
+ * length is refused, because it could ring a stranger.
  */
 export function normalisePhone(raw: string, countryCode: string): string | null {
-  const text = raw.trim();
-  if (!/^\+?[\d\s()-]+$/.test(text)) return null;
+  const text = tidy(raw);
+  if (!/^\+?[\d\s().\u2010-\u2015-]+$/.test(text)) return null;
   let digits = text.replace(/\D/g, "");
 
   if (text.startsWith("+") || digits.startsWith("00")) {
@@ -94,13 +130,26 @@ export function normalisePhone(raw: string, countryCode: string): string | null 
       (c) => TRUNK_ZERO.has(c.code) && digits.startsWith(`${c.dial.slice(1)}0`),
     );
     if (extra) digits = digits.replace(`${extra.dial.slice(1)}0`, extra.dial.slice(1));
+    // US and Canada share +1 and the same length. Unlisted countries aren't checked.
+    const known = COUNTRIES.find((c) => digits.startsWith(c.dial.slice(1)));
+    if (known && !fits(known.code, digits.slice(known.dial.length - 1))) return null;
   } else {
     const country = COUNTRIES.find((c) => c.code === countryCode);
     if (!country) return null;
     if (TRUNK_ZERO.has(country.code)) digits = digits.replace(/^0/, "");
     else if (country.dial === "+1") digits = digits.replace(/^1/, "");
     if (digits.startsWith("0") && country.code !== "IT") return null;
-    digits = country.dial.slice(1) + digits;
+    const dial = country.dial.slice(1);
+    // Too long, but it is the chosen country's code and then a whole number.
+    if (
+      digits.length > LENGTHS[country.code][1] &&
+      digits.startsWith(dial) &&
+      fits(country.code, digits.slice(dial.length))
+    ) {
+      digits = digits.slice(dial.length);
+    }
+    if (!fits(country.code, digits)) return null;
+    digits = dial + digits;
   }
 
   return /^[1-9]\d{7,14}$/.test(digits) ? `+${digits}` : null;
