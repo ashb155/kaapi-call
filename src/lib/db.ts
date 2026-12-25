@@ -1,0 +1,729 @@
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { SEED_EPISODE, SEED_FAMILY, SEED_MEMORIES, SEED_NOTES, SEED_NUDGES } from "./seed";
+import { getDataRoot } from "./storage";
+import type {
+  BackendStats,
+  CallLogEntry,
+  CallNudge,
+  EpisodeSegment,
+  FamilyMember,
+  FamilyProfile,
+  MemoryItem,
+  MoodTag,
+  SupportedLang,
+  UrgencyLevel,
+  VoiceNote,
+  WeeklyEpisode,
+} from "./types";
+
+const DEFAULT_FAMILY_ID = "fam-kaapi-default";
+
+let _db: DatabaseSync | null = null;
+
+function getDb(): DatabaseSync {
+  if (_db) return _db;
+  const dbPath = path.join(getDataRoot(), "kaapi-and-call.db");
+  const db = new DatabaseSync(dbPath);
+  db.exec("PRAGMA journal_mode = WAL;");
+  db.exec("PRAGMA foreign_keys = ON;");
+  initSchema(db);
+  seedIfEmpty(db);
+  _db = db;
+  return db;
+}
+
+function initSchema(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS families (
+      id TEXT PRIMARY KEY,
+      code TEXT UNIQUE NOT NULL,
+      name TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS members (
+      id TEXT PRIMARY KEY,
+      family_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      relation TEXT NOT NULL,
+      city TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      preferred_lang TEXT NOT NULL,
+      avatar_initials TEXT NOT NULL,
+      accent_color TEXT NOT NULL,
+      bio TEXT NOT NULL,
+      last_called_at TEXT NOT NULL,
+      FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS voice_notes (
+      id TEXT PRIMARY KEY,
+      family_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      duration_sec INTEGER NOT NULL,
+      language TEXT NOT NULL,
+      original_transcript TEXT NOT NULL,
+      english_summary TEXT NOT NULL,
+      translations_json TEXT NOT NULL,
+      mood TEXT NOT NULL,
+      urgency TEXT NOT NULL,
+      source_label TEXT NOT NULL,
+      audio_url TEXT,
+      source_mode TEXT NOT NULL,
+      FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS call_nudges (
+      id TEXT PRIMARY KEY,
+      family_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      urgency TEXT NOT NULL,
+      headline TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      best_window TEXT NOT NULL,
+      starters_json TEXT NOT NULL,
+      linked_note_id TEXT,
+      called_at TEXT,
+      created_at TEXT NOT NULL,
+      source_mode TEXT NOT NULL,
+      FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS call_logs (
+      id TEXT PRIMARY KEY,
+      family_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      nudge_id TEXT,
+      called_at TEXT NOT NULL,
+      note TEXT,
+      FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS episodes (
+      id TEXT PRIMARY KEY,
+      family_id TEXT NOT NULL,
+      week_key TEXT NOT NULL,
+      edition_label TEXT NOT NULL,
+      title TEXT NOT NULL,
+      subtitle TEXT NOT NULL,
+      date_label TEXT NOT NULL,
+      language TEXT NOT NULL,
+      host_name TEXT NOT NULL,
+      segments_json TEXT NOT NULL,
+      source_mode TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS memories (
+      id TEXT PRIMARY KEY,
+      family_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      year_label TEXT NOT NULL,
+      place_label TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      image_url TEXT,
+      illustration_key TEXT,
+      extracted_text TEXT,
+      doc_ai_status TEXT,
+      interview_prompt_json TEXT NOT NULL,
+      story_language TEXT,
+      story_transcript TEXT,
+      story_translations_json TEXT,
+      story_audio_url TEXT,
+      created_at TEXT NOT NULL,
+      source_mode TEXT NOT NULL,
+      FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS tts_cache (
+      hash TEXT PRIMARY KEY,
+      language TEXT NOT NULL,
+      text_preview TEXT NOT NULL,
+      audio_url TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+  `);
+}
+
+function getCurrentWeekKey(date = new Date()): string {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil((((d.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
+}
+
+function daysSinceIso(iso: string): number {
+  const diffMs = Date.now() - new Date(iso).getTime();
+  return Math.max(0, Math.floor(diffMs / 86400000));
+}
+
+function seedIfEmpty(db: DatabaseSync): void {
+  const row = db
+    .prepare("SELECT COUNT(*) as cnt FROM families WHERE id = ?")
+    .get(DEFAULT_FAMILY_ID) as { cnt: number };
+  if (row && Number(row.cnt) > 0) return;
+
+  const now = new Date().toISOString();
+  db.prepare(
+    "INSERT INTO families (id, code, name, created_at) VALUES (?, ?, ?, ?)"
+  ).run(DEFAULT_FAMILY_ID, "KAAPI-2026", "Our Family Circle", now);
+
+  const insertMember = db.prepare(`
+    INSERT INTO members (id, family_id, name, relation, city, phone, preferred_lang, avatar_initials, accent_color, bio, last_called_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const m of SEED_FAMILY) {
+    const lastCalledAt = new Date(Date.now() - m.lastCalledDaysAgo * 86400000).toISOString();
+    insertMember.run(
+      m.id,
+      DEFAULT_FAMILY_ID,
+      m.name,
+      m.relation,
+      m.city,
+      m.phone,
+      m.preferredLang,
+      m.avatarInitials,
+      m.accentColor,
+      m.bio,
+      lastCalledAt
+    );
+  }
+
+  const insertNote = db.prepare(`
+    INSERT INTO voice_notes (id, family_id, member_id, created_at, duration_sec, language, original_transcript, english_summary, translations_json, mood, urgency, source_label, audio_url, source_mode)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const n of SEED_NOTES) {
+    insertNote.run(
+      n.id,
+      DEFAULT_FAMILY_ID,
+      n.memberId,
+      n.createdAt,
+      n.durationSec,
+      n.language,
+      n.originalTranscript,
+      n.englishSummary,
+      JSON.stringify(n.translations),
+      n.mood,
+      n.urgency,
+      n.sourceLabel,
+      null,
+      n.sourceMode
+    );
+  }
+
+  const insertNudge = db.prepare(`
+    INSERT INTO call_nudges (id, family_id, member_id, urgency, headline, reason, best_window, starters_json, linked_note_id, called_at, created_at, source_mode)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const ng of SEED_NUDGES) {
+    insertNudge.run(
+      ng.id,
+      DEFAULT_FAMILY_ID,
+      ng.memberId,
+      ng.urgency,
+      ng.headline,
+      ng.reason,
+      ng.bestWindow,
+      JSON.stringify(ng.starters),
+      ng.linkedNoteId ?? null,
+      null,
+      now,
+      ng.sourceMode
+    );
+  }
+
+  db.prepare(`
+    INSERT INTO episodes (id, family_id, week_key, edition_label, title, subtitle, date_label, language, host_name, segments_json, source_mode, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    SEED_EPISODE.id,
+    DEFAULT_FAMILY_ID,
+    getCurrentWeekKey(),
+    SEED_EPISODE.editionLabel,
+    SEED_EPISODE.title,
+    SEED_EPISODE.subtitle,
+    SEED_EPISODE.dateLabel,
+    SEED_EPISODE.language,
+    SEED_EPISODE.hostName,
+    JSON.stringify(SEED_EPISODE.segments),
+    SEED_EPISODE.sourceMode,
+    SEED_EPISODE.createdAt
+  );
+
+  const insertMem = db.prepare(`
+    INSERT INTO memories (id, family_id, title, year_label, place_label, member_id, image_url, illustration_key, extracted_text, doc_ai_status, interview_prompt_json, story_language, story_transcript, story_translations_json, story_audio_url, created_at, source_mode)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const mem of SEED_MEMORIES) {
+    insertMem.run(
+      mem.id,
+      DEFAULT_FAMILY_ID,
+      mem.title,
+      mem.yearLabel,
+      mem.placeLabel,
+      mem.memberId,
+      null,
+      mem.illustrationKey ?? null,
+      mem.extractedText ?? null,
+      mem.docAiStatus ?? null,
+      JSON.stringify(mem.interviewPrompt),
+      mem.storyLanguage ?? null,
+      mem.storyTranscript ?? null,
+      mem.storyTranslations ? JSON.stringify(mem.storyTranslations) : null,
+      null,
+      mem.createdAt,
+      mem.sourceMode
+    );
+  }
+}
+
+export function getFullState(): {
+  family: FamilyProfile;
+  members: FamilyMember[];
+  notes: VoiceNote[];
+  nudges: CallNudge[];
+  callLogs: CallLogEntry[];
+  episode: WeeklyEpisode;
+  episodes: WeeklyEpisode[];
+  memories: MemoryItem[];
+  stats: BackendStats;
+} {
+  const db = getDb();
+
+  const famRow = db
+    .prepare("SELECT * FROM families WHERE id = ?")
+    .get(DEFAULT_FAMILY_ID) as Record<string, string>;
+  const family: FamilyProfile = {
+    id: famRow.id,
+    code: famRow.code,
+    name: famRow.name,
+    createdAt: famRow.created_at,
+  };
+
+  const memberRows = db
+    .prepare("SELECT * FROM members WHERE family_id = ? ORDER BY rowid ASC")
+    .all(DEFAULT_FAMILY_ID) as Array<Record<string, string>>;
+  const members: FamilyMember[] = memberRows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    relation: r.relation,
+    city: r.city,
+    phone: r.phone,
+    preferredLang: r.preferred_lang as SupportedLang,
+    avatarInitials: r.avatar_initials,
+    accentColor: r.accent_color,
+    bio: r.bio,
+    lastCalledDaysAgo: daysSinceIso(r.last_called_at),
+  }));
+
+  const noteRows = db
+    .prepare("SELECT * FROM voice_notes WHERE family_id = ? ORDER BY created_at DESC LIMIT 50")
+    .all(DEFAULT_FAMILY_ID) as Array<Record<string, unknown>>;
+  const notes: VoiceNote[] = noteRows.map((r) => ({
+    id: String(r.id),
+    memberId: String(r.member_id),
+    createdAt: String(r.created_at),
+    durationSec: Number(r.duration_sec),
+    language: String(r.language) as SupportedLang,
+    originalTranscript: String(r.original_transcript),
+    englishSummary: String(r.english_summary),
+    translations: JSON.parse(String(r.translations_json || "{}")),
+    mood: String(r.mood) as MoodTag,
+    urgency: String(r.urgency) as UrgencyLevel,
+    sourceLabel: String(r.source_label) === "whatsapp" ? "whatsapp" : "mic",
+    audioUrl: r.audio_url ? String(r.audio_url) : undefined,
+    sourceMode: String(r.source_mode) === "live" ? "live" : "demo",
+  }));
+
+  const todayPrefix = new Date().toISOString().slice(0, 10);
+  const nudgeRows = db
+    .prepare(
+      `SELECT * FROM call_nudges WHERE family_id = ?
+       ORDER BY CASE urgency WHEN 'today' THEN 0 WHEN 'soon' THEN 1 ELSE 2 END, created_at DESC`
+    )
+    .all(DEFAULT_FAMILY_ID) as Array<Record<string, unknown>>;
+  const nudges: CallNudge[] = nudgeRows.map((r) => {
+    const calledAt = r.called_at ? String(r.called_at) : null;
+    return {
+      id: String(r.id),
+      memberId: String(r.member_id),
+      urgency: String(r.urgency) as UrgencyLevel,
+      headline: String(r.headline),
+      reason: String(r.reason),
+      bestWindow: String(r.best_window),
+      starters: JSON.parse(String(r.starters_json || "{}")),
+      linkedNoteId: r.linked_note_id ? String(r.linked_note_id) : undefined,
+      calledToday: Boolean(calledAt && calledAt.startsWith(todayPrefix)),
+      sourceMode: String(r.source_mode) === "live" ? "live" : "demo",
+    };
+  });
+
+  const epRows = db
+    .prepare("SELECT * FROM episodes WHERE family_id = ? ORDER BY created_at DESC LIMIT 12")
+    .all(DEFAULT_FAMILY_ID) as Array<Record<string, unknown>>;
+  const episodes: WeeklyEpisode[] = epRows.map((r) => ({
+    id: String(r.id),
+    editionLabel: String(r.edition_label),
+    title: String(r.title),
+    subtitle: String(r.subtitle),
+    dateLabel: String(r.date_label),
+    language: String(r.language) as SupportedLang,
+    hostName: String(r.host_name),
+    segments: JSON.parse(String(r.segments_json || "[]")) as EpisodeSegment[],
+    sourceMode: String(r.source_mode) === "live" ? "live" : "demo",
+    createdAt: String(r.created_at),
+  }));
+
+  const memRows = db
+    .prepare("SELECT * FROM memories WHERE family_id = ? ORDER BY created_at DESC")
+    .all(DEFAULT_FAMILY_ID) as Array<Record<string, unknown>>;
+  const memories: MemoryItem[] = memRows.map((r) => ({
+    id: String(r.id),
+    title: String(r.title),
+    yearLabel: String(r.year_label),
+    placeLabel: String(r.place_label),
+    memberId: String(r.member_id),
+    imageUrl: r.image_url ? String(r.image_url) : undefined,
+    illustrationKey: r.illustration_key
+      ? (String(r.illustration_key) as MemoryItem["illustrationKey"])
+      : undefined,
+    extractedText: r.extracted_text ? String(r.extracted_text) : undefined,
+    docAiStatus: r.doc_ai_status
+      ? (String(r.doc_ai_status) as MemoryItem["docAiStatus"])
+      : undefined,
+    interviewPrompt: JSON.parse(String(r.interview_prompt_json || "{}")),
+    storyLanguage: r.story_language ? (String(r.story_language) as SupportedLang) : undefined,
+    storyTranscript: r.story_transcript ? String(r.story_transcript) : undefined,
+    storyTranslations: r.story_translations_json
+      ? JSON.parse(String(r.story_translations_json))
+      : undefined,
+    storyAudioUrl: r.story_audio_url ? String(r.story_audio_url) : undefined,
+    createdAt: String(r.created_at),
+    sourceMode: String(r.source_mode) === "live" ? "live" : "demo",
+  }));
+
+  const logRows = db
+    .prepare("SELECT * FROM call_logs WHERE family_id = ? ORDER BY called_at DESC LIMIT 30")
+    .all(DEFAULT_FAMILY_ID) as Array<Record<string, unknown>>;
+  const callLogs: CallLogEntry[] = logRows.map((r) => ({
+    id: String(r.id),
+    memberId: String(r.member_id),
+    nudgeId: r.nudge_id ? String(r.nudge_id) : undefined,
+    calledAt: String(r.called_at),
+    note: r.note ? String(r.note) : undefined,
+  }));
+
+  const sevenDaysAgo = new Date(Date.now() - 7 * 86400000).toISOString();
+  const callsWeekRow = db
+    .prepare("SELECT COUNT(*) as cnt FROM call_logs WHERE family_id = ? AND called_at >= ?")
+    .get(DEFAULT_FAMILY_ID, sevenDaysAgo) as { cnt: number };
+  const ttsRow = db.prepare("SELECT COUNT(*) as cnt FROM tts_cache").get() as { cnt: number };
+
+  const stats: BackendStats = {
+    totalNotes: notes.length,
+    callsThisWeek: Number(callsWeekRow?.cnt || 0),
+    memoriesTotal: memories.length,
+    memoriesWithStories: memories.filter((m) => Boolean(m.storyTranscript)).length,
+    cachedTtsClips: Number(ttsRow?.cnt || 0),
+    episodesCount: episodes.length,
+  };
+
+  return {
+    family,
+    members,
+    notes,
+    nudges,
+    callLogs,
+    episode: episodes[0] || SEED_EPISODE,
+    episodes,
+    memories,
+    stats,
+  };
+}
+
+export function insertMember(input: {
+  name: string;
+  relation: string;
+  city: string;
+  phone: string;
+  preferredLang: SupportedLang;
+  bio?: string;
+}): FamilyMember {
+  const db = getDb();
+  const id = `mem-${Date.now()}`;
+  const initials = input.name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || "F")
+    .join("");
+  const palette = ["#C2522D", "#2F6B55", "#8C5E2A", "#5C4D7D", "#3E6B89"];
+  const accentColor = palette[Math.floor(Math.random() * palette.length)];
+  const now = new Date().toISOString();
+
+  db.prepare(`
+    INSERT INTO members (id, family_id, name, relation, city, phone, preferred_lang, avatar_initials, accent_color, bio, last_called_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    DEFAULT_FAMILY_ID,
+    input.name.trim(),
+    input.relation.trim() || "Family",
+    input.city.trim() || "India",
+    input.phone.trim() || "+91",
+    input.preferredLang,
+    initials || "FM",
+    accentColor,
+    input.bio?.trim() || "Part of the Kaapi & Call circle.",
+    now
+  );
+
+  return {
+    id,
+    name: input.name.trim(),
+    relation: input.relation.trim() || "Family",
+    city: input.city.trim() || "India",
+    phone: input.phone.trim() || "+91",
+    preferredLang: input.preferredLang,
+    avatarInitials: initials || "FM",
+    accentColor,
+    bio: input.bio?.trim() || "Part of the Kaapi & Call circle.",
+    lastCalledDaysAgo: 0,
+  };
+}
+
+export function getMemberById(memberId: string): FamilyMember | null {
+  const db = getDb();
+  const r = db
+    .prepare("SELECT * FROM members WHERE family_id = ? AND id = ?")
+    .get(DEFAULT_FAMILY_ID, memberId) as Record<string, string> | undefined;
+  if (!r) return null;
+  return {
+    id: r.id,
+    name: r.name,
+    relation: r.relation,
+    city: r.city,
+    phone: r.phone,
+    preferredLang: r.preferred_lang as SupportedLang,
+    avatarInitials: r.avatar_initials,
+    accentColor: r.accent_color,
+    bio: r.bio,
+    lastCalledDaysAgo: daysSinceIso(r.last_called_at),
+  };
+}
+
+export function saveVoiceNoteAndNudge(note: VoiceNote, nudge: CallNudge): void {
+  const db = getDb();
+  db.prepare(`
+    INSERT INTO voice_notes (id, family_id, member_id, created_at, duration_sec, language, original_transcript, english_summary, translations_json, mood, urgency, source_label, audio_url, source_mode)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    note.id,
+    DEFAULT_FAMILY_ID,
+    note.memberId,
+    note.createdAt,
+    note.durationSec,
+    note.language,
+    note.originalTranscript,
+    note.englishSummary,
+    JSON.stringify(note.translations),
+    note.mood,
+    note.urgency,
+    note.sourceLabel,
+    note.audioUrl ?? null,
+    note.sourceMode
+  );
+
+  // Replace older nudge for the same family member so Call Radar stays crisp and de-duplicated
+  db.prepare("DELETE FROM call_nudges WHERE family_id = ? AND member_id = ?").run(
+    DEFAULT_FAMILY_ID,
+    nudge.memberId
+  );
+
+  db.prepare(`
+    INSERT INTO call_nudges (id, family_id, member_id, urgency, headline, reason, best_window, starters_json, linked_note_id, called_at, created_at, source_mode)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    nudge.id,
+    DEFAULT_FAMILY_ID,
+    nudge.memberId,
+    nudge.urgency,
+    nudge.headline,
+    nudge.reason,
+    nudge.bestWindow,
+    JSON.stringify(nudge.starters),
+    nudge.linkedNoteId ?? note.id,
+    null,
+    new Date().toISOString(),
+    nudge.sourceMode
+  );
+}
+
+export function logFamilyCall(input: {
+  memberId: string;
+  nudgeId?: string;
+  called: boolean;
+  note?: string;
+}): void {
+  const db = getDb();
+  const now = new Date().toISOString();
+
+  if (input.called) {
+    db.prepare(
+      "INSERT INTO call_logs (id, family_id, member_id, nudge_id, called_at, note) VALUES (?, ?, ?, ?, ?, ?)"
+    ).run(
+      `call-${Date.now()}`,
+      DEFAULT_FAMILY_ID,
+      input.memberId,
+      input.nudgeId ?? null,
+      now,
+      input.note ?? null
+    );
+    db.prepare("UPDATE members SET last_called_at = ? WHERE family_id = ? AND id = ?").run(
+      now,
+      DEFAULT_FAMILY_ID,
+      input.memberId
+    );
+    if (input.nudgeId) {
+      db.prepare("UPDATE call_nudges SET called_at = ? WHERE family_id = ? AND id = ?").run(
+        now,
+        DEFAULT_FAMILY_ID,
+        input.nudgeId
+      );
+    }
+  } else if (input.nudgeId) {
+    db.prepare("UPDATE call_nudges SET called_at = NULL WHERE family_id = ? AND id = ?").run(
+      DEFAULT_FAMILY_ID,
+      input.nudgeId
+    );
+  }
+}
+
+export function saveEpisodeRecord(episode: WeeklyEpisode): void {
+  const db = getDb();
+  db.prepare(`
+    INSERT INTO episodes (id, family_id, week_key, edition_label, title, subtitle, date_label, language, host_name, segments_json, source_mode, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    episode.id,
+    DEFAULT_FAMILY_ID,
+    getCurrentWeekKey(),
+    episode.editionLabel,
+    episode.title,
+    episode.subtitle,
+    episode.dateLabel,
+    episode.language,
+    episode.hostName,
+    JSON.stringify(episode.segments),
+    episode.sourceMode,
+    episode.createdAt
+  );
+}
+
+export function insertMemoryRecord(memory: MemoryItem): void {
+  const db = getDb();
+  db.prepare(`
+    INSERT INTO memories (id, family_id, title, year_label, place_label, member_id, image_url, illustration_key, extracted_text, doc_ai_status, interview_prompt_json, story_language, story_transcript, story_translations_json, story_audio_url, created_at, source_mode)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    memory.id,
+    DEFAULT_FAMILY_ID,
+    memory.title,
+    memory.yearLabel,
+    memory.placeLabel,
+    memory.memberId,
+    memory.imageUrl ?? null,
+    memory.illustrationKey ?? null,
+    memory.extractedText ?? null,
+    memory.docAiStatus ?? null,
+    JSON.stringify(memory.interviewPrompt),
+    memory.storyLanguage ?? null,
+    memory.storyTranscript ?? null,
+    memory.storyTranslations ? JSON.stringify(memory.storyTranslations) : null,
+    memory.storyAudioUrl ?? null,
+    memory.createdAt,
+    memory.sourceMode
+  );
+}
+
+export function attachMemoryStoryRecord(
+  memoryId: string,
+  payload: {
+    storyLanguage: SupportedLang;
+    storyTranscript: string;
+    storyTranslations: Partial<Record<SupportedLang, string>>;
+    storyAudioUrl?: string;
+    sourceMode: "live" | "demo";
+  }
+): MemoryItem | null {
+  const db = getDb();
+  db.prepare(`
+    UPDATE memories
+    SET story_language = ?, story_transcript = ?, story_translations_json = ?, story_audio_url = ?, source_mode = ?
+    WHERE family_id = ? AND id = ?
+  `).run(
+    payload.storyLanguage,
+    payload.storyTranscript,
+    JSON.stringify(payload.storyTranslations),
+    payload.storyAudioUrl ?? null,
+    payload.sourceMode,
+    DEFAULT_FAMILY_ID,
+    memoryId
+  );
+
+  const r = db
+    .prepare("SELECT * FROM memories WHERE family_id = ? AND id = ?")
+    .get(DEFAULT_FAMILY_ID, memoryId) as Record<string, unknown> | undefined;
+  if (!r) return null;
+  return {
+    id: String(r.id),
+    title: String(r.title),
+    yearLabel: String(r.year_label),
+    placeLabel: String(r.place_label),
+    memberId: String(r.member_id),
+    imageUrl: r.image_url ? String(r.image_url) : undefined,
+    illustrationKey: r.illustration_key
+      ? (String(r.illustration_key) as MemoryItem["illustrationKey"])
+      : undefined,
+    extractedText: r.extracted_text ? String(r.extracted_text) : undefined,
+    docAiStatus: r.doc_ai_status
+      ? (String(r.doc_ai_status) as MemoryItem["docAiStatus"])
+      : undefined,
+    interviewPrompt: JSON.parse(String(r.interview_prompt_json || "{}")),
+    storyLanguage: r.story_language ? (String(r.story_language) as SupportedLang) : undefined,
+    storyTranscript: r.story_transcript ? String(r.story_transcript) : undefined,
+    storyTranslations: r.story_translations_json
+      ? JSON.parse(String(r.story_translations_json))
+      : undefined,
+    storyAudioUrl: r.story_audio_url ? String(r.story_audio_url) : undefined,
+    createdAt: String(r.created_at),
+    sourceMode: String(r.source_mode) === "live" ? "live" : "demo",
+  };
+}
+
+export function getCachedTtsUrl(hash: string): string | null {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT audio_url FROM tts_cache WHERE hash = ?")
+    .get(hash) as { audio_url: string } | undefined;
+  return row?.audio_url ?? null;
+}
+
+export function setCachedTtsUrl(
+  hash: string,
+  language: SupportedLang,
+  text: string,
+  audioUrl: string
+): void {
+  const db = getDb();
+  db.prepare(`
+    INSERT OR REPLACE INTO tts_cache (hash, language, text_preview, audio_url, created_at)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(hash, language, text.slice(0, 80), audioUrl, new Date().toISOString());
+}

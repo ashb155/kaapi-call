@@ -1,0 +1,83 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-cream: #faf5ec;
+  --color-paper: #fffbf4;
+  --color-sand: #e8dcca;
+  --color-ink: #231a14;
+  --color-cocoa: #6e5b4b;
+  --color-terracotta: #c2522d;
+  --color-terracotta-dark: #9f3e1e;
+  --color-turmeric: #d99429;
+  --color-sage: #2f6b55;
+  --color-plum: #5c4d7d;
+
+  --font-display: "Fraunces", Georgia, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", "Noto Sans Devanagari", "Noto Sans Kannada", system-ui, sans-serif;
+}
+
+body {
+  font-family: "Plus Jakarta Sans", "Noto Sans Devanagari", "Noto Sans Kannada", system-ui, sans-serif;
+  background-image: radial-gradient(circle at 15% 15%, rgba(217, 148, 41, 0.08), transparent 38%),
+    radial-gradient(circle at 85% 80%, rgba(194, 82, 45, 0.08), transparent 42%);
+  min-height: 100dvh;
+}
+
+.font-display {
+  font-family: "Fraunces", Georgia, "Times New Roman", serif;
+}
+
+/* Gentle senior-friendly scale helper */
+.senior-mode {
+  font-size: 112.5%;
+}
+
+@keyframes eq-bar {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.animate-eq-1 {
+  animation: eq-bar 0.85s ease-in-out infinite;
+}
+.animate-eq-2 {
+  animation: eq-bar 0.65s ease-in-out infinite 0.15s;
+}
+.animate-eq-3 {
+  animation: eq-bar 0.95s ease-in-out infinite 0.3s;
+}
+.animate-eq-4 {
+  animation: eq-bar 0.75s ease-in-out infinite 0.2s;
+}
+
+@keyframes pulse-ring {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.75;
+  }
+  70% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+}
+
+.animate-pulse-ring {
+  animation: pulse-ring 1.6s cubic-bezier(0.2, 0.6, 0.4, 1) infinite;
+}
+
+/* Clean custom scrollbars inside phone shell */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

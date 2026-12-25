@@ -1,0 +1,18 @@
+{
+  "name": "Kaapi & Call — Family Radio & Call Radar",
+  "short_name": "Kaapi & Call",
+  "description": "Live call nudges, weekly Sunday family radio, and preserved photo voice stories in Hindi, Kannada, and English.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF5EC",
+  "theme_color": "#C2522D",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,123 @@
+export type SupportedLang = "en-IN" | "hi-IN" | "kn-IN";
+
+export type MoodTag = "warm" | "tired" | "celebrating" | "worried" | "nostalgic";
+
+export type UrgencyLevel = "today" | "soon" | "calm";
+
+export interface FamilyMember {
+  id: string;
+  name: string;
+  relation: string;
+  city: string;
+  phone: string;
+  preferredLang: SupportedLang;
+  avatarInitials: string;
+  accentColor: string;
+  lastCalledDaysAgo: number;
+  bio: string;
+}
+
+export interface VoiceNote {
+  id: string;
+  memberId: string;
+  createdAt: string; // ISO string
+  durationSec: number;
+  language: SupportedLang;
+  originalTranscript: string;
+  englishSummary: string;
+  translations: Partial<Record<SupportedLang, string>>;
+  mood: MoodTag;
+  urgency: UrgencyLevel;
+  sourceLabel: "mic" | "whatsapp";
+  audioUrl?: string; // local objectURL or base64 data url for session playback
+  sourceMode: "live" | "demo";
+}
+
+export interface CallNudge {
+  id: string;
+  memberId: string;
+  urgency: UrgencyLevel;
+  headline: string;
+  reason: string;
+  bestWindow: string;
+  starters: {
+    "en-IN": string[];
+    "hi-IN": string[];
+    "kn-IN": string[];
+  };
+  linkedNoteId?: string;
+  calledToday?: boolean;
+  sourceMode: "live" | "demo";
+}
+
+export interface EpisodeSegment {
+  id: string;
+  speakerLabel: string;
+  role: "host" | "update" | "call_radar" | "memory" | "outro";
+  memberId?: string;
+  text: string;
+  englishCaption: string;
+  durationHintSec: number;
+  audioUrl?: string; // persisted /api/media/tts/<hash>.wav
+  audioBase64?: string;
+}
+
+export interface CallLogEntry {
+  id: string;
+  memberId: string;
+  nudgeId?: string;
+  calledAt: string;
+  note?: string;
+}
+
+export interface FamilyProfile {
+  id: string;
+  code: string;
+  name: string;
+  createdAt: string;
+}
+
+export interface BackendStats {
+  totalNotes: number;
+  callsThisWeek: number;
+  memoriesTotal: number;
+  memoriesWithStories: number;
+  cachedTtsClips: number;
+  episodesCount: number;
+}
+
+export interface WeeklyEpisode {
+  id: string;
+  editionLabel: string;
+  title: string;
+  subtitle: string;
+  dateLabel: string;
+  language: SupportedLang;
+  hostName: string;
+  segments: EpisodeSegment[];
+  sourceMode: "live" | "demo";
+  createdAt: string;
+}
+
+export interface MemoryItem {
+  id: string;
+  title: string;
+  yearLabel: string;
+  placeLabel: string;
+  memberId: string;
+  imageUrl?: string; // uploaded photo data URL
+  illustrationKey?: "mysuru-wedding" | "recipe-card" | "delhi-winter";
+  extractedText?: string; // from Sarvam Vision Document AI
+  docAiStatus?: "parsed" | "no_text" | "demo" | "skipped";
+  interviewPrompt: {
+    "en-IN": string;
+    "hi-IN": string;
+    "kn-IN": string;
+  };
+  storyLanguage?: SupportedLang;
+  storyTranscript?: string;
+  storyTranslations?: Partial<Record<SupportedLang, string>>;
+  storyAudioUrl?: string;
+  createdAt: string;
+  sourceMode: "live" | "demo";
+}
