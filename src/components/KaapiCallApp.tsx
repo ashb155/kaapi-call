@@ -614,12 +614,28 @@ export function KaapiCallApp() {
           <button
             type="button"
             onClick={() => setTab("today")}
-            className={`flex flex-col items-center gap-1 rounded-2xl py-1.5 transition ${
+            className={`relative flex flex-col items-center gap-1 rounded-2xl py-1.5 transition ${
               tab === "today" ? "text-[#C2522D]" : "text-[#8E7A68]"
             }`}
           >
             <PhoneCall className="h-5 w-5" />
             <span className="text-[10px] font-bold">Radar</span>
+            {(() => {
+              const endOfToday = new Date();
+              endOfToday.setHours(23, 59, 59, 999);
+              const dueCount = reminders.filter(
+                (r) => r.status === "pending" && new Date(r.dueAt).getTime() <= endOfToday.getTime()
+              ).length;
+              if (dueCount <= 0) return null;
+              return (
+                <span
+                  title={`${dueCount} reminder${dueCount === 1 ? "" : "s"} due today`}
+                  className="absolute right-3 top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#C2522D] px-1 text-[9px] font-bold text-white"
+                >
+                  {dueCount}
+                </span>
+              );
+            })()}
           </button>
 
           <button
