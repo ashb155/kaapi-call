@@ -24,6 +24,33 @@ function getHeaders(isJson = true): Record<string, string> {
   return headers;
 }
 
+/** A failed Sarvam call. `short` is safe to log: an error body can repeat what was sent. */
+class SarvamFailure extends Error {
+  constructor(
+    message: string,
+    readonly short: string
+  ) {
+    super(message);
+  }
+}
+
+async function httpFailure(label: string, res: Response): Promise<SarvamFailure> {
+  const body = await res.text();
+  let code: unknown;
+  try {
+    code = JSON.parse(body)?.error?.code;
+  } catch {
+    // not JSON: the status alone will do
+  }
+  const short = typeof code === "string" && /^\w{1,60}$/.test(code) ? `${res.status} ${code}` : `${res.status}`;
+  return new SarvamFailure(`${label} (${res.status}): ${body.slice(0, 240)}`, short);
+}
+
+function warnFailed(task: string, model: string, err: unknown): void {
+  const why = err instanceof SarvamFailure ? err.short : err instanceof Error ? err.name : "unknown";
+  console.warn(`${task}: ${model} failed (${why})`);
+}
+
 export interface SttResult {
   transcript: string;
   languageCode: string;
@@ -35,12 +62,14 @@ export async function transcribeAudio(
   languageCode: SupportedLang | "unknown" = "unknown",
   mode: "codemix" | "transcribe" | "translate" = "codemix"
 ): Promise<SttResult> {
+  const model = process.env.SARVAM_STT_MODEL || "saaras:v4";
   const formData = new FormData();
   formData.append("file", file, filename);
-  formData.append("model", process.env.SARVAM_STT_MODEL || "saaras:v4");
+  formData.append("model", model);
   formData.append("language_code", languageCode);
   formData.append("mode", mode);
 
+  const deadline = Date.now() + TRANSCRIBE_LIMIT_MS;
   const res = await fetch(`${SARVAM_BASE}/speech-to-text`, {
     method: "POST",
     headers: getHeaders(false),
@@ -48,20 +77,149 @@ export async function transcribeAudio(
     signal: AbortSignal.timeout(25000),
   });
 
-  if (!res.ok) {
+  let data: { transcript?: string; language_code?: string | null };
+  if (res.ok) {
+    data = await res.json();
+  } else {
     const errText = await res.text();
-    throw new Error(`Saaras STT failed (${res.status}): ${errText.slice(0, 240)}`);
+    if (res.status !== 400 || !errText.includes("exceeds the maximum limit of 30 seconds")) {
+      throw new Error(`Saaras STT failed (${res.status}): ${errText.slice(0, 240)}`);
+    }
+    const jobParameters = { model, language_code: languageCode, mode };
+    data = await transcribeLong(file, filename, jobParameters, deadline);
   }
-
-  const data = (await res.json()) as {
-    transcript?: string;
-    language_code?: string;
-  };
 
   return {
     transcript: data.transcript?.trim() ?? "",
     languageCode: data.language_code ?? languageCode,
   };
+}
+
+// The app calls a note interrupted after 5 minutes (300 s). Worst case for one note:
+// transcription 180 s (first request and batch job together) + chat 2 x 25 s
+// + translation 45 s (the languages run side by side) = 275 s.
+const TRANSCRIBE_LIMIT_MS = 180_000;
+const POLL_MS = 5000;
+
+interface BatchStatus {
+  job_state?: string;
+  error_message?: string | null;
+  job_details?: Array<{
+    state?: string;
+    error_message?: string | null;
+    outputs?: Array<{ file_name: string }>;
+  }>;
+}
+
+type SignedUrls = Record<string, { file_url?: string }> | undefined;
+
+/** Recordings over 30 seconds go through Sarvam's batch job: create, upload, start, wait, download. */
+async function transcribeLong(
+  file: Blob,
+  filename: string,
+  jobParameters: Record<string, string>,
+  deadline: number
+): Promise<{ transcript: string; language_code?: string | null }> {
+  const timeLeft = (max: number) => {
+    const left = deadline - Date.now();
+    if (left <= 0) throw new Error("Saaras batch job took too long");
+    return AbortSignal.timeout(Math.min(left, max));
+  };
+
+  const api = async <T>(step: string, path: string, body?: unknown): Promise<T> => {
+    const res = await fetch(`${SARVAM_BASE}/speech-to-text/job/v1${path}`, {
+      method: "POST",
+      headers: getHeaders(body !== undefined),
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: timeLeft(20000),
+    });
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Saaras batch ${step} failed (${res.status}): ${safe(errText)}`);
+    }
+    return (await res.json()) as T;
+  };
+
+  // Upload and download links point to outside storage: no key, and they are never repeated in errors
+  const storage = async (step: string, urls: SignedUrls, init: RequestInit) => {
+    const url = Object.values(urls ?? {})[0]?.file_url;
+    if (!url?.startsWith("https://")) throw new Error(`Saaras batch ${step}: no https link`);
+    const signal = timeLeft(60000);
+    let res: Response;
+    try {
+      res = await fetch(url, { ...init, signal });
+    } catch {
+      throw new Error(`Saaras batch ${step} failed: could not reach storage`);
+    }
+    if (!res.ok) throw new Error(`Saaras batch ${step} failed (${res.status})`);
+    return res;
+  };
+
+  const { job_id: jobId } = await api<{ job_id?: string }>("create", "", {
+    job_parameters: jobParameters,
+  });
+  if (!jobId) throw new Error("Saaras batch create returned no job id");
+
+  const upload = await api<{ upload_urls?: SignedUrls }>("upload link", "/upload-files", {
+    job_id: jobId,
+    files: [filename],
+  });
+  await storage("upload", upload.upload_urls, {
+    method: "PUT",
+    headers: {
+      "x-ms-blob-type": "BlockBlob",
+      "Content-Type": file.type || "application/octet-stream",
+    },
+    body: file,
+  });
+
+  await api("start", `/${jobId}/start`);
+
+  let status: BatchStatus = {};
+  while (!["Completed", "PartiallyCompleted", "Failed"].includes(status.job_state ?? "")) {
+    const wait = Math.max(0, Math.min(POLL_MS, deadline - Date.now()));
+    await new Promise((r) => setTimeout(r, wait));
+    const signal = timeLeft(15000);
+    let res: Response;
+    try {
+      res = await fetch(`${SARVAM_BASE}/speech-to-text/job/v1/${jobId}/status`, {
+        headers: getHeaders(false),
+        signal,
+      });
+      if (res.ok) status = (await res.json()) as BatchStatus;
+    } catch {
+      continue; // one missed check doesn't lose the job
+    }
+    if (!res.ok && res.status !== 429 && res.status < 500) {
+      throw new Error(`Saaras batch status failed (${res.status})`);
+    }
+  }
+
+  const detail = status.job_details?.[0];
+  const output = detail?.state === "Success" ? detail.outputs?.[0]?.file_name : undefined;
+  if (status.job_state === "Failed" || !output) {
+    const why = detail?.error_message || status.error_message || "no transcript file";
+    throw new Error(`Saaras batch job failed: ${safe(why)}`);
+  }
+
+  const download = await api<{ download_urls?: SignedUrls }>("download link", "/download-files", {
+    job_id: jobId,
+    files: [output],
+  });
+  const result = await storage("download", download.download_urls, { method: "GET" });
+  const data = (await result.json().catch(() => null)) as {
+    transcript?: unknown;
+    language_code?: string | null;
+  } | null;
+  if (typeof data?.transcript !== "string") {
+    throw new Error("Saaras batch result has no transcript");
+  }
+  return { transcript: data.transcript, language_code: data.language_code };
+}
+
+/** Error text from outside, without links, which may carry a signature. */
+function safe(message: string): string {
+  return message.replace(/https?:\/\/[^\s"']+/g, "[link]").slice(0, 240);
 }
 
 export async function translateText(
@@ -73,47 +231,108 @@ export async function translateText(
   if (!trimmed) return "";
   if (sourceLang !== "auto" && sourceLang === targetLang) return trimmed;
 
-  const model = process.env.SARVAM_TRANSLATE_MODEL || "mayura:v1";
-  const body = {
-    input: trimmed.slice(0, 1900),
-    source_language_code: sourceLang,
-    target_language_code: targetLang,
-    model,
-    speaker_gender: "Female",
-    mode: "formal",
-    enable_preprocessing: true,
+  const deadline = Date.now() + TRANSLATE_LIMIT_MS;
+  let out = "";
+  // One piece at a time, so a long note in several languages stays within 60 requests a minute
+  for (const { piece, gap } of splitForTranslation(trimmed)) {
+    out += (await translatePiece(piece, sourceLang, targetLang, deadline)) + gap;
+  }
+  return out;
+}
+
+// mayura:v1 takes 1,000 characters at most, sarvam-translate:v1 takes 2,000
+const PIECE_MAX = 1000;
+const TRANSLATE_LIMIT_MS = 45_000;
+
+/** Cuts after a sentence, else at a space, else between characters. Only spaces are dropped. */
+function splitForTranslation(text: string): Array<{ piece: string; gap: string }> {
+  const pieces: Array<{ piece: string; gap: string }> = [];
+  let rest = text;
+  while (rest.length > PIECE_MAX) {
+    const cut = cutPoint(rest);
+    const piece = rest.slice(0, cut).trimEnd();
+    const after = rest.slice(piece.length);
+    const space = after.slice(0, after.length - after.trimStart().length);
+    pieces.push({ piece, gap: space.includes("\n") ? space : " " });
+    rest = after.trimStart();
+  }
+  pieces.push({ piece: rest, gap: "" });
+  return pieces;
+}
+
+/** Where the next piece ends: above 0 and at most PIECE_MAX. */
+function cutPoint(text: string): number {
+  const head = text.slice(0, PIECE_MAX + 1);
+  const lastEnd = (pattern: RegExp) => {
+    let end = 0;
+    for (const m of head.matchAll(pattern)) {
+      const at = m.index + m[0].length;
+      if (at <= PIECE_MAX) end = at;
+    }
+    return end;
   };
+  // A sentence end in the first half would make needlessly many pieces
+  const sentence = lastEnd(/[.!?](?=\s)|[\u0964\u0965\n]/g);
+  if (sentence > PIECE_MAX / 2) return sentence;
+  const space = lastEnd(/\s/g);
+  if (space) return space;
 
-  const res = await fetch(`${SARVAM_BASE}/translate`, {
-    method: "POST",
-    headers: getHeaders(true),
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(15000),
-  });
+  // No space at all: keep vowel signs and emoji whole, and never cut after a virama or joiner
+  let whole = 0;
+  for (const { index } of new Intl.Segmenter().segment(text.slice(0, PIECE_MAX + 20))) {
+    if (index > PIECE_MAX) break;
+    if (!/[\u094d\u09cd\u0a4d\u0acd\u0b4d\u0bcd\u0c4d\u0ccd\u0d4d\u200c\u200d]$/.test(text.slice(0, index))) {
+      whole = index;
+    }
+  }
+  // Only a single "character" longer than a whole piece gets here
+  return whole || (/[\ud800-\udbff]/.test(text[PIECE_MAX - 1]) ? PIECE_MAX - 1 : PIECE_MAX);
+}
 
-  if (!res.ok) {
-    // Fallback to sarvam-translate:v1 (supports all 22 Indic languages including od-IN)
-    const fallbackRes = await fetch(`${SARVAM_BASE}/translate`, {
+/** One piece, on the first model and then the backup. */
+async function translatePiece(
+  input: string,
+  sourceLang: SupportedLang | "auto",
+  targetLang: SupportedLang,
+  deadline: number
+): Promise<string> {
+  const ask = async (body: Record<string, unknown>): Promise<string> => {
+    const left = deadline - Date.now();
+    if (left <= 0) throw new Error("Translate took too long");
+    const res = await fetch(`${SARVAM_BASE}/translate`, {
       method: "POST",
       headers: getHeaders(true),
-      body: JSON.stringify({
-        input: trimmed.slice(0, 1900),
-        source_language_code: sourceLang === "auto" ? "en-IN" : sourceLang,
-        target_language_code: targetLang,
-        model: "sarvam-translate:v1",
-      }),
-      signal: AbortSignal.timeout(15000),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(Math.min(left, 15000)),
     });
-    if (!fallbackRes.ok) {
-      const errText = await fallbackRes.text();
-      throw new Error(`Translate failed (${fallbackRes.status}): ${errText.slice(0, 240)}`);
-    }
-    const fallbackData = (await fallbackRes.json()) as { translated_text?: string };
-    return fallbackData.translated_text?.trim() ?? trimmed;
-  }
+    if (!res.ok) throw await httpFailure("Translate failed", res);
+    const data = (await res.json()) as { translated_text?: string };
+    const out = data.translated_text?.trim();
+    if (!out) throw new SarvamFailure("Translate returned no translated text", "empty answer");
+    return out;
+  };
 
-  const data = (await res.json()) as { translated_text?: string };
-  return data.translated_text?.trim() ?? trimmed;
+  const model = process.env.SARVAM_TRANSLATE_MODEL || "mayura:v1";
+  try {
+    return await ask({
+      input,
+      source_language_code: sourceLang,
+      target_language_code: targetLang,
+      model,
+      speaker_gender: "Female",
+      mode: "formal",
+      enable_preprocessing: true,
+    });
+  } catch (err) {
+    warnFailed("Translate", model, err);
+    // Fallback to sarvam-translate:v1 (supports all 22 Indic languages including od-IN)
+    return ask({
+      input,
+      source_language_code: sourceLang === "auto" ? "en-IN" : sourceLang,
+      target_language_code: targetLang,
+      model: "sarvam-translate:v1",
+    });
+  }
 }
 
 export async function chatCompletionJson<T>(
@@ -140,46 +359,49 @@ export async function chatCompletionJson<T>(
       ],
     };
     if (model === "sarvam-105b") {
-      payload.reasoning_effort = "low";
+      // Reasoning is on by default and can use up all of max_tokens, leaving no answer
+      payload.reasoning_effort = "none";
     }
 
-    const res = await fetch(`${SARVAM_BASE}/v2/chat/completions`, {
-      method: "POST",
-      headers: getHeaders(true),
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(25000),
-    });
+    try {
+      const res = await fetch(`${SARVAM_BASE}/v2/chat/completions`, {
+        method: "POST",
+        headers: getHeaders(true),
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(25000),
+      });
 
-    if (!res.ok) {
-      const errText = await res.text();
-      lastError = `Sarvam chat failed (${res.status}): ${errText.slice(0, 240)}`;
-      continue;
+      if (!res.ok) throw await httpFailure("Sarvam chat failed", res);
+
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string | null } }>;
+      };
+
+      const raw = data.choices?.[0]?.message?.content?.trim() ?? "";
+      if (!raw) throw new SarvamFailure(`${model} returned empty content`, "empty answer");
+
+      const cleaned = raw
+        .replace(/^```json\s*/i, "")
+        .replace(/^```\s*/i, "")
+        .replace(/\s*```$/, "")
+        .trim();
+
+      const firstBrace = cleaned.indexOf("{");
+      const lastBrace = cleaned.lastIndexOf("}");
+      const jsonSlice =
+        firstBrace !== -1 && lastBrace > firstBrace
+          ? cleaned.slice(firstBrace, lastBrace + 1)
+          : cleaned;
+
+      return JSON.parse(jsonSlice) as T;
+    } catch (err) {
+      // A timeout, a network error or broken JSON also goes to the backup model
+      warnFailed("Chat", model, err);
+      lastError =
+        err instanceof SarvamFailure
+          ? err.message
+          : `${model} failed: ${err instanceof Error ? err.message : err}`;
     }
-
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string | null } }>;
-    };
-
-    const raw = data.choices?.[0]?.message?.content?.trim() ?? "";
-    if (!raw) {
-      lastError = `${model} returned empty content (reasoning tokens exhausted)`;
-      continue;
-    }
-
-    const cleaned = raw
-      .replace(/^```json\s*/i, "")
-      .replace(/^```\s*/i, "")
-      .replace(/\s*```$/, "")
-      .trim();
-
-    const firstBrace = cleaned.indexOf("{");
-    const lastBrace = cleaned.lastIndexOf("}");
-    const jsonSlice =
-      firstBrace !== -1 && lastBrace > firstBrace
-        ? cleaned.slice(firstBrace, lastBrace + 1)
-        : cleaned;
-
-    return JSON.parse(jsonSlice) as T;
   }
 
   throw new Error(lastError);
@@ -191,6 +413,16 @@ export async function synthesizeSpeech(
   pace = 0.96,
   gender: "female" | "male" = "female"
 ): Promise<string> {
+  return (await synthesizeSpeechDetailed(text, targetLang, pace, gender)).audio;
+}
+
+/** The same speech, with the model and voice that really made it. */
+export async function synthesizeSpeechDetailed(
+  text: string,
+  targetLang: SupportedLang,
+  pace = 0.96,
+  gender: "female" | "male" = "female"
+): Promise<{ audio: string; model: string; speaker: string }> {
   const meta = LANGUAGES[targetLang];
   const clipped = text.trim().slice(0, 1800);
   if (!clipped) throw new Error("Empty text for TTS");
@@ -199,49 +431,34 @@ export async function synthesizeSpeech(
   const v4Speaker = gender === "male" ? meta.v4MaleSpeaker : meta.v4Speaker;
   const v3Speaker = gender === "male" ? meta.v3MaleSpeaker : meta.v3Speaker;
 
-  // Try Bulbul v4 Flash with native regional gender-matched speaker
-  const primaryRes = await fetch(`${SARVAM_BASE}/text-to-speech`, {
-    method: "POST",
-    headers: getHeaders(true),
-    body: JSON.stringify({
-      text: clipped,
-      target_language_code: targetLang,
-      model: primaryModel,
-      speaker: primaryModel.includes("v3") ? v3Speaker : v4Speaker,
-      pace,
-      speech_sample_rate: 24000,
-    }),
-    signal: AbortSignal.timeout(22000),
-  });
+  const speak = async (model: string, speaker: string) => {
+    const res = await fetch(`${SARVAM_BASE}/text-to-speech`, {
+      method: "POST",
+      headers: getHeaders(true),
+      body: JSON.stringify({
+        text: clipped,
+        language_code: targetLang,
+        model,
+        speaker,
+        pace,
+        speech_sample_rate: 24000,
+      }),
+      signal: AbortSignal.timeout(22000),
+    });
+    if (!res.ok) throw await httpFailure("Bulbul TTS failed", res);
+    const data = (await res.json()) as { audios?: string[] };
+    if (!data.audios?.[0]) throw new SarvamFailure("Bulbul TTS returned empty audio", "empty answer");
+    return { audio: data.audios[0], model, speaker };
+  };
 
-  if (primaryRes.ok) {
-    const data = (await primaryRes.json()) as { audios?: string[] };
-    if (data.audios?.[0]) return data.audios[0];
+  try {
+    // Bulbul v4 Flash with native regional gender-matched speaker
+    return await speak(primaryModel, primaryModel.includes("v3") ? v3Speaker : v4Speaker);
+  } catch (err) {
+    warnFailed("Speech", primaryModel, err);
+    // Graceful fallback to Bulbul v3 with verified classic gender-matched speaker
+    return speak("bulbul:v3", v3Speaker);
   }
-
-  // Graceful fallback to Bulbul v3 with verified classic gender-matched speaker
-  const fallbackRes = await fetch(`${SARVAM_BASE}/text-to-speech`, {
-    method: "POST",
-    headers: getHeaders(true),
-    body: JSON.stringify({
-      text: clipped,
-      target_language_code: targetLang,
-      model: "bulbul:v3",
-      speaker: v3Speaker,
-      pace,
-      speech_sample_rate: 24000,
-    }),
-    signal: AbortSignal.timeout(22000),
-  });
-
-  if (!fallbackRes.ok) {
-    const errText = await fallbackRes.text();
-    throw new Error(`Bulbul TTS failed (${fallbackRes.status}): ${errText.slice(0, 240)}`);
-  }
-
-  const data = (await fallbackRes.json()) as { audios?: string[] };
-  if (!data.audios?.[0]) throw new Error("Bulbul TTS returned empty audio");
-  return data.audios[0];
 }
 
 export interface DocParseResult {
