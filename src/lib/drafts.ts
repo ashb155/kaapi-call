@@ -42,8 +42,9 @@ export function holdAudio<T>(keep: (audio: T) => void) {
       gone = true;
       settle();
     },
-    /** Also takes a recording that finishes after the sheet has gone. */
+    /** Also takes a recording that finishes after the sheet has gone. One already here is kept, never replaced; null removes it. */
     put(audio: T | null) {
+      if (audio !== null && held !== null && held !== audio) keep(held);
       held = audio;
       settle();
     },
@@ -108,4 +109,9 @@ export function onlyWhile<A extends unknown[]>(
   return (...args) => {
     if (current() === meId) fn(...args);
   };
+}
+
+/** What to tell someone. Our own errors are thrown as Error; the browser's have other types and words like "Failed to fetch". */
+export function whyFailed(err: unknown, what: string): string {
+  return err instanceof Error && err.constructor === Error ? err.message : `${what} Check your connection.`;
 }
