@@ -14,6 +14,7 @@ import {
 import { LANGUAGES } from "@/lib/languages";
 import { playAudioUrl, readAudioDuration, speakFallback } from "@/lib/audio";
 import { translateOnce } from "@/lib/translate-once";
+import type { Session } from "@/lib/session";
 import type {
   CallNudge,
   FamilyMember,
@@ -27,9 +28,11 @@ export interface UnsentRecording {
   sourceLabel: "mic" | "whatsapp";
   durationSec: number;
   memberId: string;
+  meId: string; // whose link was open when it was made
 }
 
 interface GroupChatTabProps {
+  session: Session;
   members: FamilyMember[];
   notes: VoiceNote[];
   displayLang: SupportedLang;
@@ -40,7 +43,8 @@ interface GroupChatTabProps {
   unsent: UnsentRecording[];
   onNotSent: (recording: UnsentRecording) => void;
   onSentAgain: (recording: UnsentRecording) => void;
-  onJumpToRadio: () => void;
+  onOpenDrop: () => void;
+  onJumpToRadio?: () => void; // left out when there is no radio
 }
 
 const MOOD_STYLE: Record<string, string> = {
@@ -69,6 +73,7 @@ function getDayBucket(iso: string): string {
 }
 
 export function GroupChatTab({
+  session,
   members,
   notes,
   displayLang,
@@ -79,9 +84,10 @@ export function GroupChatTab({
   unsent,
   onNotSent,
   onSentAgain,
+  onOpenDrop,
   onJumpToRadio,
 }: GroupChatTabProps) {
-  const [senderId, setSenderId] = useState(members[members.length - 1]?.id || members[0]?.id || "diya");
+  const [senderId, setSenderId] = useState(session.memberId);
   const [text, setText] = useState("");
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
@@ -166,7 +172,11 @@ export function GroupChatTab({
       fd.append("durationSec", String(recording?.durationSec ?? 0));
       fd.append("sourceLabel", recording?.sourceLabel ?? "mic");
 
-      const res = await fetch("/api/voice-note", { method: "POST", body: fd });
+      const res = await fetch("/api/voice-note", {
+        method: "POST",
+        headers: recording && { "x-kaapi-me": recording.meId },
+        body: fd,
+      });
       const d = await res.json();
       if (!res.ok) throw new Error(d.error || "Could not send message");
 
@@ -224,6 +234,7 @@ export function GroupChatTab({
           sourceLabel: "mic",
           durationSec,
           memberId: sender.id,
+          meId: session.memberId,
         });
       };
       recorderRef.current = rec;
@@ -257,6 +268,7 @@ export function GroupChatTab({
       sourceLabel: "whatsapp",
       durationSec: await readAudioDuration(file),
       memberId: sender.id,
+      meId: session.memberId,
     });
   }
 
@@ -296,7 +308,7 @@ export function GroupChatTab({
           text: spokenText,
           language: targetLang,
           pace: seniorMode ? 0.88 : 0.96,
-          memberId: note.memberId,
+          memberId: member?.id, // unset for someone who was removed
           gender: member?.voiceGender || "female",
         }),
       });
@@ -316,27 +328,32 @@ export function GroupChatTab({
   return (
     <div className="flex h-full flex-col">
       {/* Pinned top link tying chat back to the WEEKLY Sunday Radio ritual */}
-      <button
-        type="button"
-        onClick={onJumpToRadio}
-        className="mb-3 flex shrink-0 items-center justify-between rounded-2xl border border-[#DFC9A6] bg-[#231A14] px-3.5 py-2.5 text-left text-[#FAF5EC] shadow-sm transition hover:brightness-110"
-      >
-        <div className="flex items-center gap-2.5">
-          <Radio className="h-4 w-4 text-[#F4C465]" />
-          <div>
-            <p className="text-[11px] font-semibold leading-tight">
-              {notes.length} voice notes queued for Sunday Radio
-            </p>
-            <p className="text-[10px] text-[#D9C7B2]">
-              Auto-translates across 10 Indian languages &amp; English
-            </p>
+      {onJumpToRadio && (
+        <button
+          type="button"
+          onClick={onJumpToRadio}
+          className="mb-3 flex shrink-0 items-center justify-between rounded-2xl border border-[#DFC9A6] bg-[#231A14] px-3.5 py-2.5 text-left text-[#FAF5EC] shadow-sm transition hover:brightness-110"
+        >
+          <div className="flex items-center gap-2.5">
+            <Radio className="h-4 w-4 text-[#F4C465]" />
+            <div>
+              <p className="text-[11px] font-semibold leading-tight">
+                {notes.length} voice notes queued for Sunday Radio
+              </p>
+              <p className="text-[10px] text-[#D9C7B2]">
+                Auto-translates across 10 Indian languages &amp; English
+              </p>
+            </div>
           </div>
-        </div>
-        <span className="text-[11px] font-semibold text-[#F4C465]">Radio →</span>
-      </button>
+          <span className="text-[11px] font-semibold text-[#F4C465]">Radio →</span>
+        </button>
+      )}
 
       {/* Scrollable Chat Thread */}
       <div className="no-scrollbar flex-1 space-y-3 overflow-y-auto pb-4 pr-0.5">
+        {notes.length === 0 && (
+          <p className="pt-10 text-center text-sm text-[#6E5B4B]">No notes yet. Send the first one below.</p>
+        )}
         {chronological.map((note) => {
           const member = memberMap.get(note.memberId);
           const isMine = note.memberId === senderId;
@@ -524,31 +541,33 @@ export function GroupChatTab({
 
       {/* Warm Bottom Composer */}
       <div className="shrink-0 border-t border-[#E8DCCA] bg-[#FAF5EC] pt-2.5 pb-2">
-        {/* Roleplay / Sender picker */}
-        <div className="no-scrollbar mb-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          <span className="shrink-0 text-[10px] font-semibold text-[#8E7A68]">As:</span>
-          {members.map((m) => {
-            const active = m.id === senderId;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setSenderId(m.id)}
-                className={`flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition ${
-                  active
-                    ? "border-[#231A14] bg-[#231A14] text-[#FAF5EC]"
-                    : "border-[#E8DCCA] bg-[#FFFBF4] text-[#6E5B4B]"
-                }`}
-              >
-                <span
-                  className="inline-block h-2 w-2 rounded-full"
-                  style={{ backgroundColor: m.accentColor }}
-                />
-                {m.name.split(" ")[0]}
-              </button>
-            );
-          })}
-        </div>
+        {/* Speak as anyone, in the sample only */}
+        {session.kind === "sample" && (
+          <div className="no-scrollbar mb-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <span className="shrink-0 text-[10px] font-semibold text-[#8E7A68]">As:</span>
+            {members.map((m) => {
+              const active = m.id === senderId;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setSenderId(m.id)}
+                  className={`flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition ${
+                    active
+                      ? "border-[#231A14] bg-[#231A14] text-[#FAF5EC]"
+                      : "border-[#E8DCCA] bg-[#FFFBF4] text-[#6E5B4B]"
+                  }`}
+                >
+                  <span
+                    className="inline-block h-2 w-2 rounded-full"
+                    style={{ backgroundColor: m.accentColor }}
+                  />
+                  {m.name.split(" ")[0]}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {error && (
           <p className="mb-2 rounded-xl bg-[#C2522D]/10 px-2.5 py-1.5 text-[11px] text-[#9F3E1E]">
@@ -562,7 +581,7 @@ export function GroupChatTab({
             className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[#C2522D]/30 bg-[#FFFBF4] px-2.5 py-1.5 text-[11px] text-[#231A14]"
           >
             <span>
-              Not sent yet: {memberMap.get(r.memberId)?.name.split(" ")[0] || "removed person"}, recording
+              Not sent yet: {memberMap.get(r.memberId)?.name.split(" ")[0] || "someone else"}, recording
               {r.durationSec > 0 && ` (${r.durationSec}s)`}
             </span>
             <button
@@ -585,7 +604,8 @@ export function GroupChatTab({
         >
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
+            // In a real family the sheet asks who is speaking, because a WhatsApp clip is rarely my own
+            onClick={() => (session.kind === "sample" ? fileInputRef.current?.click() : onOpenDrop())}
             disabled={sending}
             title="Attach WhatsApp .ogg / audio file"
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#2F6B55] hover:bg-[#2F6B55]/10"

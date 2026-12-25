@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
 import { playRadioChime, speakFallback } from "@/lib/audio";
+import { canUse } from "@/lib/features";
+import type { Session } from "@/lib/session";
 import type { UnsentRecording } from "./GroupChatTab";
 import type {
   FamilyMember,
@@ -24,6 +26,7 @@ import type {
 } from "@/lib/types";
 
 interface RadioTabProps {
+  session: Session;
   episode: WeeklyEpisode;
   episodes: WeeklyEpisode[];
   members: FamilyMember[];
@@ -48,6 +51,7 @@ function formatSec(sec: number): string {
 }
 
 export function RadioTab({
+  session,
   episode,
   episodes,
   members: _members,
@@ -375,7 +379,8 @@ export function RadioTab({
           filename: "elder-reply.webm",
           sourceLabel: "mic",
           durationSec,
-          memberId: _members[0]?.id || "ajji",
+          memberId: _members[0].id,
+          meId: session.memberId,
         };
         setReplySaving(true);
         try {
@@ -385,7 +390,11 @@ export function RadioTab({
           fd.append("durationSec", String(durationSec));
           fd.append("language", displayLang);
           fd.append("sourceLabel", "mic");
-          const res = await fetch("/api/voice-note", { method: "POST", body: fd });
+          const res = await fetch("/api/voice-note", {
+            method: "POST",
+            headers: { "x-kaapi-me": recording.meId },
+            body: fd,
+          });
           if (!res.ok) throw new Error(`Voice note answered ${res.status}`);
           onQuickReplySaved("Voice reply sent to Call Radar & next Sunday's show!");
         } catch {
@@ -561,29 +570,31 @@ export function RadioTab({
           </select>
         </div>
 
-        <button
-          type="button"
-          onClick={() => handleGenerateFresh(displayLang)}
-          disabled={generating}
-          className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#C2522D]/35 bg-[#C2522D]/10 px-4 py-2.5 text-xs font-semibold text-[#9F3E1E] transition hover:bg-[#C2522D]/16 disabled:opacity-60"
-        >
-          {generating ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Weaving fresh {LANGUAGES[displayLang].nativeLabel} cut...
-            </>
-          ) : (
-            <>
-              {appMode === "live" ? (
-                <Sparkles className="h-4 w-4" />
-              ) : (
-                <RefreshCw className="h-4 w-4" />
-              )}
-              Preview This Week&apos;s Sunday Cut ({notes.length} clips ·{" "}
-              {LANGUAGES[displayLang].shortLabel})
-            </>
-          )}
-        </button>
+        {canUse(session, "radio", "change") && (
+          <button
+            type="button"
+            onClick={() => handleGenerateFresh(displayLang)}
+            disabled={generating}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#C2522D]/35 bg-[#C2522D]/10 px-4 py-2.5 text-xs font-semibold text-[#9F3E1E] transition hover:bg-[#C2522D]/16 disabled:opacity-60"
+          >
+            {generating ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Weaving fresh {LANGUAGES[displayLang].nativeLabel} cut...
+              </>
+            ) : (
+              <>
+                {appMode === "live" ? (
+                  <Sparkles className="h-4 w-4" />
+                ) : (
+                  <RefreshCw className="h-4 w-4" />
+                )}
+                Preview This Week&apos;s Sunday Cut ({notes.length} clips ·{" "}
+                {LANGUAGES[displayLang].shortLabel})
+              </>
+            )}
+          </button>
+        )}
 
         {/* Share with Ajji + One-tap Reply */}
         <div className="mt-2.5 grid grid-cols-2 gap-2">

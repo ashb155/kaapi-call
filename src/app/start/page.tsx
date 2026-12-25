@@ -1,0 +1,51 @@
+import { cookies } from "next/headers";
+import { StartForm } from "@/components/StartForm";
+import { getFullState, sessionForToken } from "@/lib/db";
+import { SESSION_COOKIE } from "@/lib/session";
+
+export default async function StartPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const { error } = await searchParams;
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  const session = token ? sessionForToken(token) : null;
+
+  return (
+    <main className="flex min-h-dvh items-center justify-center bg-[#FAF5EC] px-6 py-10 text-[#231A14]">
+      <div className="w-full max-w-sm">
+        <h1 className="font-display text-3xl font-semibold">Kaapi &amp; Call</h1>
+        <p className="mt-2 text-base text-[#6E5B4B]">
+          See who in your family needs a call today, and why.
+        </p>
+        {error === "link" && (
+          <p role="alert" className="mt-4 rounded-xl bg-[#C2522D]/10 px-4 py-3 text-base text-[#9F3E1E]">
+            That link doesn&apos;t work any more. Ask your family for a new one.
+          </p>
+        )}
+        {session && (
+          <div className="mt-6 rounded-xl border border-[#E8DCCA] bg-white p-4 text-base">
+            <p>
+              This phone is signed in to{" "}
+              <strong>{session.role === "elder" ? "your family" : getFullState(session.familyId).family.name}</strong>.
+            </p>
+            {/* A plain link: it must load the page again with the cookie as it is now */}
+            <a
+              href={session.role === "elder" ? "/elder" : "/"}
+              className="mt-3 flex min-h-12 items-center justify-center rounded-xl bg-[#2F6B55] px-4 font-semibold text-white"
+            >
+              Go back
+            </a>
+            {session.kind === "real" && (
+              <p className="mt-3 text-sm text-[#6E5B4B]">
+                Choosing something below signs this phone out. You will need your private link to come back.
+              </p>
+            )}
+          </div>
+        )}
+        <StartForm />
+      </div>
+    </main>
+  );
+}

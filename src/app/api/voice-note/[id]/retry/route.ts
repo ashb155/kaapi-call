@@ -1,21 +1,24 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { getFullState, getVoiceNote, restartVoiceNote } from "@/lib/db";
 import { processNote } from "@/lib/process-note";
+import { requireSession } from "@/lib/session";
 
 export async function POST(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  const session = requireSession(req);
+  if (session instanceof NextResponse) return session;
   try {
     const { id } = await context.params;
     // Started here, not inside after(): a callback never runs if the phone has already hung up
-    if (restartVoiceNote(id)) after(processNote(id));
+    if (restartVoiceNote(session.familyId, id)) after(processNote(session.familyId, id));
 
-    const note = getVoiceNote(id);
+    const note = getVoiceNote(session.familyId, id);
     if (!note) {
       return NextResponse.json({ error: "Voice note not found" }, { status: 404 });
     }
-    const state = getFullState();
+    const state = getFullState(session.familyId, session.memberId);
     return NextResponse.json({
       note,
       notes: state.notes,

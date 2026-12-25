@@ -4,8 +4,8 @@ import path from "node:path";
 import {
   failVoiceNote,
   finishVoiceNote,
-  getFullState,
   getMemberById,
+  getMembers,
   getVoiceNote,
   insertPendingNote,
   newNoteHeadline,
@@ -36,7 +36,7 @@ const text = (value: unknown): string => (typeof value === "string" ? value.trim
  * Saves a note to disk and to the database, and only then starts reading it.
  * `done` settles when the reading ends and never rejects.
  */
-export async function receiveNote(input: {
+export async function receiveNote(familyId: string, input: {
   audio?: Blob;
   filename?: string;
   memberId: string;
@@ -61,20 +61,20 @@ export async function receiveNote(input: {
     sourceMode: "live",
     status: "processing",
   };
-  insertPendingNote(note);
-  return { note, done: processNote(note.id) };
+  insertPendingNote(familyId, note);
+  return { note, done: processNote(familyId, note.id) };
 }
 
 /** Reads a saved note through Sarvam and writes its card. Never throws: a problem marks the note failed. */
-export async function processNote(noteId: string): Promise<void> {
+export async function processNote(familyId: string, noteId: string): Promise<void> {
   let startedAt: string | undefined;
   try {
-    const note = getVoiceNote(noteId);
+    const note = getVoiceNote(familyId, noteId);
     if (note?.status !== "processing") return;
     startedAt = note.processingStartedAt;
 
     if (note.audioUrl) {
-      if (!hasSarvamKey()) return failVoiceNote(noteId, "no_key", startedAt);
+      if (!hasSarvamKey()) return failVoiceNote(familyId, noteId, "no_key", startedAt);
       const media = resolveMediaUrl(note.audioUrl);
       if (!media) throw new Error("The recording is missing from disk");
       const stt = await transcribeAudio(
@@ -83,13 +83,13 @@ export async function processNote(noteId: string): Promise<void> {
         isSupportedLang(note.language) ? note.language : "unknown",
         "codemix"
       );
-      if (!stt.transcript) return failVoiceNote(noteId, "no_speech", startedAt);
+      if (!stt.transcript) return failVoiceNote(familyId, noteId, "no_speech", startedAt);
       // Words typed alongside a recording are kept too
       note.originalTranscript = [note.originalTranscript, stt.transcript].filter(Boolean).join("\n");
       note.language = stt.languageCode as SupportedLang;
     }
 
-    const analysis = await analyse(note.memberId, note.language, note.originalTranscript);
+    const analysis = await analyse(familyId, note.memberId, note.language, note.originalTranscript);
     const startersEn = (Array.isArray(analysis.startersEn) ? analysis.startersEn : [])
       .map(text)
       .filter(Boolean)
@@ -97,7 +97,7 @@ export async function processNote(noteId: string): Promise<void> {
     const starters: CallNudge["starters"] = { "en-IN": startersEn, "hi-IN": [], "kn-IN": [] };
 
     const targets = new Set<SupportedLang>(["en-IN"]);
-    for (const m of getFullState().members) targets.add(m.preferredLang);
+    for (const m of getMembers(familyId)) targets.add(m.preferredLang);
     await Promise.all(
       [...targets].flatMap((target) => [
         translate(note.originalTranscript, note.language, target).then((t) => {
@@ -114,11 +114,11 @@ export async function processNote(noteId: string): Promise<void> {
     note.mood = MOODS.find((m) => m === analysis.mood) ?? "";
     note.urgency = URGENCIES.find((u) => u === analysis.urgency) ?? "today";
 
-    finishVoiceNote(note, {
+    finishVoiceNote(familyId, note, {
       id: crypto.randomUUID(),
       memberId: note.memberId,
       urgency: note.urgency,
-      headline: text(analysis.nudgeHeadline) || newNoteHeadline(note.memberId),
+      headline: text(analysis.nudgeHeadline) || newNoteHeadline(familyId, note.memberId),
       reason: text(analysis.nudgeReason),
       bestWindow: text(analysis.bestWindow),
       linkedNoteId: note.id,
@@ -128,7 +128,7 @@ export async function processNote(noteId: string): Promise<void> {
   } catch (err) {
     console.error(`Voice note ${noteId} could not be read:`, err instanceof Error ? err.message : err);
     try {
-      failVoiceNote(noteId, "service", startedAt);
+      failVoiceNote(familyId, noteId, "service", startedAt);
     } catch (dbErr) {
       // Still marked processing, so it turns into "interrupted" with a retry after 5 minutes
       console.error(`Voice note ${noteId} could not be marked failed:`, dbErr);
@@ -138,11 +138,12 @@ export async function processNote(noteId: string): Promise<void> {
 
 /** What the AI made of the words, or nothing at all if it failed. The caller checks every field. */
 async function analyse(
+  familyId: string,
   memberId: string,
   language: string,
   transcript: string
 ): Promise<Record<string, unknown>> {
-  const member = getMemberById(memberId);
+  const member = getMemberById(familyId, memberId);
   const userPrompt = `Family member: ${member?.name || "Family Member"} (${member?.relation || "Relative"}, ${member?.city || "city unknown"})
 Language spoken: ${language}
 Voice note transcript: "${transcript}"`;

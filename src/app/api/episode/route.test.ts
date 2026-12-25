@@ -4,12 +4,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { before, test } from "node:test";
-import type { NextRequest } from "next/server";
+import { NextRequest } from "next/server";
 import type { SupportedLang, VoiceNote } from "@/lib/types";
 
 let db: typeof import("@/lib/db");
 let POST: typeof import("./route").POST;
 let prompts: string[] = [];
+let cookie: string;
+const FAMILY = "fam-kaapi-default"; // the sample family
 
 before(async () => {
   process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "kaapi-episode-"));
@@ -19,15 +21,21 @@ before(async () => {
     return Response.json({ choices: [{ message: { content: '{"title":"T","segments":[]}' } }] });
   }) as typeof fetch;
   db = await import("@/lib/db");
+  cookie = `kc_session=${db.createLink(FAMILY, "diya", "caller")}`;
+  // Making a show is switched off for everyone until Task 13. These tests keep what it does then.
+  const features = require.resolve("@/lib/features");
+  await import("@/lib/features");
+  require.cache[features]!.exports = { canUse: () => true };
   ({ POST } = await import("./route"));
 });
 
 const make = () =>
   POST(
-    new Request("http://localhost/api/episode", {
+    new NextRequest("http://localhost/api/episode", {
       method: "POST",
+      headers: { cookie },
       body: JSON.stringify({ language: "en-IN", synthesizeAudio: false }),
-    }) as NextRequest
+    })
   );
 
 const empty: VoiceNote = {
@@ -47,11 +55,11 @@ const empty: VoiceNote = {
 };
 
 test("nothing real to say: a clear error, no AI call and no saved show", async () => {
-  for (const n of db.getFullState().notes) db.deleteVoiceNote(n.id);
+  for (const n of db.getFullState(FAMILY).notes) db.deleteVoiceNote(FAMILY, n.id);
   const unread = { ...empty, id: crypto.randomUUID() };
-  db.insertPendingNote(unread);
-  db.failVoiceNote(unread.id, "service");
-  const shows = db.getFullState().episodes.length;
+  db.insertPendingNote(FAMILY, unread);
+  db.failVoiceNote(FAMILY, unread.id, "service");
+  const shows = db.getFullState(FAMILY).episodes.length;
   for (const key of ["fake-key-for-tests", ""]) {
     process.env.SARVAM_API_KEY = key;
     const res = await make();
@@ -59,14 +67,14 @@ test("nothing real to say: a clear error, no AI call and no saved show", async (
     assert.match((await res.json()).error, /no notes/i);
   }
   assert.deepEqual(prompts, []);
-  assert.equal(db.getFullState().episodes.length, shows);
+  assert.equal(db.getFullState(FAMILY).episodes.length, shows);
 });
 
 test("a note without a summary is read out in its own words, and the count matches", async () => {
   process.env.SARVAM_API_KEY = "fake-key-for-tests";
   const note = { ...empty, id: crypto.randomUUID(), originalTranscript: "I planted jasmine today" };
-  db.insertPendingNote(note);
-  db.finishVoiceNote(note, {
+  db.insertPendingNote(FAMILY, note);
+  db.finishVoiceNote(FAMILY, note, {
     id: crypto.randomUUID(),
     memberId: "ajji",
     urgency: "today",

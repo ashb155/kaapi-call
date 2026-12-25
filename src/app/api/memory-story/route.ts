@@ -1,17 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
-import { attachMemoryStoryRecord, getFullState } from "@/lib/db";
+import { attachMemoryStoryRecord, getFullState, hasMemory } from "@/lib/db";
 import { isSupportedLang } from "@/lib/languages";
 import { hasSarvamKey, transcribeAudio, translateText } from "@/lib/sarvam";
 import { saveUploadedMedia } from "@/lib/storage";
+import { requireFeature } from "@/lib/session";
 import type { SupportedLang } from "@/lib/types";
 
 export async function POST(req: NextRequest) {
+  const session = requireFeature(req, "memories", "change");
+  if (session instanceof NextResponse) return session;
   try {
     const formData = await req.formData();
     const memoryId = String(formData.get("memoryId") || "").trim();
     const file = formData.get("file");
     const language = (String(formData.get("language") || "unknown") as SupportedLang | "unknown");
     const demoText = String(formData.get("demoText") || "").trim();
+
+    if (!hasMemory(session.familyId, memoryId)) {
+      return NextResponse.json({ error: "Memory not found" }, { status: 404 });
+    }
 
     let savedStoryAudioUrl: string | undefined;
     if (file instanceof Blob && file.size > 0) {
@@ -39,17 +46,15 @@ export async function POST(req: NextRequest) {
           "ಆ ದಿನ ಬೀದಿ ದೀಪ ಹಚ್ಚುವವರೆಗೂ ಎಲ್ಲರೂ ಸೇರಿ ನಕ್ಕು ಮಾತಾಡಿದ್ದು ಇವತ್ತಿಗೂ ಚೆನ್ನಾಗಿ ನೆನಪಿದೆ!",
       };
 
-      if (memoryId) {
-        attachMemoryStoryRecord(memoryId, {
-          storyLanguage: langResolved,
-          storyTranscript: sample,
-          storyTranslations,
-          storyAudioUrl: savedStoryAudioUrl,
-          sourceMode: "demo",
-        });
-      }
+      attachMemoryStoryRecord(session.familyId, memoryId, {
+        storyLanguage: langResolved,
+        storyTranscript: sample,
+        storyTranslations,
+        storyAudioUrl: savedStoryAudioUrl,
+        sourceMode: "demo",
+      });
 
-      const state = getFullState();
+      const state = getFullState(session.familyId, session.memberId);
       return NextResponse.json({
         mode: "demo",
         storyLanguage: langResolved,
@@ -92,17 +97,15 @@ export async function POST(req: NextRequest) {
       })
     );
 
-    if (memoryId) {
-      attachMemoryStoryRecord(memoryId, {
-        storyLanguage: detectedLang,
-        storyTranscript: transcript,
-        storyTranslations,
-        storyAudioUrl: savedStoryAudioUrl,
-        sourceMode: "live",
-      });
-    }
+    attachMemoryStoryRecord(session.familyId, memoryId, {
+      storyLanguage: detectedLang,
+      storyTranscript: transcript,
+      storyTranslations,
+      storyAudioUrl: savedStoryAudioUrl,
+      sourceMode: "live",
+    });
 
-    const state = getFullState();
+    const state = getFullState(session.familyId, session.memberId);
     return NextResponse.json({
       mode: "live",
       storyLanguage: detectedLang,

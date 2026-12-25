@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { hasSarvamKey, translateText } from "@/lib/sarvam";
+import { requireSession } from "@/lib/session";
 import type { SupportedLang } from "@/lib/types";
 
 export async function POST(req: NextRequest) {
+  const session = requireSession(req);
+  if (session instanceof NextResponse) return session;
   try {
     const { text, sourceLang = "auto", targetLang = "en-IN" } = (await req.json()) as {
       text?: string;

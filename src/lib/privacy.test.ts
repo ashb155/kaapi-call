@@ -1,0 +1,591 @@
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, before, beforeEach, mock, test } from "node:test";
+import { pathToFileURL } from "node:url";
+import "next/dist/server/node-environment-baseline"; // before next/server, as Next's own server does
+import { workAsyncStorage } from "next/dist/server/app-render/work-async-storage.external";
+import { NextRequest } from "next/server";
+import type { MemoryItem } from "./types";
+
+// Two real families, used only through the route handlers, as two strangers' phones would.
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "kaapi-privacy-"));
+const API = path.join(__dirname, "..", "app", "api");
+const HEARD = "ಅಜ್ಜಿ ರಹಸ್ಯ ಮಾತು";
+type Handler = (req: NextRequest, context: never) => Response | Promise<Response>;
+type Route = Record<string, Handler>;
+
+let db: typeof import("./db");
+let storage: typeof import("./storage");
+let sarvamCalls: string[] = [];
+
+const load = async (file: string): Promise<Route> => {
+  const loaded = await import(pathToFileURL(file).href);
+  return loaded.default && !loaded.GET && !loaded.POST ? loaded.default : loaded;
+};
+
+before(async () => {
+  process.env.DATA_DIR = dataDir;
+  process.env.SARVAM_API_KEY = "fake-key-for-tests";
+  db = await import("./db");
+  storage = await import("./storage");
+});
+
+beforeEach(() => {
+  mock.method(console, "error", () => {});
+  sarvamCalls = [];
+  globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+    const u = String(url);
+    sarvamCalls.push(u);
+    if (u.endsWith("/speech-to-text")) return Response.json({ transcript: HEARD, language_code: "kn-IN" });
+    const body = JSON.parse(String(init?.body));
+    if (u.endsWith("/chat/completions")) {
+      const content = JSON.stringify({ englishSummary: "Secret words", urgency: "today", nudgeHeadline: "Call Ajji" });
+      return Response.json({ choices: [{ message: { content } }] });
+    }
+    if (u.endsWith("/translate")) return Response.json({ translated_text: `[${body.target_language_code}] ${body.input}` });
+    if (u.endsWith("/text-to-speech")) return Response.json({ audios: [Buffer.from("fake wav").toString("base64")] });
+    throw new Error(`Unexpected request to ${u}`);
+  }) as typeof fetch;
+});
+
+interface CallOptions {
+  method?: string;
+  cookie?: string;
+  json?: unknown;
+  form?: Record<string, string | Blob>;
+  params?: Record<string, string>;
+  headers?: Record<string, string>;
+}
+
+/** Runs a route handler as Next would. after() needs Next's own request scope, so that part is faked. */
+async function call(route: string, options: CallOptions = {}): Promise<Response> {
+  const { cookie, json, form, params = {} } = options;
+  const method = options.method ?? (json || form ? "POST" : "GET");
+  const headers = new Headers(options.headers);
+  if (cookie) headers.set("cookie", `kc_session=${cookie}`);
+  let body: BodyInit | undefined;
+  if (json) body = JSON.stringify(json);
+  if (form) {
+    const fd = new FormData();
+    for (const [k, v] of Object.entries(form)) {
+      if (v instanceof Blob) fd.append(k, v, "clip.webm");
+      else fd.append(k, v);
+    }
+    body = fd;
+  }
+  const file = path.join(API, "..", route, "route.ts");
+  const handler = (await load(file))[method];
+  const req = new NextRequest(`http://internal.test/${route}`, { method, headers, body });
+  const background: Promise<unknown>[] = [];
+  const store = { afterContext: { after: (task: Promise<unknown>) => background.push(task) } };
+  const res = await workAsyncStorage.run(store as never, async () =>
+    handler(req, { params: Promise.resolve(params) } as never)
+  );
+  await Promise.all(background);
+  return res;
+}
+
+const cookieFrom = (res: Response) => /^kc_session=([^;]+)/.exec(res.headers.get("set-cookie") ?? "")?.[1] ?? "";
+const mediaParams = (url: string) => {
+  const [category, filename] = url.replace("/api/media/", "").split("/");
+  return { category, filename };
+};
+const getMedia = (url: string, cookie?: string, headers?: Record<string, string>) =>
+  call("api/media/[category]/[filename]", { cookie, params: mediaParams(url), headers });
+const getState = async (cookie: string) => (await call("api/state", { cookie })).json();
+
+async function newFamily(name: string, me: string): Promise<{ cookie: string; me: string; familyId: string }> {
+  const res = await call("api/families", {
+    json: { familyName: name, myName: me, language: "en-IN", timezone: "Europe/London" },
+  });
+  assert.equal(res.status, 200);
+  const cookie = cookieFrom(res);
+  const session = db.sessionForToken(cookie)!;
+  return { cookie, me: session.memberId, familyId: session.familyId };
+}
+
+async function addMember(cookie: string, name: string, role: "caller" | "elder", extra = {}): Promise<string> {
+  const res = await call("api/members", { cookie, json: { name, role, preferredLang: "kn-IN", ...extra } });
+  assert.equal(res.status, 200);
+  return (await res.json()).member.id;
+}
+
+async function linkFor(cookie: string, memberId: string, reset = false): Promise<string> {
+  const res = await call("api/links", { cookie, json: { memberId, reset } });
+  assert.equal(res.status, 200);
+  return (await res.json()).link.replace("/f/", "");
+}
+
+const recording = () => new Blob(["fake audio"], { type: "audio/webm" });
+
+/** Family A with something of every kind in it, and family B, which must never see any of it. */
+async function twoFamilies() {
+  const a = await newFamily("Alpha Household", "Aarav Secretname");
+  const b = await newFamily("Beta Household", "Bina");
+  const ajji = await addMember(a.cookie, "Kamala Secretname", "elder", { phone: "+44 7700 900123", city: "Secretville" });
+  const sent = await call("api/voice-note", {
+    cookie: a.cookie,
+    form: { file: recording(), memberId: ajji, sourceLabel: "whatsapp" },
+  });
+  assert.equal(sent.status, 200);
+  const note = (await sent.json()).note;
+  const rem = await call("api/reminders", { cookie: a.cookie, json: { memberId: ajji, title: "Secret reminder" } });
+  const reminder = (await rem.json()).reminder;
+  const photo = (await storage.saveUploadedMedia("memories", new Blob(["x"], { type: "image/png" }))).url;
+  const story = (await storage.saveUploadedMedia("stories", recording())).url;
+  const memory: MemoryItem = {
+    id: crypto.randomUUID(),
+    title: "Secret photo",
+    yearLabel: "1990",
+    placeLabel: "Secretville",
+    memberId: ajji,
+    imageUrl: photo,
+    storyAudioUrl: story,
+    interviewPrompt: { "en-IN": "", "hi-IN": "", "kn-IN": "" },
+    createdAt: new Date().toISOString(),
+    sourceMode: "live",
+  };
+  db.insertMemoryRecord(a.familyId, memory);
+  const card = (await getState(a.cookie)).nudges.find((n: { memberId: string }) => n.memberId === ajji);
+  return { a, b, ajji, note, reminder, memory, photo, story, card };
+}
+
+test("family B gets 404 for family A's note, retry, delete, member, reminder, photo and audio link", async () => {
+  const { a, b, ajji, note, reminder, photo, story, card } = await twoFamilies();
+  const theirs = await addMember(b.cookie, "Bela", "elder");
+  const asB = { cookie: b.cookie };
+  const before = JSON.stringify(await getState(a.cookie));
+  const tries: [string, Promise<Response>][] = [
+    ["note status", call("api/voice-note/[id]", { ...asB, params: { id: note.id } })],
+    ["retry", call("api/voice-note/[id]/retry", { ...asB, method: "POST", params: { id: note.id } })],
+    ["delete note", call("api/voice-note/[id]", { ...asB, method: "DELETE", params: { id: note.id } })],
+    ["change member", call("api/members/[id]", { ...asB, method: "PATCH", json: { name: "Hacked" }, params: { id: ajji } })],
+    ["delete member", call("api/members/[id]", { ...asB, method: "DELETE", params: { id: ajji } })],
+    ["change reminder", call("api/reminders/[id]", { ...asB, method: "PATCH", json: { status: "done" }, params: { id: reminder.id } })],
+    ["delete reminder", call("api/reminders/[id]", { ...asB, method: "DELETE", params: { id: reminder.id } })],
+    ["photo", getMedia(photo, b.cookie)],
+    ["story", getMedia(story, b.cookie)],
+    ["audio", getMedia(note.audioUrl, b.cookie)],
+    // Ids inside a body
+    ["note as", call("api/voice-note", { ...asB, form: { file: recording(), memberId: ajji, sourceLabel: "whatsapp" } })],
+    ["reminder for", call("api/reminders", { ...asB, json: { memberId: ajji, title: "x" } })],
+    ["call to", call("api/calls", { ...asB, json: { memberId: ajji } })],
+    ["card of", call("api/calls", { ...asB, json: { memberId: theirs, nudgeId: card.id } })],
+    ["automatic card of", call("api/calls", { ...asB, json: { memberId: theirs, nudgeId: `auto-nudge-${ajji}` } })],
+    ["recap of", call("api/calls/recap", { ...asB, form: { memberId: ajji, text: "x" } })],
+    ["voice of", call("api/tts", { ...asB, json: { text: "x", memberId: ajji } })],
+    ["link for", call("api/links", { ...asB, json: { memberId: ajji } })],
+    ["reset link of", call("api/links", { ...asB, json: { memberId: a.me, reset: true } })],
+  ];
+  for (const [what, answer] of tries) assert.equal((await answer).status, 404, what);
+  assert.equal(JSON.stringify(await getState(a.cookie)), before);
+  assert.deepEqual((await getState(b.cookie)).notes, []);
+  // The refused upload must not leave a file behind either
+  assert.equal(fs.readdirSync(path.join(dataDir, "media", "notes")).length, 1);
+});
+
+test("family B's state contains no text, name, phone or link from family A", async () => {
+  const { a, b, ajji, note } = await twoFamilies();
+  await call("api/tts", { cookie: a.cookie, json: { text: "Secret speech" } });
+  const text = JSON.stringify(await getState(b.cookie));
+  for (const secret of ["Secret", "Alpha", "Aarav", "Kamala", "7700", HEARD, ajji, a.me, a.familyId, a.cookie, note.id, note.audioUrl]) {
+    assert.ok(!text.includes(secret), secret);
+  }
+  assert.ok(JSON.stringify(await getState(a.cookie)).includes(HEARD)); // or the check above proves nothing
+});
+
+test("a copied audio link gives 401 without a cookie and 404 with family B's", async () => {
+  const { a, b, note } = await twoFamilies();
+  assert.equal((await getMedia(note.audioUrl)).status, 401);
+  assert.equal((await getMedia(note.audioUrl, b.cookie)).status, 404);
+  const mine = await getMedia(note.audioUrl, a.cookie);
+  assert.equal(mine.status, 200);
+  assert.equal(mine.headers.get("cache-control"), "private, no-store");
+  assert.equal(await mine.text(), "fake audio");
+});
+
+test("AI speech made for family A gives 404 to family B", async () => {
+  const { a, b } = await twoFamilies();
+  const say = async (cookie: string) =>
+    (await (await call("api/tts", { cookie, json: { text: "Same words" } })).json()).audioUrl;
+  const urlA = await say(a.cookie);
+  assert.equal((await getMedia(urlA, b.cookie)).status, 404);
+  // The same words in family B are a separate clip, and don't take family A's away
+  const urlB = await say(b.cookie);
+  assert.notEqual(urlB, urlA);
+  assert.equal((await getMedia(urlA, a.cookie)).status, 200);
+  assert.equal((await getMedia(urlB, b.cookie)).status, 200);
+  assert.equal((await getMedia(urlB, a.cookie)).status, 404);
+});
+
+// An open stream keeps the test process alive, so close them even when a test fails
+let openStreams: ReadableStreamDefaultReader[] = [];
+afterEach(async () => {
+  await Promise.all(openStreams.map((reader) => reader.cancel()));
+  openStreams = [];
+});
+
+/** Everything a live stream has sent so far. */
+async function listen(cookie: string) {
+  const res = await call("api/events", { cookie });
+  assert.equal(res.status, 200);
+  const reader = res.body!.getReader();
+  openStreams.push(reader);
+  const heard = { text: "", closed: false };
+  (async () => {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      heard.text += new TextDecoder().decode(value);
+    }
+    heard.closed = true;
+  })();
+  await tick();
+  return heard;
+}
+const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+test("family B's live stream stays silent when family A saves a note", async () => {
+  const { a, b, ajji } = await twoFamilies();
+  const streamA = await listen(a.cookie);
+  const streamB = await listen(b.cookie);
+  const quiet = streamB.text;
+  await call("api/voice-note", { cookie: a.cookie, form: { file: recording(), memberId: ajji, sourceLabel: "whatsapp" } });
+  await tick();
+  assert.match(streamA.text, /"topic":"notes"/);
+  assert.equal(streamB.text, quiet);
+});
+
+test("a live stream ends once its link is reset, or its person is removed", async () => {
+  const { a, ajji } = await twoFamilies();
+  const sister = await addMember(a.cookie, "Sister", "caller");
+  const first = await listen(await linkFor(a.cookie, sister));
+  const second = await linkFor(a.cookie, sister, true);
+  await tick();
+  assert.equal(first.closed, true);
+  const afterReset = first.text;
+  const other = await listen(second);
+  await call("api/reminders", { cookie: a.cookie, json: { memberId: ajji, title: "New" } });
+  await tick();
+  assert.equal(first.text, afterReset);
+  assert.match(other.text, /reminders/);
+  await call("api/members/[id]", { cookie: a.cookie, method: "DELETE", params: { id: sister } });
+  await tick();
+  assert.equal(other.closed, true);
+  assert.equal((await call("api/state", { cookie: second })).status, 401);
+});
+
+test("real family gets 403 from episode, memory, memory-story and ask", async () => {
+  const { a, ajji, memory } = await twoFamilies();
+  sarvamCalls = [];
+  const cookie = a.cookie;
+  const files = fs.readdirSync(path.join(dataDir, "media", "memories")).length;
+  for (const [what, answer] of [
+    ["episode", call("api/episode", { cookie, json: { language: "en-IN" } })],
+    ["memory", call("api/memory", { cookie, form: { file: recording(), memberId: ajji } })],
+    ["memory delete", call("api/memory/[id]", { cookie, method: "DELETE", params: { id: memory.id } })],
+    ["memory-story", call("api/memory-story", { cookie, form: { file: recording(), memoryId: memory.id } })],
+    ["ask", call("api/ask", { cookie, json: { question: "How is Ajji?" } })],
+  ] as const) {
+    assert.equal((await answer).status, 403, what);
+  }
+  assert.deepEqual(sarvamCalls, []);
+  assert.equal(fs.readdirSync(path.join(dataDir, "media", "memories")).length, files);
+});
+
+test("state for a real family has no episodes or memories", async () => {
+  const { a } = await twoFamilies(); // it has a memory in the database
+  const state = await getState(a.cookie);
+  for (const key of ["episode", "episodes", "memories"]) assert.ok(!(key in state), key);
+  assert.ok(!JSON.stringify(state).includes("Secret photo"));
+});
+
+test("an empty family looks empty, never like the sample", async () => {
+  const { cookie, me } = await newFamily("Gamma", "Gita");
+  const state = await getState(cookie);
+  assert.deepEqual(
+    [state.notes, state.nudges, state.reminders, state.callLogs],
+    [[], [], [], []]
+  );
+  assert.deepEqual(state.members.map((m: { id: string }) => m.id), [me]);
+  const [mine] = state.members;
+  assert.deepEqual(
+    [mine.phone, mine.city, mine.country, mine.relation, mine.bio, mine.timezone],
+    ["", "", "", "", "", "Europe/London"]
+  );
+  assert.ok(!/Mysuru|Ajji|Diya|\+91|KAAPI/.test(JSON.stringify(state)));
+  assert.equal(state.stats.totalMembers, 0);
+});
+
+test("a new person's unknown details stay empty, and nobody is said to have called them", async () => {
+  const { cookie } = await newFamily("Gamma", "Gita");
+  const id = await addMember(cookie, "Nani", "elder");
+  const nani = (await getState(cookie)).members.find((m: { id: string }) => m.id === id);
+  assert.deepEqual([nani.phone, nani.city, nani.country, nani.timezone, nani.bio], ["", "", "", "", ""]);
+  assert.equal(nani.neverCalled, true);
+  await call("api/calls", { cookie, json: { memberId: id, called: true } });
+  assert.equal((await getState(cookie)).members.find((m: { id: string }) => m.id === id).neverCalled, false);
+});
+
+test("a time zone Intl doesn't know is left empty, and a family needs its names and a real language", async () => {
+  const good = { familyName: "Delta", myName: "Dev", language: "en-IN" };
+  for (const timezone of ["Mars/Base", "", 5, undefined, "+05:30"]) {
+    const res = await call("api/families", { json: { ...good, timezone } });
+    const { members } = await getState(cookieFrom(res));
+    assert.equal(members[0].timezone, "", String(timezone));
+  }
+  for (const bad of [{ familyName: " " }, { myName: "" }, { language: "toString" }, { language: "fr-FR" }, { myName: 5 }]) {
+    const res = await call("api/families", { json: { ...good, ...bad } });
+    assert.equal(res.status, 400);
+    assert.equal(cookieFrom(res), "");
+  }
+});
+
+test("a reset link stops working on the next request", async () => {
+  const { a } = await twoFamilies();
+  const sister = await addMember(a.cookie, "Sister", "caller");
+  const old = await linkFor(a.cookie, sister);
+  assert.equal((await call("api/state", { cookie: old })).status, 200);
+  const fresh = await linkFor(a.cookie, sister, true);
+  const refused = await call("api/state", { cookie: old });
+  assert.equal(refused.status, 401);
+  assert.equal((await refused.json()).code, "no_session");
+  assert.equal((await call("api/state", { cookie: fresh })).status, 200);
+  assert.equal((await call("api/state", { cookie: a.cookie })).status, 200);
+  const opened = await call("f/[token]", { params: { token: old } });
+  assert.equal(opened.headers.get("location"), "/start?error=link");
+});
+
+test("resetting my own link keeps me signed in here and nowhere else", async () => {
+  const { a } = await twoFamilies();
+  const res = await call("api/links", { cookie: a.cookie, json: { memberId: a.me, reset: true } });
+  const { link } = await res.json();
+  assert.equal(`/f/${cookieFrom(res)}`, link);
+  assert.equal((await call("api/state", { cookie: a.cookie })).status, 401);
+  assert.equal((await call("api/state", { cookie: cookieFrom(res) })).status, 200);
+});
+
+test("a second link is refused unless it is a reset, so nobody has a forgotten one", async () => {
+  const { a } = await twoFamilies();
+  const sister = await addMember(a.cookie, "Sister", "caller");
+  const link = await linkFor(a.cookie, sister);
+  assert.equal((await call("api/links", { cookie: a.cookie, json: { memberId: sister } })).status, 409);
+  assert.equal((await call("api/state", { cookie: link })).status, 200);
+});
+
+test("opening a link twice changes nothing in the database", async () => {
+  const { a, ajji } = await twoFamilies();
+  const caller = await linkFor(a.cookie, await addMember(a.cookie, "Sister", "caller"));
+  const elder = await linkFor(a.cookie, ajji);
+  const dump = () => {
+    const other = new DatabaseSync(path.join(dataDir, "kaapi-and-call.db"), { readOnly: true });
+    const tables = other.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[];
+    const all = tables.map(({ name }) => [name, other.prepare(`SELECT * FROM "${name}"`).all()]);
+    other.close();
+    return JSON.stringify(all);
+  };
+  const before = dump();
+  for (const [token, to] of [[caller, "/"], [caller, "/"], [elder, "/elder"], [elder, "/elder"]]) {
+    const res = await call("f/[token]", { params: { token } });
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get("location"), to);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    assert.equal(res.headers.get("referrer-policy"), "no-referrer");
+    assert.match(res.headers.get("set-cookie")!, /^kc_session=[\w-]{43};.*HttpOnly/i);
+    assert.match(res.headers.get("set-cookie")!, /SameSite=lax/i);
+  }
+  assert.equal(dump(), before);
+  // Tokens are never stored, only their SHA-256
+  for (const token of [a.cookie, caller, elder]) assert.ok(!before.includes(token));
+  assert.ok(before.includes(crypto.createHash("sha256").update(caller).digest("hex")));
+});
+
+test("a bad link goes to /start and leaves the session alone", async () => {
+  const { a } = await twoFamilies();
+  for (const token of ["x", crypto.randomBytes(32).toString("base64url"), "../../etc"]) {
+    const res = await call("f/[token]", { cookie: a.cookie, params: { token } });
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get("location"), "/start?error=link");
+    assert.equal(res.headers.get("set-cookie"), null);
+  }
+});
+
+test("opening someone else's link makes this phone that person", async () => {
+  const { a, b } = await twoFamilies();
+  const theirs = await linkFor(b.cookie, await addMember(b.cookie, "Bela", "caller"));
+  const now = cookieFrom(await call("f/[token]", { cookie: a.cookie, params: { token: theirs } }));
+  assert.equal(now, theirs);
+  assert.ok(!JSON.stringify(await getState(now)).includes("Secret"));
+});
+
+test("a page still open for the first person can't act as the second", async () => {
+  const { a, b } = await twoFamilies();
+  // The phone's cookie is now family B's, but the page was loaded for A
+  const stale = { cookie: b.cookie, headers: { "x-kaapi-me": a.me } };
+  for (const answer of [
+    call("api/voice-note", { ...stale, form: { file: recording(), sourceLabel: "mic" } }),
+    call("api/members", { ...stale, json: { name: "Kamala Secretname" } }),
+    call("api/family", { ...stale, method: "PATCH", json: { name: "Alpha Household" } }),
+  ]) {
+    const res = await answer;
+    assert.equal(res.status, 409);
+    assert.equal((await res.json()).code, "other_person");
+  }
+  const text = JSON.stringify(await getState(b.cookie));
+  assert.ok(!/Secret|Alpha/.test(text));
+  assert.deepEqual((await getState(b.cookie)).notes, []);
+  const own = { cookie: b.cookie, headers: { "x-kaapi-me": b.me } };
+  assert.equal((await call("api/family", { ...own, method: "PATCH", json: { name: "Beta" } })).status, 200);
+});
+
+test("an elder can't read state, delete a note or add a member", async () => {
+  const { a, ajji, note, reminder, photo } = await twoFamilies();
+  const cookie = await linkFor(a.cookie, ajji);
+  for (const [what, answer] of [
+    ["state", call("api/state", { cookie })],
+    ["delete", call("api/voice-note/[id]", { cookie, method: "DELETE", params: { id: note.id } })],
+    ["retry", call("api/voice-note/[id]/retry", { cookie, method: "POST", params: { id: note.id } })],
+    ["add member", call("api/members", { cookie, json: { name: "x" } })],
+    ["change member", call("api/members/[id]", { cookie, method: "PATCH", json: { name: "x" }, params: { id: ajji } })],
+    ["link", call("api/links", { cookie, json: { memberId: ajji, reset: true } })],
+    ["reminders", call("api/reminders", { cookie })],
+    ["reminder", call("api/reminders/[id]", { cookie, method: "DELETE", params: { id: reminder.id } })],
+    ["events", call("api/events", { cookie })],
+    ["media", getMedia(photo, cookie)],
+    ["speech", call("api/tts", { cookie, json: { text: "x" } })],
+    ["translate", call("api/translate", { cookie, json: { text: "x" } })],
+    ["rename", call("api/family", { cookie, method: "PATCH", json: { name: "x" } })],
+    ["call", call("api/calls", { cookie, json: { memberId: ajji } })],
+  ] as const) {
+    assert.equal((await answer).status, 403, what);
+  }
+});
+
+test("an elder sends a note as themselves, and sees only that it was sent", async () => {
+  const { a, ajji } = await twoFamilies();
+  const cookie = await linkFor(a.cookie, ajji);
+  const res = await call("api/voice-note", {
+    cookie,
+    form: { file: recording(), memberId: a.me, sourceLabel: "whatsapp" },
+  });
+  assert.equal(res.status, 200);
+  const answer = await res.json();
+  assert.deepEqual(Object.keys(answer), ["note"]);
+  assert.deepEqual(Object.keys(answer.note).sort(), ["id", "status"]);
+  assert.equal(db.getVoiceNote(a.familyId, answer.note.id)!.memberId, ajji);
+
+  const check = await call("api/voice-note/[id]", { cookie, params: { id: answer.note.id } });
+  assert.deepEqual(await check.json(), { note: { id: answer.note.id, status: "ready" } });
+  const callers = await call("api/voice-note", { cookie: a.cookie, form: { file: recording() } });
+  const { note } = await callers.json();
+  assert.equal((await call("api/voice-note/[id]", { cookie, params: { id: note.id } })).status, 404);
+});
+
+test("in a real family a microphone note is always mine, whatever the phone says", async () => {
+  const { a, ajji } = await twoFamilies();
+  const forms: Record<string, string | Blob>[] = [
+    { file: recording(), memberId: ajji, sourceLabel: "mic" },
+    { demoText: "typed", memberId: ajji, sourceLabel: "mic" },
+    { demoText: "typed", memberId: ajji, sourceLabel: "whatsapp" }, // nothing was uploaded
+    { file: recording() },
+  ];
+  for (const form of forms) {
+    const res = await call("api/voice-note", { cookie: a.cookie, form });
+    assert.equal((await res.json()).note.memberId, a.me);
+  }
+});
+
+test("I am never in my own Radar, but others see me", async () => {
+  const { a } = await twoFamilies();
+  const sister = await linkFor(a.cookie, await addMember(a.cookie, "Sister", "caller"));
+  await call("api/voice-note", { cookie: a.cookie, form: { file: recording() } });
+  const aboutMe = (state: { nudges: { memberId: string }[] }) => state.nudges.filter((n) => n.memberId === a.me);
+  assert.equal(aboutMe(await getState(a.cookie)).length, 0);
+  assert.equal(aboutMe(await getState(sister)).length, 1);
+});
+
+test("a caller can't lock themselves out", async () => {
+  const { a } = await twoFamilies();
+  const me = { cookie: a.cookie, params: { id: a.me } };
+  assert.equal((await call("api/members/[id]", { ...me, method: "DELETE" })).status, 400);
+  assert.equal((await call("api/members/[id]", { ...me, method: "PATCH", json: { role: "elder" } })).status, 400);
+  assert.equal((await call("api/state", { cookie: a.cookie })).status, 200);
+});
+
+test("the sample: each visitor has their own session, any sample person can speak, and it gives out no links", async () => {
+  const visit = async () => cookieFrom(await call("api/families", { json: { sample: true } }));
+  const [one, two] = [await visit(), await visit()];
+  assert.notEqual(one, two);
+  const state = await getState(one); // still works after the second visitor came in
+  assert.equal(state.session.kind, "sample");
+  assert.ok(state.episodes.length > 0 && state.memories.length > 0);
+  assert.equal((await call("api/state", { cookie: two })).status, 200);
+  assert.ok(!state.nudges.some((n: { memberId: string }) => n.memberId === state.session.memberId));
+
+  const asAjji = await call("api/voice-note", { cookie: one, form: { file: recording(), memberId: "ajji", sourceLabel: "mic" } });
+  assert.equal((await asAjji.json()).note.memberId, "ajji");
+  const { a } = await twoFamilies();
+  const outside = await call("api/voice-note", { cookie: one, form: { file: recording(), memberId: a.me, sourceLabel: "mic" } });
+  assert.equal(outside.status, 404);
+
+  for (const reset of [false, true]) {
+    assert.equal((await call("api/links", { cookie: one, json: { memberId: "ajji", reset } })).status, 403);
+  }
+  const role = { cookie: one, method: "PATCH", json: { role: "elder" }, params: { id: "ajji" } };
+  assert.equal((await call("api/members/[id]", role)).status, 403);
+  for (const answer of [
+    call("api/episode", { cookie: one, json: {} }),
+    call("api/memory", { cookie: one, form: { title: "x" } }),
+    call("api/ask", { cookie: one, json: { question: "x" } }),
+  ]) {
+    assert.equal((await answer).status, 403);
+  }
+});
+
+test("Range: the last bytes, a middle part, and one that isn't there", async () => {
+  const { a, note } = await twoFamilies(); // the file holds "fake audio"
+  for (const [range, status, body, contentRange] of [
+    ["bytes=-5", 206, "audio", "bytes 5-9/10"],
+    ["bytes=-100", 206, "fake audio", "bytes 0-9/10"],
+    ["bytes=0-3", 206, "fake", "bytes 0-3/10"],
+    ["bytes=5-", 206, "audio", "bytes 5-9/10"],
+    ["bytes=-0", 416, "", "bytes */10"],
+    ["bytes=10-", 416, "", "bytes */10"],
+    ["bytes=-", 200, "fake audio", null],
+  ] as const) {
+    const res = await getMedia(note.audioUrl, a.cookie, { range });
+    assert.equal(res.status, status, range);
+    assert.equal(await res.text(), body, range);
+    assert.equal(res.headers.get("content-range"), contentRange, range);
+    if (status === 206) assert.equal(res.headers.get("content-length"), String(body.length));
+  }
+});
+
+test("every route file under src/app/api answers 401 without a session, except the named public ones", async () => {
+  const PUBLIC = ["status", "unlock", "families"];
+  const files = (fs.readdirSync(API, { recursive: true }) as string[])
+    .map((f) => f.replaceAll("\\", "/"))
+    .filter((f) => /(^|\/)route\.tsx?$/.test(f));
+  assert.ok(files.length > 15);
+  let checked = 0;
+  for (const file of files) {
+    const route = file.replace(/\/route\.tsx?$/, "");
+    if (PUBLIC.includes(route)) continue;
+    const handlers = await load(path.join(API, file));
+    for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) {
+      if (!handlers[method]) continue;
+      const params = { id: "x", category: "notes", filename: "x.webm" };
+      for (const cookie of [undefined, "forged", crypto.randomBytes(32).toString("base64url")]) {
+        const res = await call(`api/${route}`, { method, params, cookie });
+        assert.equal(res.status, 401, `${method} ${route}`);
+        assert.equal((await res.json()).code, "no_session", `${method} ${route}`);
+      }
+      checked++;
+    }
+  }
+  assert.ok(checked >= 18, `only ${checked}`);
+});

@@ -20,6 +20,7 @@ import { MemoryIllustration } from "./MemoryIllustrations";
 import type { FamilyMember, MemoryItem, SupportedLang } from "@/lib/types";
 
 interface MemoriesTabProps {
+  canChange: boolean;
   memories: MemoryItem[];
   members: FamilyMember[];
   displayLang: SupportedLang;
@@ -31,6 +32,7 @@ interface MemoriesTabProps {
 }
 
 export function MemoriesTab({
+  canChange,
   memories,
   members,
   displayLang,
@@ -52,7 +54,7 @@ export function MemoriesTab({
   const [title, setTitle] = useState("");
   const [yearLabel, setYearLabel] = useState("2004");
   const [placeLabel, setPlaceLabel] = useState("");
-  const [memberId, setMemberId] = useState(members[0]?.id || "ajji");
+  const [memberId, setMemberId] = useState(members[0]?.id || "");
   const [hasTextHint, setHasTextHint] = useState(true);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
@@ -239,14 +241,16 @@ export function MemoriesTab({
             Memory Wall
           </h2>
         </div>
-        <button
-          type="button"
-          onClick={() => setUploadOpen(true)}
-          className="inline-flex items-center gap-1.5 rounded-full bg-[#231A14] px-3.5 py-2 text-xs font-semibold text-[#FAF5EC] transition hover:bg-[#3A281E]"
-        >
-          <ImagePlus className="h-3.5 w-3.5" />
-          Add Photo
-        </button>
+        {canChange && (
+          <button
+            type="button"
+            onClick={() => setUploadOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#231A14] px-3.5 py-2 text-xs font-semibold text-[#FAF5EC] transition hover:bg-[#3A281E]"
+          >
+            <ImagePlus className="h-3.5 w-3.5" />
+            Add Photo
+          </button>
+        )}
       </div>
 
       {/* Polaroid Memory Cards */}
@@ -309,7 +313,7 @@ export function MemoriesTab({
                         Photo
                       </span>
                     )}
-                    {confirmMemId === mem.id ? (
+                    {!canChange ? null : confirmMemId === mem.id ? (
                       <button
                         type="button"
                         onClick={() => {
@@ -392,7 +396,7 @@ export function MemoriesTab({
                       />
                     )}
                   </div>
-                ) : (
+                ) : !canChange ? null : (
                   <button
                     type="button"
                     onClick={() =>

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
   getCachedTtsUrl,
@@ -13,6 +14,7 @@ import {
   translateText,
 } from "@/lib/sarvam";
 import { hashTtsKey, saveCachedTtsWav } from "@/lib/storage";
+import { requireFeature } from "@/lib/session";
 import type { EpisodeSegment, SupportedLang, WeeklyEpisode } from "@/lib/types";
 
 interface EpisodeScriptJson {
@@ -27,13 +29,15 @@ interface EpisodeScriptJson {
 }
 
 export async function POST(req: NextRequest) {
+  const session = requireFeature(req, "radio", "change");
+  if (session instanceof NextResponse) return session;
   try {
     const body = (await req.json()) as {
       language?: SupportedLang;
       synthesizeAudio?: boolean;
     };
 
-    const dbState = getFullState();
+    const dbState = getFullState(session.familyId, session.memberId);
     const language: SupportedLang = body.language || "en-IN";
     const meta = LANGUAGES[language];
     const membersMap = new Map(dbState.members.map((m) => [m.id, m]));
@@ -70,7 +74,7 @@ export async function POST(req: NextRequest) {
 
       const demoSegments: EpisodeSegment[] = [
         {
-          id: `seg-demo-1-${Date.now()}`,
+          id: crypto.randomUUID(),
           speakerLabel: `Kaapi & Call · ${meta.hostName}`,
           role: "host",
           text:
@@ -82,11 +86,11 @@ export async function POST(req: NextRequest) {
           englishCaption: "Weekly Sunday intro — cozy catch-up across every city.",
           durationHintSec: 11,
         },
-        ...notes.map((n, idx) => {
+        ...notes.map((n) => {
           const m = membersMap.get(n.memberId);
           const localized = n.translations[language] || n.englishSummary || n.originalTranscript;
           return {
-            id: `seg-demo-upd-${idx}-${Date.now()}`,
+            id: crypto.randomUUID(),
             speakerLabel: `${m?.name || "Family"} · ${m?.city || ""}`,
             role: "update" as const,
             memberId: n.memberId,
@@ -101,7 +105,7 @@ export async function POST(req: NextRequest) {
           };
         }),
         {
-          id: `seg-demo-radar-${Date.now()}`,
+          id: crypto.randomUUID(),
           speakerLabel: "Call Radar Highlight",
           role: "call_radar",
           text:
@@ -125,7 +129,7 @@ export async function POST(req: NextRequest) {
       ];
 
       const episode: WeeklyEpisode = {
-        id: `ep-demo-${language}-${Date.now()}`,
+        id: crypto.randomUUID(),
         editionLabel: `Sunday Edition · #${dbState.episodes.length + 1}`,
         title: demoTitle,
         subtitle: demoSubtitle,
@@ -137,8 +141,8 @@ export async function POST(req: NextRequest) {
         createdAt: new Date().toISOString(),
       };
 
-      saveEpisodeRecord(episode);
-      const updated = getFullState();
+      saveEpisodeRecord(session.familyId, episode);
+      const updated = getFullState(session.familyId, session.memberId);
       return NextResponse.json({
         mode: "demo",
         episode,
@@ -184,7 +188,7 @@ Use natural spoken phrasing, zero emojis, zero markdown. Return STRICT JSON ONLY
     const script = await chatCompletionJson<EpisodeScriptJson>(systemPrompt, userPrompt, 0.65);
 
     const segmentsWithAudio: EpisodeSegment[] = await Promise.all(
-      (script.segments || []).slice(0, 5).map(async (seg, idx) => {
+      (script.segments || []).slice(0, 5).map(async (seg) => {
         let finalText = seg.text;
         if (language !== "en-IN" && /^[A-Za-z0-9\s.,!?'"’\-:;()]+$/.test(finalText)) {
           try {
@@ -196,15 +200,15 @@ Use natural spoken phrasing, zero emojis, zero markdown. Return STRICT JSON ONLY
 
         let audioUrl: string | undefined;
         if (body.synthesizeAudio !== false) {
-          const hash = hashTtsKey(finalText, language, 0.96);
-          const existing = getCachedTtsUrl(hash);
+          const hash = hashTtsKey(session.familyId, finalText, language, 0.96);
+          const existing = getCachedTtsUrl(session.familyId, hash);
           if (existing) {
             audioUrl = existing;
           } else {
             try {
               const base64Wav = await synthesizeSpeech(finalText, language, 0.96);
               const saved = saveCachedTtsWav(hash, base64Wav);
-              setCachedTtsUrl(hash, language, finalText, saved.url);
+              setCachedTtsUrl(session.familyId, hash, language, finalText, saved.url);
               audioUrl = saved.url;
             } catch {
               audioUrl = undefined;
@@ -213,7 +217,7 @@ Use natural spoken phrasing, zero emojis, zero markdown. Return STRICT JSON ONLY
         }
 
         return {
-          id: `seg-live-${idx}-${Date.now()}`,
+          id: crypto.randomUUID(),
           speakerLabel: seg.speakerLabel || meta.hostName,
           role: seg.role || "host",
           text: finalText,
@@ -225,7 +229,7 @@ Use natural spoken phrasing, zero emojis, zero markdown. Return STRICT JSON ONLY
     );
 
     const episode: WeeklyEpisode = {
-      id: `ep-live-${language}-${Date.now()}`,
+      id: crypto.randomUUID(),
       editionLabel: `Sunday Edition · #${dbState.episodes.length + 1}`,
       title: script.title || "This Week on Kaapi & Call",
       subtitle: script.subtitle || `${notes.length} voices · ${meta.nativeLabel}`,
@@ -237,8 +241,8 @@ Use natural spoken phrasing, zero emojis, zero markdown. Return STRICT JSON ONLY
       createdAt: new Date().toISOString(),
     };
 
-    saveEpisodeRecord(episode);
-    const updated = getFullState();
+    saveEpisodeRecord(session.familyId, episode);
+    const updated = getFullState(session.familyId, session.memberId);
     return NextResponse.json({
       mode: "live",
       episode,

@@ -7,6 +7,7 @@ import {
   transcribeAudio,
   translateText,
 } from "@/lib/sarvam";
+import { requireFeature } from "@/lib/session";
 import type { SupportedLang } from "@/lib/types";
 
 interface AskResultJson {
@@ -19,6 +20,8 @@ interface AskResultJson {
 }
 
 export async function POST(req: NextRequest) {
+  const session = requireFeature(req, "ask", "change");
+  if (session instanceof NextResponse) return session;
   try {
     const contentType = req.headers.get("content-type") || "";
     let question = "";
@@ -47,7 +50,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Ask a question about your family!" }, { status: 400 });
     }
 
-    const state = getFullState();
+    const state = getFullState(session.familyId, session.memberId);
     const memberMap = new Map(state.members.map((m) => [m.id, m]));
 
     // Build rich grounded context from live SQLite tables

@@ -100,6 +100,7 @@ test("/api/statusx, /unlockme and /api/media/notes/a.webm are not public", () =>
 
 test("after unlocking, only a path on this site is followed", () => {
   assert.equal(safeNextPath("/?tab=radio&lang=kn-IN"), "/?tab=radio&lang=kn-IN");
+  assert.equal(safeNextPath("/f/aB-_9"), "/f/aB-_9"); // a private link still opens
   assert.equal(safeNextPath("/a/ಕಾಫಿ"), "/a/%E0%B2%95%E0%B2%BE%E0%B2%AB%E0%B2%BF");
   for (const bad of [
     null,

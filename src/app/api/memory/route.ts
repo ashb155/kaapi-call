@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getFullState, getMemberById, insertMemoryRecord } from "@/lib/db";
 import {
@@ -7,6 +8,7 @@ import {
   translateText,
 } from "@/lib/sarvam";
 import { saveUploadedMedia } from "@/lib/storage";
+import { requireFeature } from "@/lib/session";
 import type { MemoryItem, SupportedLang } from "@/lib/types";
 
 interface PromptResult {
@@ -14,16 +16,21 @@ interface PromptResult {
 }
 
 export async function POST(req: NextRequest) {
+  const session = requireFeature(req, "memories", "change");
+  if (session instanceof NextResponse) return session;
   try {
     const formData = await req.formData();
     const file = formData.get("file");
     const title = String(formData.get("title") || "Untitled Family Memory").trim();
     const yearLabel = String(formData.get("yearLabel") || "Old Photo").trim();
     const placeLabel = String(formData.get("placeLabel") || "Family Archive").trim();
-    const memberId = String(formData.get("memberId") || "ajji");
-    const dbMember = getMemberById(memberId);
-    const memberName = dbMember?.name.split(" ")[0] || String(formData.get("memberName") || "Ajji");
-    const language = (String(formData.get("language") || dbMember?.preferredLang || "en-IN") as SupportedLang);
+    const memberId = String(formData.get("memberId") || "");
+    const dbMember = getMemberById(session.familyId, memberId);
+    if (!dbMember) {
+      return NextResponse.json({ error: "Family member not found" }, { status: 404 });
+    }
+    const memberName = dbMember.name.split(" ")[0];
+    const language = (String(formData.get("language") || dbMember.preferredLang) as SupportedLang);
     const hasImageTextHint = String(formData.get("hasTextHint") || "true") === "true";
 
     let savedImageUrl: string | undefined;
@@ -35,7 +42,7 @@ export async function POST(req: NextRequest) {
 
     if (!hasSarvamKey()) {
       const memory: MemoryItem = {
-        id: `mem-${Date.now()}`,
+        id: crypto.randomUUID(),
         title,
         yearLabel,
         placeLabel,
@@ -51,8 +58,8 @@ export async function POST(req: NextRequest) {
         createdAt: new Date().toISOString(),
         sourceMode: "demo",
       };
-      insertMemoryRecord(memory);
-      const state = getFullState();
+      insertMemoryRecord(session.familyId, memory);
+      const state = getFullState(session.familyId, session.memberId);
       return NextResponse.json({
         mode: "demo",
         memory,
@@ -94,7 +101,7 @@ export async function POST(req: NextRequest) {
     ]);
 
     const memory: MemoryItem = {
-      id: `mem-${Date.now()}`,
+      id: crypto.randomUUID(),
       title,
       yearLabel,
       placeLabel,
@@ -111,8 +118,8 @@ export async function POST(req: NextRequest) {
       sourceMode: "live",
     };
 
-    insertMemoryRecord(memory);
-    const state = getFullState();
+    insertMemoryRecord(session.familyId, memory);
+    const state = getFullState(session.familyId, session.memberId);
     return NextResponse.json({
       mode: "live",
       memory,

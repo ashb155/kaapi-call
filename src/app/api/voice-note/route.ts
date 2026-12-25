@@ -1,9 +1,12 @@
 import { after, NextRequest, NextResponse } from "next/server";
-import { getFullState } from "@/lib/db";
+import { getFullState, getMemberById } from "@/lib/db";
 import { receiveNote } from "@/lib/process-note";
 import { hasSarvamKey } from "@/lib/sarvam";
+import { requireSession } from "@/lib/session";
 
 export async function POST(req: NextRequest) {
+  const session = requireSession(req, "anyone");
+  if (session instanceof NextResponse) return session;
   try {
     const formData = await req.formData();
     const file = formData.get("file");
@@ -16,19 +19,34 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { note, done } = await receiveNote({
+    // A note belongs to whoever's link is open. A caller may upload a WhatsApp clip that someone else
+    // in the family recorded, and anyone in the sample can speak.
+    const sourceLabel = audio && formData.get("sourceLabel") === "whatsapp" ? "whatsapp" : "mic";
+    const mayChoose =
+      session.kind === "sample" || (session.role === "caller" && sourceLabel === "whatsapp");
+    const memberId =
+      (mayChoose && String(formData.get("memberId") || "")) || session.memberId;
+    if (!getMemberById(session.familyId, memberId)) {
+      return NextResponse.json({ error: "Family member not found" }, { status: 404 });
+    }
+
+    const { note, done } = await receiveNote(session.familyId, {
       audio,
       filename: audio instanceof File ? audio.name : "voice-note.webm",
-      memberId: String(formData.get("memberId") || "ajji"),
+      memberId,
       language: String(formData.get("language") || "unknown"),
       durationSec: Number(formData.get("durationSec")),
       typedText,
-      sourceLabel: formData.get("sourceLabel") === "whatsapp" ? "whatsapp" : "mic",
+      sourceLabel,
     });
     // Already running: an after() callback never runs if the phone has hung up by now
     after(done);
 
-    const state = getFullState();
+    if (session.role === "elder") {
+      return NextResponse.json({ note: { id: note.id, status: note.status } });
+    }
+
+    const state = getFullState(session.familyId, session.memberId);
     return NextResponse.json({
       mode: hasSarvamKey() ? "live" : "demo",
       note,
