@@ -1,14 +1,11 @@
-import { after, NextRequest, NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { getFullState, getMemberById } from "@/lib/db";
 import { receiveNote } from "@/lib/process-note";
 import { hasSarvamKey } from "@/lib/sarvam";
-import { requireSession } from "@/lib/session";
+import { privateRoute } from "@/lib/session";
 
-export async function POST(req: NextRequest) {
-  const session = requireSession(req, "anyone");
-  if (session instanceof NextResponse) return session;
+export const POST = privateRoute({ who: "anyone", body: "form" }, async ({ session, body: formData }) => {
   try {
-    const formData = await req.formData();
     const file = formData.get("file");
     const audio = file instanceof Blob && file.size > 0 ? file : undefined;
     const typedText = String(formData.get("demoText") || "").trim();
@@ -58,4 +55,4 @@ export async function POST(req: NextRequest) {
     const message = err instanceof Error ? err.message : "Could not save the voice note";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});

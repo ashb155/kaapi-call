@@ -1,22 +1,18 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { createReminder, getFullState, getMemberById } from "@/lib/db";
-import { requireSession } from "@/lib/session";
+import { privateRoute } from "@/lib/session";
 import type { CallReminder } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(req: NextRequest) {
-  const session = requireSession(req);
-  if (session instanceof NextResponse) return session;
+export const GET = privateRoute({}, async ({ session }) => {
   const state = getFullState(session.familyId, session.memberId);
   return NextResponse.json({ reminders: state.reminders, stats: state.stats });
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = requireSession(req);
-  if (session instanceof NextResponse) return session;
+export const POST = privateRoute({ body: "json" }, async ({ session, body: sent }) => {
   try {
-    const body = (await req.json()) as {
+    const body = sent as {
       memberId?: string;
       title?: string;
       dueAt?: string;
@@ -53,4 +49,4 @@ export async function POST(req: NextRequest) {
     const message = err instanceof Error ? err.message : "Could not create reminder";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});

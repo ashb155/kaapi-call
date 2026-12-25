@@ -24,27 +24,28 @@ export default async function StartPage({
             That link doesn&apos;t work any more. Ask your family for a new one.
           </p>
         )}
-        {session && (
-          <div className="mt-6 rounded-xl border border-[#E8DCCA] bg-white p-4 text-base">
-            <p>
-              This phone is signed in to{" "}
-              <strong>{session.role === "elder" ? "your family" : getFullState(session.familyId).family.name}</strong>.
-            </p>
-            {/* A plain link: it must load the page again with the cookie as it is now */}
-            <a
-              href={session.role === "elder" ? "/elder" : "/"}
-              className="mt-3 flex min-h-12 items-center justify-center rounded-xl bg-[#2F6B55] px-4 font-semibold text-white"
-            >
-              Go back
-            </a>
-            {session.kind === "real" && (
-              <p className="mt-3 text-sm text-[#6E5B4B]">
-                Choosing something below signs this phone out. You will need your private link to come back.
+        <StartForm signedIn={session?.kind === "real"}>
+          {session && (
+            <div className="mt-6 rounded-xl border border-[#E8DCCA] bg-white p-4 text-base">
+              <p>
+                This phone is signed in to{" "}
+                <strong>{session.role === "elder" ? "your family" : getFullState(session.familyId).family.name}</strong>.
               </p>
-            )}
-          </div>
-        )}
-        <StartForm />
+              {/* A plain link: it must load the page again with the cookie as it is now */}
+              <a
+                href={session.role === "elder" ? "/elder" : "/"}
+                className="mt-3 flex min-h-12 items-center justify-center rounded-xl bg-[#2F6B55] px-4 font-semibold text-white"
+              >
+                Go back
+              </a>
+              {session.kind === "real" && (
+                <p className="mt-3 text-sm text-[#6E5B4B]">
+                  Choosing something below signs this phone out. You will need your private link to come back.
+                </p>
+              )}
+            </div>
+          )}
+        </StartForm>
       </div>
     </main>
   );

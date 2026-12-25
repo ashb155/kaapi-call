@@ -1,13 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { getCachedTtsUrl, getMemberById, setCachedTtsUrl } from "@/lib/db";
 import { hasSarvamKey, synthesizeSpeech } from "@/lib/sarvam";
 import { hashTtsKey, saveCachedTtsWav } from "@/lib/storage";
-import { requireSession } from "@/lib/session";
+import { privateRoute } from "@/lib/session";
 import type { SupportedLang } from "@/lib/types";
 
-export async function POST(req: NextRequest) {
-  const session = requireSession(req);
-  if (session instanceof NextResponse) return session;
+export const POST = privateRoute({ body: "json" }, async ({ session, body }) => {
   try {
     const {
       text,
@@ -15,7 +13,7 @@ export async function POST(req: NextRequest) {
       pace = 0.96,
       gender,
       memberId,
-    } = (await req.json()) as {
+    } = body as {
       text?: string;
       language?: SupportedLang;
       pace?: number;
@@ -74,4 +72,4 @@ export async function POST(req: NextRequest) {
     const message = err instanceof Error ? err.message : "TTS failed";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});

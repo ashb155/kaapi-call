@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { attachRecapFollowup, getFullState, getMemberById } from "@/lib/db";
 import {
   chatCompletionJson,
@@ -6,7 +6,7 @@ import {
   transcribeAudio,
   translateText,
 } from "@/lib/sarvam";
-import { requireSession } from "@/lib/session";
+import { privateRoute } from "@/lib/session";
 import type { SupportedLang } from "@/lib/types";
 
 interface RecapJson {
@@ -16,11 +16,8 @@ interface RecapJson {
   reminderTitle: string;
 }
 
-export async function POST(req: NextRequest) {
-  const session = requireSession(req);
-  if (session instanceof NextResponse) return session;
+export const POST = privateRoute({ body: "form" }, async ({ session, body: formData }) => {
   try {
-    const formData = await req.formData();
     const memberId = String(formData.get("memberId") || "");
     const file = formData.get("file");
     const textInput = String(formData.get("text") || "").trim();
@@ -101,4 +98,4 @@ Respond with STRICT JSON ONLY:
     const message = err instanceof Error ? err.message : "Could not save recap";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});

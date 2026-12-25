@@ -1,12 +1,10 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { getFullState, getMemberById, isCardFor, logFamilyCall } from "@/lib/db";
-import { requireSession } from "@/lib/session";
+import { privateRoute } from "@/lib/session";
 
-export async function POST(req: NextRequest) {
-  const session = requireSession(req);
-  if (session instanceof NextResponse) return session;
+export const POST = privateRoute({ body: "json" }, async ({ session, body: sent }) => {
   try {
-    const body = (await req.json()) as {
+    const body = sent as {
       memberId?: string;
       nudgeId?: string;
       called?: boolean;
@@ -42,4 +40,4 @@ export async function POST(req: NextRequest) {
     const message = err instanceof Error ? err.message : "Failed to log call";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});

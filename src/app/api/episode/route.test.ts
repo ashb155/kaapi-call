@@ -33,9 +33,10 @@ const make = () =>
   POST(
     new NextRequest("http://localhost/api/episode", {
       method: "POST",
-      headers: { cookie },
+      headers: { cookie, "content-type": "application/json" },
       body: JSON.stringify({ language: "en-IN", synthesizeAudio: false }),
-    })
+    }),
+    { params: Promise.resolve({}) }
   );
 
 const empty: VoiceNote = {

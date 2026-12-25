@@ -15,11 +15,13 @@ import {
 } from "lucide-react";
 import { LANGUAGES } from "@/lib/languages";
 import { playAudioUrl, playBase64Audio, speakFallback } from "@/lib/audio";
+import { fetchAs, useGone } from "@/lib/drafts";
 import { translateOnce } from "@/lib/translate-once";
 import { MemoryIllustration } from "./MemoryIllustrations";
 import type { FamilyMember, MemoryItem, SupportedLang } from "@/lib/types";
 
 interface MemoriesTabProps {
+  meId: string;
   canChange: boolean;
   memories: MemoryItem[];
   members: FamilyMember[];
@@ -32,6 +34,7 @@ interface MemoriesTabProps {
 }
 
 export function MemoriesTab({
+  meId,
   canChange,
   memories,
   members,
@@ -42,6 +45,7 @@ export function MemoriesTab({
   onDeleteMemory,
   onError,
 }: MemoriesTabProps) {
+  const gone = useGone();
   const [uploadOpen, setUploadOpen] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [recordingMemoryId, setRecordingMemoryId] = useState<string | null>(null);
@@ -100,7 +104,7 @@ export function MemoriesTab({
   ) {
     setSpeakingId(id);
     try {
-      const res = await fetch("/api/tts", {
+      const res = await fetchAs(meId, "/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -111,6 +115,7 @@ export function MemoriesTab({
         }),
       });
       const data = await res.json();
+      if (gone.current) return;
       if (data.audioUrl) {
         playAudioUrl(data.audioUrl, () => setSpeakingId(null));
         return;
@@ -121,7 +126,7 @@ export function MemoriesTab({
       }
       speakFallback(text, lang, seniorMode ? 0.86 : 0.95, () => setSpeakingId(null));
     } catch {
-      speakFallback(text, lang, 0.95, () => setSpeakingId(null));
+      if (!gone.current) speakFallback(text, lang, 0.95, () => setSpeakingId(null));
     }
   }
 
@@ -153,7 +158,7 @@ export function MemoriesTab({
       fd.append("language", m.preferredLang);
       fd.append("hasTextHint", String(hasTextHint));
 
-      const res = await fetch("/api/memory", { method: "POST", body: fd });
+      const res = await fetchAs(meId, "/api/memory", { method: "POST", body: fd });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not create memory");
 
@@ -193,7 +198,7 @@ export function MemoriesTab({
           fd.append("memoryId", memoryId);
           fd.append("file", blob, "memory-story.webm");
           fd.append("language", "unknown");
-          const res = await fetch("/api/memory-story", { method: "POST", body: fd });
+          const res = await fetchAs(meId, "/api/memory-story", { method: "POST", body: fd });
           const data = await res.json();
           if (res.ok && Array.isArray(data.memories)) {
             onMemoriesUpdated(data.memories, "Voice story saved permanently onto Memory Wall!");
@@ -215,7 +220,7 @@ export function MemoriesTab({
       const fd = new FormData();
       fd.append("memoryId", memoryId);
       fd.append("language", displayLang);
-      const res = await fetch("/api/memory-story", { method: "POST", body: fd });
+      const res = await fetchAs(meId, "/api/memory-story", { method: "POST", body: fd });
       const data = await res.json();
       if (res.ok && Array.isArray(data.memories)) {
         onMemoriesUpdated(data.memories, "Voice story saved onto Memory Wall!");

@@ -3,6 +3,7 @@
 import React, { useRef, useState } from "react";
 import { Loader2, Mic, Search, Sparkles, Square, Volume2, X } from "lucide-react";
 import { playAudioUrl, speakFallback } from "@/lib/audio";
+import { fetchAs, useGone } from "@/lib/drafts";
 import type { SupportedLang } from "@/lib/types";
 
 interface AskSource {
@@ -12,6 +13,7 @@ interface AskSource {
 }
 
 interface AskFamilyBarProps {
+  meId: string;
   displayLang: SupportedLang;
   seniorMode: boolean;
 }
@@ -34,7 +36,8 @@ const SUGGESTIONS: Partial<Record<SupportedLang, string[]>> = {
   ],
 };
 
-export function AskFamilyBar({ displayLang, seniorMode }: AskFamilyBarProps) {
+export function AskFamilyBar({ meId, displayLang, seniorMode }: AskFamilyBarProps) {
+  const gone = useGone();
   const [question, setQuestion] = useState("");
   const [loading, setLoading] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -53,21 +56,11 @@ export function AskFamilyBar({ displayLang, seniorMode }: AskFamilyBarProps) {
     setError(null);
     if (qText) setQuestion(qText);
     try {
-      const res = audioBlob
-        ? await fetch("/api/ask", {
-            method: "POST",
-            body: (() => {
-              const fd = new FormData();
-              fd.append("file", audioBlob, "ask.webm");
-              fd.append("language", displayLang);
-              return fd;
-            })(),
-          })
-        : await fetch("/api/ask", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ question: finalQ, language: displayLang }),
-          });
+      const fd = new FormData();
+      if (audioBlob) fd.append("file", audioBlob, "ask.webm");
+      else fd.append("question", finalQ);
+      fd.append("language", displayLang);
+      const res = await fetchAs(meId, "/api/ask", { method: "POST", body: fd });
       const d = await res.json();
       if (!res.ok) throw new Error(d.error || "Could not search family archive");
       if (d.question) setQuestion(d.question);
@@ -111,7 +104,7 @@ export function AskFamilyBar({ displayLang, seniorMode }: AskFamilyBarProps) {
     if (!answer) return;
     setSpeaking(true);
     try {
-      const res = await fetch("/api/tts", {
+      const res = await fetchAs(meId, "/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -121,13 +114,14 @@ export function AskFamilyBar({ displayLang, seniorMode }: AskFamilyBarProps) {
         }),
       });
       const d = await res.json();
+      if (gone.current) return;
       if (d.audioUrl) {
         playAudioUrl(d.audioUrl, () => setSpeaking(false));
         return;
       }
       speakFallback(answer, displayLang, seniorMode ? 0.86 : 0.96, () => setSpeaking(false));
     } catch {
-      speakFallback(answer, displayLang, 0.95, () => setSpeaking(false));
+      if (!gone.current) speakFallback(answer, displayLang, 0.95, () => setSpeaking(false));
     }
   }
 

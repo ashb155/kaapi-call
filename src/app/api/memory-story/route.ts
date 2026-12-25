@@ -1,16 +1,13 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { attachMemoryStoryRecord, getFullState, hasMemory } from "@/lib/db";
 import { isSupportedLang } from "@/lib/languages";
 import { hasSarvamKey, transcribeAudio, translateText } from "@/lib/sarvam";
 import { saveUploadedMedia } from "@/lib/storage";
-import { requireFeature } from "@/lib/session";
+import { privateRoute } from "@/lib/session";
 import type { SupportedLang } from "@/lib/types";
 
-export async function POST(req: NextRequest) {
-  const session = requireFeature(req, "memories", "change");
-  if (session instanceof NextResponse) return session;
+export const POST = privateRoute({ feature: ["memories", "change"], body: "form" }, async ({ session, body: formData }) => {
   try {
-    const formData = await req.formData();
     const memoryId = String(formData.get("memoryId") || "").trim();
     const file = formData.get("file");
     const language = (String(formData.get("language") || "unknown") as SupportedLang | "unknown");
@@ -119,4 +116,4 @@ export async function POST(req: NextRequest) {
     const message = err instanceof Error ? err.message : "Failed to save voice story";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});

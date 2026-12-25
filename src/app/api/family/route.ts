@@ -1,12 +1,10 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { getFullState, updateFamilyName } from "@/lib/db";
-import { requireSession } from "@/lib/session";
+import { privateRoute } from "@/lib/session";
 
-export async function PATCH(req: NextRequest) {
-  const session = requireSession(req);
-  if (session instanceof NextResponse) return session;
+export const PATCH = privateRoute({ body: "json" }, async ({ session, body }) => {
   try {
-    const { name } = (await req.json()) as { name?: string };
+    const { name } = body as { name?: string };
     if (!name?.trim()) {
       return NextResponse.json({ error: "Family name is required" }, { status: 400 });
     }
@@ -17,4 +15,4 @@ export async function PATCH(req: NextRequest) {
     const message = err instanceof Error ? err.message : "Could not update family name";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});

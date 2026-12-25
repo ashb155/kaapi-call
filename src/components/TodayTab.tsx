@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { getDaysUntilSundayLabel, LANGUAGES } from "@/lib/languages";
 import { playAudioUrl, playBase64Audio, speakFallback } from "@/lib/audio";
+import { draftOf, fetchAs, saveDraft, useDraft, useGone, type UnsentRecording } from "@/lib/drafts";
 import { translateOnce } from "@/lib/translate-once";
 import { downloadReminderIcs, formatReminderWhen } from "@/lib/reminders";
 import { canUse } from "@/lib/features";
@@ -55,6 +56,7 @@ interface TodayTabProps {
     stats: BackendStats;
     msg: string;
   }) => void;
+  onNotSent: (recording: UnsentRecording) => void;
   onError?: (msg: string) => void;
 }
 
@@ -95,8 +97,11 @@ export function TodayTab({
   onRetryNote,
   onRemindersChanged,
   onRecapSaved,
+  onNotSent,
   onError,
 }: TodayTabProps) {
+  const meId = session.memberId;
+  const gone = useGone();
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [confirmNoteId, setConfirmNoteId] = useState<string | null>(null);
   const [dynamicStarters, setDynamicStarters] = useState<Record<string, string[]>>({});
@@ -104,7 +109,7 @@ export function TodayTab({
   // Reminder creation form
   const [showAddRem, setShowAddRem] = useState(false);
   const [remMemberId, setRemMemberId] = useState("");
-  const [remTitle, setRemTitle] = useState("");
+  const [remTitle, setRemTitle] = useDraft(meId, "reminder");
   const [remWhen, setRemWhen] = useState<"today" | "tomorrow" | "sunday" | "custom">("today");
   const [remCustomAt, setRemCustomAt] = useState("");
   const [remRecurrence, setRemRecurrence] = useState<CallReminder["recurrence"]>("once");
@@ -112,11 +117,19 @@ export function TodayTab({
 
   // Post-call recap state
   const [recapMemberId, setRecapMemberId] = useState<string | null>(null);
-  const [recapText, setRecapText] = useState("");
+  const [recapText, setRecapText] = useDraft(meId, `recap:${recapMemberId}`);
   const [recapRecording, setRecapRecording] = useState(false);
   const [recapSaving, setRecapSaving] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+
+  // Leaving mid-recording: stopping turns the microphone off and sends what was said
+  useEffect(
+    () => () => {
+      if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+    },
+    []
+  );
 
   const memberMap = new Map(members.map((m) => [m.id, m]));
   const others = members.filter((m) => m.id !== session.memberId); // I never need to call myself
@@ -158,7 +171,7 @@ export function TodayTab({
   ) {
     setSpeakingId(id);
     try {
-      const res = await fetch("/api/tts", {
+      const res = await fetchAs(meId, "/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -169,6 +182,7 @@ export function TodayTab({
         }),
       });
       const data = await res.json();
+      if (gone.current) return;
       if (data.audioUrl) {
         playAudioUrl(data.audioUrl, () => setSpeakingId(null));
         return;
@@ -179,7 +193,7 @@ export function TodayTab({
       }
       speakFallback(text, lang, seniorMode ? 0.86 : 0.96, () => setSpeakingId(null));
     } catch {
-      speakFallback(text, lang, 0.95, () => setSpeakingId(null));
+      if (!gone.current) speakFallback(text, lang, 0.95, () => setSpeakingId(null));
     }
   }
 
@@ -201,7 +215,7 @@ export function TodayTab({
         due.setDate(due.getDate() + daysToSun);
         due.setHours(10, 0, 0, 0);
       }
-      const res = await fetch("/api/reminders", {
+      const res = await fetchAs(meId, "/api/reminders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -232,7 +246,7 @@ export function TodayTab({
       const due = new Date();
       due.setHours(Math.max(due.getHours() + 1, 19), 0, 0, 0);
       const firstName = member.name.split(" ")[0];
-      const res = await fetch("/api/reminders", {
+      const res = await fetchAs(meId, "/api/reminders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -261,7 +275,7 @@ export function TodayTab({
   ) {
     try {
       if (action === "delete") {
-        const res = await fetch(`/api/reminders/${id}`, { method: "DELETE" });
+        const res = await fetchAs(meId, `/api/reminders/${id}`, { method: "DELETE" });
         const d = await res.json();
         if (res.ok && Array.isArray(d.reminders)) {
           onRemindersChanged(d.reminders, "Reminder removed");
@@ -271,7 +285,7 @@ export function TodayTab({
         return;
       }
 
-      const res = await fetch(`/api/reminders/${id}`, {
+      const res = await fetchAs(meId, `/api/reminders/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
@@ -292,26 +306,44 @@ export function TodayTab({
     }
   }
 
+  function closeRecap(memberId: string) {
+    saveDraft(meId, `recap:${memberId}`, "");
+    setRecapMemberId((open) => (open === memberId ? null : open));
+  }
+
   async function submitRecap(memberId: string, audioBlob?: Blob) {
+    const text = draftOf(meId, `recap:${memberId}`).trim(); // as it is now, not when the recording began
+    if (!text && !audioBlob?.size) return onError?.("Record or type what you talked about first.");
     setRecapSaving(true);
     try {
       const fd = new FormData();
       fd.append("memberId", memberId);
       if (audioBlob) fd.append("file", audioBlob, "recap.webm");
-      if (recapText.trim()) fd.append("text", recapText.trim());
-      const res = await fetch("/api/calls/recap", { method: "POST", body: fd });
+      if (text) fd.append("text", text);
+      const res = await fetchAs(meId, "/api/calls/recap", { method: "POST", body: fd });
       const d = await res.json();
-      if (res.ok) {
-        onRecapSaved({
-          members: d.members,
-          nudges: d.nudges,
-          reminders: d.reminders,
-          stats: d.stats,
-          msg: `Saved recap & set follow-up reminder in ${d.followUpDays}d!`,
-        });
-        setRecapMemberId(null);
-        setRecapText("");
-      }
+      if (!res.ok) throw new Error(d.error);
+      onRecapSaved({
+        members: d.members,
+        nudges: d.nudges,
+        reminders: d.reminders,
+        stats: d.stats,
+        msg: `Saved recap & set follow-up reminder in ${d.followUpDays}d!`,
+      });
+      closeRecap(memberId);
+    } catch {
+      if (!audioBlob) return onError?.("Your recap wasn't saved. Please try again.");
+      onNotSent({
+        meId,
+        memberId,
+        audioBlob,
+        filename: "recap.webm",
+        sourceLabel: "mic",
+        durationSec: 0,
+        text,
+        recap: true,
+      });
+      closeRecap(memberId);
     } finally {
       setRecapSaving(false);
     }
@@ -325,6 +357,10 @@ export function TodayTab({
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (gone.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       const rec = new MediaRecorder(stream);
       chunksRef.current = [];
       rec.ondataavailable = (ev) => {
@@ -347,7 +383,7 @@ export function TodayTab({
     <div className="space-y-5 pb-6">
       {/* Ask Your Family (Sarvam 105B semantic search across notes, recaps & memories) */}
       {canUse(session, "ask", "view") && (
-        <AskFamilyBar displayLang={displayLang} seniorMode={seniorMode} />
+        <AskFamilyBar meId={meId} displayLang={displayLang} seniorMode={seniorMode} />
       )}
 
       {/* Daily Call Rhythm Tracker */}
@@ -797,7 +833,6 @@ export function TodayTab({
                       onToggleCalled(member.id, nudge.id, nextCalled);
                       if (nextCalled) {
                         setRecapMemberId(member.id);
-                        setRecapText("");
                       } else if (recapMemberId === member.id) {
                         setRecapMemberId(null);
                       }
@@ -853,7 +888,8 @@ export function TodayTab({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setRecapMemberId(null)}
+                        disabled={recapRecording || recapSaving}
+                        onClick={() => closeRecap(member.id)}
                         className="rounded-xl px-2.5 py-1.5 text-[11px] text-[#6E5B4B]"
                       >
                         Skip

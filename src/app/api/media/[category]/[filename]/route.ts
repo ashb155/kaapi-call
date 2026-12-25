@@ -1,18 +1,12 @@
 import fs from "node:fs";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { mediaBelongsTo } from "@/lib/db";
 import { resolveSafeMediaPath } from "@/lib/storage";
-import { requireSession } from "@/lib/session";
+import { privateRoute } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(
-  req: NextRequest,
-  context: { params: Promise<{ category: string; filename: string }> }
-) {
-  const session = requireSession(req);
-  if (session instanceof NextResponse) return session;
-  const { category, filename } = await context.params;
+export const GET = privateRoute({}, async ({ req, session, params: { category, filename } }) => {
   const resolved = resolveSafeMediaPath(category, filename);
   if (!resolved || !mediaBelongsTo(session.familyId, `/api/media/${category}/${filename}`)) {
     return NextResponse.json({ error: "Media not found" }, { status: 404 });
@@ -43,7 +37,6 @@ export async function GET(
         "Content-Length": String(chunk.byteLength),
         "Content-Range": `bytes ${start}-${end}/${total}`,
         "Accept-Ranges": "bytes",
-        "Cache-Control": "private, no-store",
       },
     });
   }
@@ -55,7 +48,6 @@ export async function GET(
       "Content-Type": resolved.contentType,
       "Content-Length": String(total),
       "Accept-Ranges": "bytes",
-      "Cache-Control": "private, no-store",
     },
   });
-}
+});

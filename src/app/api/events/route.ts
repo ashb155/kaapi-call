@@ -1,12 +1,10 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { subscribeLiveUpdates } from "@/lib/events";
-import { getSession, requireSession } from "@/lib/session";
+import { getSession, NO_STORE, privateRoute } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(req: NextRequest) {
-  const session = requireSession(req);
-  if (session instanceof NextResponse) return session;
+export const GET = privateRoute({}, async ({ req, session }) => {
   const encoder = new TextEncoder();
   let stop = () => {};
 
@@ -43,8 +41,8 @@ export async function GET(req: NextRequest) {
   return new Response(stream, {
     headers: {
       "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
+      "Cache-Control": `${NO_STORE}, no-transform`,
       Connection: "keep-alive",
     },
   });
-}
+});

@@ -16,8 +16,8 @@ import {
 import { LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
 import { playRadioChime, speakFallback } from "@/lib/audio";
 import { canUse } from "@/lib/features";
+import { fetchAs, type UnsentRecording } from "@/lib/drafts";
 import type { Session } from "@/lib/session";
-import type { UnsentRecording } from "./GroupChatTab";
 import type {
   FamilyMember,
   SupportedLang,
@@ -94,6 +94,7 @@ export function RadioTab({
     return () => {
       // Leaving mid-recording: stopping turns the microphone off and sends what was said
       leftTabRef.current = true;
+      playingRef.current = false;
       if (replyRecorderRef.current?.state === "recording") replyRecorderRef.current.stop();
       stopAllAudio();
       if (audioCtxRef.current) {
@@ -216,6 +217,7 @@ export function RadioTab({
   }
 
   function playSegmentAt(idx: number, ep: WeeklyEpisode = episode) {
+    if (leftTabRef.current) return;
     stopAllAudio();
     if (idx >= ep.segments.length) {
       setPlaying(false);
@@ -247,7 +249,7 @@ export function RadioTab({
       playHtmlAudioWithVisualizer(`data:audio/wav;base64,${seg.audioBase64}`, advance);
     } else if (appMode === "live") {
       const segMember = seg.memberId ? _members.find((m) => m.id === seg.memberId) : undefined;
-      fetch("/api/tts", {
+      fetchAs(session.memberId, "/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -317,7 +319,7 @@ export function RadioTab({
     setGenerating(true);
     setError(null);
     try {
-      const res = await fetch("/api/episode", {
+      const res = await fetchAs(session.memberId, "/api/episode", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -390,11 +392,7 @@ export function RadioTab({
           fd.append("durationSec", String(durationSec));
           fd.append("language", displayLang);
           fd.append("sourceLabel", "mic");
-          const res = await fetch("/api/voice-note", {
-            method: "POST",
-            headers: { "x-kaapi-me": recording.meId },
-            body: fd,
-          });
+          const res = await fetchAs(recording.meId, "/api/voice-note", { method: "POST", body: fd });
           if (!res.ok) throw new Error(`Voice note answered ${res.status}`);
           onQuickReplySaved("Voice reply sent to Call Radar & next Sunday's show!");
         } catch {

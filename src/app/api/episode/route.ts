@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import {
   getCachedTtsUrl,
   getFullState,
@@ -14,7 +14,7 @@ import {
   translateText,
 } from "@/lib/sarvam";
 import { hashTtsKey, saveCachedTtsWav } from "@/lib/storage";
-import { requireFeature } from "@/lib/session";
+import { privateRoute } from "@/lib/session";
 import type { EpisodeSegment, SupportedLang, WeeklyEpisode } from "@/lib/types";
 
 interface EpisodeScriptJson {
@@ -28,11 +28,9 @@ interface EpisodeScriptJson {
   }>;
 }
 
-export async function POST(req: NextRequest) {
-  const session = requireFeature(req, "radio", "change");
-  if (session instanceof NextResponse) return session;
+export const POST = privateRoute({ feature: ["radio", "change"], body: "json" }, async ({ session, body: sent }) => {
   try {
-    const body = (await req.json()) as {
+    const body = sent as {
       language?: SupportedLang;
       synthesizeAudio?: boolean;
     };
@@ -253,4 +251,4 @@ Use natural spoken phrasing, zero emojis, zero markdown. Return STRICT JSON ONLY
     const message = err instanceof Error ? err.message : "Failed to generate weekly episode";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});

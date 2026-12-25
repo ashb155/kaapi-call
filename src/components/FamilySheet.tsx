@@ -1,10 +1,12 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Check, Copy, Link2, Loader2, Pencil, Plus, Trash2, Users, X } from "lucide-react";
+import { Check, Link2, Loader2, Pencil, Plus, Trash2, Users, X } from "lucide-react";
+import { fetchAs } from "@/lib/drafts";
 import { LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
 import type { Session } from "@/lib/session";
 import type { FamilyMember, FamilyProfile, SupportedLang } from "@/lib/types";
+import { LinkBox } from "./LinkBox";
 
 type Role = NonNullable<FamilyMember["role"]>;
 
@@ -55,7 +57,6 @@ export function FamilySheet({
   const [linkBusy, setLinkBusy] = useState(false);
   // The server keeps only a hash of a link, so this is the one time it can be shown
   const [madeLink, setMadeLink] = useState<{ memberId: string; url: string } | null>(null);
-  const [copied, setCopied] = useState<"yes" | "failed" | null>(null);
   const hasLinks = session.kind === "real";
   const [error, setError] = useState<string | null>(null);
 
@@ -99,7 +100,7 @@ export function FamilySheet({
     if (!familyName.trim()) return;
     setSavingFamily(true);
     try {
-      const res = await fetch("/api/family", {
+      const res = await fetchAs(session.memberId, "/api/family", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: familyName.trim() }),
@@ -132,12 +133,12 @@ export function FamilySheet({
       };
 
       const res = editingId
-        ? await fetch(`/api/members/${editingId}`, {
+        ? await fetchAs(session.memberId, `/api/members/${editingId}`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload),
           })
-        : await fetch("/api/members", {
+        : await fetchAs(session.memberId, "/api/members", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload),
@@ -171,7 +172,7 @@ export function FamilySheet({
     setError(null);
     setLinkBusy(true);
     try {
-      const res = await fetch("/api/links", {
+      const res = await fetchAs(session.memberId, "/api/links", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ memberId: m.id, reset: Boolean(m.hasLink) }),
@@ -179,7 +180,6 @@ export function FamilySheet({
       const d = await res.json();
       if (!res.ok) throw new Error(d.error || "Could not make the link");
       setMadeLink({ memberId: m.id, url: window.location.origin + d.link });
-      setCopied(null);
       onMembersChanged(d.members, `New link for ${m.name}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not make the link");
@@ -191,7 +191,7 @@ export function FamilySheet({
   async function handleDeleteMember(id: string, memberName: string) {
     setError(null);
     try {
-      const res = await fetch(`/api/members/${id}`, { method: "DELETE" });
+      const res = await fetchAs(session.memberId, `/api/members/${id}`, { method: "DELETE" });
       const d = await res.json();
       if (!res.ok) throw new Error(d.error || "Could not remove member");
       setConfirmDeleteId(null);
@@ -355,31 +355,10 @@ export function FamilySheet({
                       : `Send this to ${m.name} only. It opens the app as them.`}{" "}
                     It is shown once.
                   </p>
-                  <div className="mt-2 flex gap-2">
-                    <input
-                      readOnly
-                      value={madeLink.url}
-                      aria-label={`Private link for ${m.name}`}
-                      onFocus={(e) => e.target.select()}
-                      className="min-w-0 flex-1 rounded-lg border border-[#E8DCCA] bg-white px-2 text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        navigator.clipboard
-                          ? navigator.clipboard.writeText(madeLink.url).then(
-                              () => setCopied("yes"),
-                              () => setCopied("failed")
-                            )
-                          : setCopied("failed")
-                      }
-                      className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg bg-[#2F6B55] px-3 font-semibold text-white"
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                      {copied === "yes" ? "Copied" : "Copy"}
-                    </button>
-                  </div>
-                  {copied === "failed" && <p className="mt-1.5">Press and hold the link to copy it.</p>}
+                  {m.id !== session.memberId && (
+                    <p className="mt-1.5 font-semibold">Opening it on this phone signs this phone out.</p>
+                  )}
+                  <LinkBox key={madeLink.url} url={madeLink.url} label={`Private link for ${m.name}`} />
                 </div>
               )}
             </div>

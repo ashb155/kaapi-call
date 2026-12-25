@@ -1,16 +1,10 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { deleteMemory, getFullState } from "@/lib/db";
 import { deleteMediaByUrl } from "@/lib/storage";
-import { requireFeature } from "@/lib/session";
+import { privateRoute } from "@/lib/session";
 
-export async function DELETE(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
-  const session = requireFeature(req, "memories", "change");
-  if (session instanceof NextResponse) return session;
+export const DELETE = privateRoute({ feature: ["memories", "change"] }, async ({ session, params: { id } }) => {
   try {
-    const { id } = await context.params;
     const result = deleteMemory(session.familyId, id);
     if (!result.deleted) {
       return NextResponse.json({ error: "Memory not found" }, { status: 404 });
@@ -28,4 +22,4 @@ export async function DELETE(
     const message = err instanceof Error ? err.message : "Could not delete memory";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});

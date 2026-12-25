@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { getFullState, getMemberById, insertMemoryRecord } from "@/lib/db";
 import {
   chatCompletionJson,
@@ -8,18 +8,15 @@ import {
   translateText,
 } from "@/lib/sarvam";
 import { saveUploadedMedia } from "@/lib/storage";
-import { requireFeature } from "@/lib/session";
+import { privateRoute } from "@/lib/session";
 import type { MemoryItem, SupportedLang } from "@/lib/types";
 
 interface PromptResult {
   promptEn: string;
 }
 
-export async function POST(req: NextRequest) {
-  const session = requireFeature(req, "memories", "change");
-  if (session instanceof NextResponse) return session;
+export const POST = privateRoute({ feature: ["memories", "change"], body: "form" }, async ({ session, body: formData }) => {
   try {
-    const formData = await req.formData();
     const file = formData.get("file");
     const title = String(formData.get("title") || "Untitled Family Memory").trim();
     const yearLabel = String(formData.get("yearLabel") || "Old Photo").trim();
@@ -130,4 +127,4 @@ export async function POST(req: NextRequest) {
     const message = err instanceof Error ? err.message : "Failed to save memory";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});

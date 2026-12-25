@@ -1,13 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { getFullState, insertMember } from "@/lib/db";
-import { requireSession } from "@/lib/session";
+import { privateRoute } from "@/lib/session";
 import type { SupportedLang } from "@/lib/types";
 
-export async function POST(req: NextRequest) {
-  const session = requireSession(req);
-  if (session instanceof NextResponse) return session;
+export const POST = privateRoute({ body: "json" }, async ({ session, body: sent }) => {
   try {
-    const body = (await req.json()) as {
+    const body = sent as {
       name?: string;
       relation?: string;
       city?: string;
@@ -44,4 +42,4 @@ export async function POST(req: NextRequest) {
     const message = err instanceof Error ? err.message : "Could not add family member";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});

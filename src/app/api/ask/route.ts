@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { getFullState } from "@/lib/db";
 import { isSupportedLang, LANGUAGES } from "@/lib/languages";
 import {
@@ -7,7 +7,7 @@ import {
   transcribeAudio,
   translateText,
 } from "@/lib/sarvam";
-import { requireFeature } from "@/lib/session";
+import { privateRoute } from "@/lib/session";
 import type { SupportedLang } from "@/lib/types";
 
 interface AskResultJson {
@@ -19,31 +19,16 @@ interface AskResultJson {
   }>;
 }
 
-export async function POST(req: NextRequest) {
-  const session = requireFeature(req, "ask", "change");
-  if (session instanceof NextResponse) return session;
+export const POST = privateRoute({ feature: ["ask", "change"], body: "form" }, async ({ session, body: formData }) => {
   try {
-    const contentType = req.headers.get("content-type") || "";
-    let question = "";
-    let language: SupportedLang = "en-IN";
-
-    if (contentType.includes("multipart/form-data")) {
-      const fd = await req.formData();
-      question = String(fd.get("question") || "").trim();
-      const langParam = String(fd.get("language") || "en-IN");
-      if (isSupportedLang(langParam)) {
-        language = langParam;
-      }
-      const file = fd.get("file");
-      if (!question && file instanceof Blob && file.size > 0 && hasSarvamKey()) {
-        const filename = file instanceof File ? file.name : "ask.webm";
-        const stt = await transcribeAudio(file, filename, "unknown", "codemix");
-        question = stt.transcript;
-      }
-    } else {
-      const body = (await req.json()) as { question?: string; language?: SupportedLang };
-      question = body.question?.trim() || "";
-      if (body.language) language = body.language;
+    let question = String(formData.get("question") || "").trim();
+    const langParam = String(formData.get("language") || "");
+    const language: SupportedLang = isSupportedLang(langParam) ? langParam : "en-IN";
+    const file = formData.get("file");
+    if (!question && file instanceof Blob && file.size > 0 && hasSarvamKey()) {
+      const filename = file instanceof File ? file.name : "ask.webm";
+      const stt = await transcribeAudio(file, filename, "unknown", "codemix");
+      question = stt.transcript;
     }
 
     if (!question) {
@@ -138,4 +123,4 @@ Return STRICT JSON ONLY:
     const message = err instanceof Error ? err.message : "Could not search family archive";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});

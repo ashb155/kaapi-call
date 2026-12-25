@@ -910,11 +910,9 @@ function settleNote(
       );
       db.prepare(`
         INSERT INTO call_nudges (id, family_id, member_id, urgency, headline, reason, best_window, starters_json, linked_note_id, called_at, created_at, source_mode)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        SELECT ?, family_id, id, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM members WHERE family_id = ? AND id = ?
       `).run(
         nudge.id,
-        familyId,
-        nudge.memberId,
         nudge.urgency,
         nudge.headline,
         nudge.reason,
@@ -923,7 +921,9 @@ function settleNote(
         nudge.linkedNoteId ?? null,
         null,
         new Date().toISOString(),
-        nudge.sourceMode
+        nudge.sourceMode,
+        familyId,
+        nudge.memberId // no row, so no card, for someone removed while their note was being read
       );
     }
     db.exec("COMMIT");

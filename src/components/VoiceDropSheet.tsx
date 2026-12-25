@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Loader2, Mic, Square, Upload, X, Sparkles } from "lucide-react";
 import { readAudioDuration } from "@/lib/audio";
+import { draftOf, fetchAs, useDraft, useGone, type UnsentRecording } from "@/lib/drafts";
 import { LANGUAGE_LIST } from "@/lib/languages";
 import type { Session } from "@/lib/session";
 import type { CallNudge, FamilyMember, SupportedLang, VoiceNote } from "@/lib/types";
@@ -14,6 +15,7 @@ interface VoiceDropSheetProps {
   members: FamilyMember[];
   appMode: "live" | "demo";
   onCreated: (notes: VoiceNote[], nudges: CallNudge[]) => void;
+  onNotSent: (recording: UnsentRecording) => void;
 }
 
 export function VoiceDropSheet({
@@ -23,17 +25,18 @@ export function VoiceDropSheet({
   members,
   appMode,
   onCreated,
+  onNotSent,
 }: VoiceDropSheetProps) {
+  const meId = session.memberId;
   const [memberId, setMemberId] = useState("");
   const [language, setLanguage] = useState<SupportedLang | "unknown">("unknown");
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
-  const [audioMeId, setAudioMeId] = useState(""); // whose link was open when the audio was added
   const [audioName, setAudioName] = useState("voice-note.webm");
   const [audioPreviewUrl, setAudioPreviewUrl] = useState<string | null>(null);
   const [sourceLabel, setSourceLabel] = useState<"mic" | "whatsapp">("mic");
-  const [demoText, setDemoText] = useState("");
+  const [demoText, setDemoText] = useDraft(meId, "drop");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -42,6 +45,33 @@ export function VoiceDropSheet({
   const timerRef = useRef<number | null>(null);
   const recordedSecRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const goneRef = useGone();
+
+  // Someone else's link was opened, or mine stopped. Audio that wasn't sent goes to the list in Group,
+  // still marked as mine. Typed words on their own wait in the draft.
+  function keepAudio(audio: Blob, filename: string, from: "mic" | "whatsapp") {
+    if (audio.size === 0) return;
+    const mic = from === "mic";
+    onNotSent({
+      meId,
+      memberId: mic && session.kind === "real" ? meId : memberId || (mic ? meId : ""),
+      audioBlob: audio,
+      filename,
+      sourceLabel: from,
+      durationSec: mic ? recordedSecRef.current : 0,
+      text: draftOf(meId, "drop").trim(),
+    });
+    setDemoText("");
+  }
+  const onLeave = useRef(() => {});
+  onLeave.current = () => {
+    stopRecording(); // its onstop keeps the recording
+    // While it is being sent, handleSubmit keeps it if that fails
+    if (audioBlob && !recording && !submitting) keepAudio(audioBlob, audioName, sourceLabel);
+  };
+  const keepRef = useRef(keepAudio);
+  keepRef.current = keepAudio;
+  useEffect(() => () => onLeave.current(), []);
 
   useEffect(() => {
     if (!open) {
@@ -62,6 +92,10 @@ export function VoiceDropSheet({
     setError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (goneRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
         ? "audio/webm;codecs=opus"
         : "";
@@ -76,14 +110,17 @@ export function VoiceDropSheet({
       let startedAt = Date.now();
       recorder.onstop = () => {
         recordedSecRef.current = Math.round((Date.now() - startedAt) / 1000);
+        stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        if (goneRef.current) {
+          keepRef.current(blob, "voice-note.webm", "mic");
+          return;
+        }
         setAudioBlob(blob);
-        setAudioMeId(session.memberId);
         setAudioName("voice-note.webm");
         setSourceLabel("mic");
         if (audioPreviewUrl) URL.revokeObjectURL(audioPreviewUrl);
         setAudioPreviewUrl(URL.createObjectURL(blob));
-        stream.getTracks().forEach((t) => t.stop());
       };
 
       recorderRef.current = recorder;
@@ -121,7 +158,6 @@ export function VoiceDropSheet({
     if (!file) return;
     setError(null);
     setAudioBlob(file);
-    setAudioMeId(session.memberId);
     setAudioName(file.name);
     setSourceLabel("whatsapp");
     if (audioPreviewUrl) URL.revokeObjectURL(audioPreviewUrl);
@@ -153,11 +189,7 @@ export function VoiceDropSheet({
       fd.append("sourceLabel", sourceLabel);
       if (demoText.trim()) fd.append("demoText", demoText.trim());
 
-      const res = await fetch("/api/voice-note", {
-        method: "POST",
-        headers: audioBlob ? { "x-kaapi-me": audioMeId } : undefined,
-        body: fd,
-      });
+      const res = await fetchAs(meId, "/api/voice-note", { method: "POST", body: fd });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not save the voice note");
 
@@ -171,6 +203,7 @@ export function VoiceDropSheet({
       setSeconds(0);
       onClose();
     } catch (err) {
+      if (goneRef.current && audioBlob) keepAudio(audioBlob, audioName, sourceLabel);
       setError(err instanceof Error ? err.message : "Something went wrong");
     } finally {
       setSubmitting(false);

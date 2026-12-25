@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { LANGUAGES } from "@/lib/languages";
 import { playAudioUrl, readAudioDuration, speakFallback } from "@/lib/audio";
+import { canSend, fetchAs, useDraft, useGone, type UnsentRecording } from "@/lib/drafts";
 import { translateOnce } from "@/lib/translate-once";
 import type { Session } from "@/lib/session";
 import type {
@@ -21,15 +22,6 @@ import type {
   SupportedLang,
   VoiceNote,
 } from "@/lib/types";
-
-export interface UnsentRecording {
-  audioBlob: Blob;
-  filename: string;
-  sourceLabel: "mic" | "whatsapp";
-  durationSec: number;
-  memberId: string;
-  meId: string; // whose link was open when it was made
-}
 
 interface GroupChatTabProps {
   session: Session;
@@ -87,8 +79,9 @@ export function GroupChatTab({
   onOpenDrop,
   onJumpToRadio,
 }: GroupChatTabProps) {
-  const [senderId, setSenderId] = useState(session.memberId);
-  const [text, setText] = useState("");
+  const meId = session.memberId;
+  const [senderId, setSenderId] = useState(meId);
+  const [text, setText] = useDraft(meId, "group");
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [sending, setSending] = useState(false);
@@ -99,7 +92,7 @@ export function GroupChatTab({
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
-  const leftTabRef = useRef(false);
+  const leftTabRef = useGone();
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -140,10 +133,8 @@ export function GroupChatTab({
   }, [displayLang, notes]);
 
   useEffect(() => {
-    leftTabRef.current = false;
     return () => {
       // Leaving mid-recording: stopping turns the microphone off and sends what was said
-      leftTabRef.current = true;
       if (recorderRef.current?.state === "recording") recorderRef.current.stop();
       if (timerRef.current) window.clearInterval(timerRef.current);
       if (audioElRef.current) audioElRef.current.pause();
@@ -151,13 +142,13 @@ export function GroupChatTab({
   }, []);
 
   // Sends one recording, or the typed text when there is none
-  async function sendPayload(recording?: UnsentRecording) {
+  async function sendPayload(recording?: UnsentRecording, speakerId = recording?.memberId ?? "") {
     const cleanText = text.trim();
     if (!recording && !cleanText) return;
-    const from = recording ? memberMap.get(recording.memberId) : sender;
+    const from = recording ? memberMap.get(speakerId) : sender;
     if (!from) {
       if (recording) onNotSent(recording);
-      setError("This person is no longer in the family, so it can't be sent. The recording is kept.");
+      setError("Choose who is speaking first. The recording is kept.");
       return;
     }
 
@@ -166,17 +157,22 @@ export function GroupChatTab({
     try {
       const fd = new FormData();
       if (recording) fd.append("file", recording.audioBlob, recording.filename);
-      else fd.append("demoText", cleanText);
       fd.append("memberId", from.id);
-      fd.append("language", recording ? "unknown" : from.preferredLang);
-      fd.append("durationSec", String(recording?.durationSec ?? 0));
-      fd.append("sourceLabel", recording?.sourceLabel ?? "mic");
+      if (recording?.recap) {
+        if (recording.text) fd.append("text", recording.text);
+      } else {
+        fd.append("demoText", recording ? (recording.text ?? "") : cleanText);
+        fd.append("language", recording ? "unknown" : from.preferredLang);
+        const durationSec = recording && (recording.durationSec || (await readAudioDuration(recording.audioBlob)));
+        fd.append("durationSec", String(durationSec ?? 0));
+        fd.append("sourceLabel", recording?.sourceLabel ?? "mic");
+      }
 
-      const res = await fetch("/api/voice-note", {
-        method: "POST",
-        headers: recording && { "x-kaapi-me": recording.meId },
-        body: fd,
-      });
+      const res = await fetchAs(
+        recording?.meId ?? meId,
+        recording?.recap ? "/api/calls/recap" : "/api/voice-note",
+        { method: "POST", body: fd }
+      );
       const d = await res.json();
       if (!res.ok) throw new Error(d.error || "Could not send message");
 
@@ -184,9 +180,9 @@ export function GroupChatTab({
       else setText("");
       setSeconds(0);
       onMessageCreated(
-        d.notes || [d.note, ...notes],
+        d.notes || (d.note ? [d.note, ...notes] : notes),
         d.nudges || [],
-        recording ? "Saved. Listening to it now." : `Sent as ${from.name.split(" ")[0]}`
+        recording?.recap ? "Recap saved." : recording ? "Saved. Listening to it now." : `Sent as ${from.name.split(" ")[0]}`
       );
     } catch (err) {
       if (recording) onNotSent(recording);
@@ -234,7 +230,7 @@ export function GroupChatTab({
           sourceLabel: "mic",
           durationSec,
           memberId: sender.id,
-          meId: session.memberId,
+          meId,
         });
       };
       recorderRef.current = rec;
@@ -268,7 +264,7 @@ export function GroupChatTab({
       sourceLabel: "whatsapp",
       durationSec: await readAudioDuration(file),
       memberId: sender.id,
-      meId: session.memberId,
+      meId,
     });
   }
 
@@ -301,7 +297,7 @@ export function GroupChatTab({
 
     try {
       const member = memberMap.get(note.memberId);
-      const res = await fetch("/api/tts", {
+      const res = await fetchAs(meId, "/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -313,13 +309,14 @@ export function GroupChatTab({
         }),
       });
       const d = await res.json();
+      if (leftTabRef.current) return;
       if (d.audioUrl) {
         audioElRef.current = playAudioUrl(d.audioUrl, () => setSpeakingId(null));
         return;
       }
       speakFallback(spokenText, targetLang, seniorMode ? 0.86 : 0.96, () => setSpeakingId(null));
     } catch {
-      speakFallback(spokenText, targetLang, 0.95, () => setSpeakingId(null));
+      if (!leftTabRef.current) speakFallback(spokenText, targetLang, 0.95, () => setSpeakingId(null));
     }
   }
 
@@ -575,25 +572,59 @@ export function GroupChatTab({
           </p>
         )}
 
-        {unsent.map((r, i) => (
-          <div
-            key={i}
-            className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[#C2522D]/30 bg-[#FFFBF4] px-2.5 py-1.5 text-[11px] text-[#231A14]"
-          >
-            <span>
-              Not sent yet: {memberMap.get(r.memberId)?.name.split(" ")[0] || "someone else"}, recording
-              {r.durationSec > 0 && ` (${r.durationSec}s)`}
-            </span>
-            <button
-              type="button"
-              onClick={() => sendPayload(r)}
-              disabled={sending || recording}
-              className="shrink-0 rounded-lg bg-[#C2522D] px-2.5 py-1.5 font-semibold text-white disabled:opacity-50"
+        {/* The key changes when the list does, so a speaker chosen for one recording can't slip to the next */}
+        {unsent.map((r, i) =>
+          canSend(r, meId) ? (
+            <form
+              key={`${unsent.length}-${i}`}
+              onSubmit={(e) => {
+                e.preventDefault();
+                sendPayload(r, r.memberId || String(new FormData(e.currentTarget).get("speaker")));
+              }}
+              className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[#C2522D]/30 bg-[#FFFBF4] px-2.5 py-1.5 text-[11px] text-[#231A14]"
             >
-              Send again
-            </button>
-          </div>
-        ))}
+              <span>
+                Not sent yet: {r.recap ? "call recap" : "recording"}
+                {memberMap.has(r.memberId) &&
+                  `${r.recap ? " about" : ","} ${memberMap.get(r.memberId)!.name.split(" ")[0]}`}
+                {r.durationSec > 0 && ` (${r.durationSec}s)`}
+              </span>
+              {!r.memberId && (
+                <select
+                  name="speaker"
+                  required
+                  defaultValue=""
+                  aria-label="Who is speaking?"
+                  className="min-h-9 min-w-0 flex-1 rounded-lg border border-[#E8DCCA] bg-white px-1.5"
+                >
+                  <option value="" disabled>
+                    Who is speaking?
+                  </option>
+                  {members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="submit"
+                disabled={sending || recording}
+                className="shrink-0 rounded-lg bg-[#C2522D] px-2.5 py-1.5 font-semibold text-white disabled:opacity-50"
+              >
+                Send again
+              </button>
+            </form>
+          ) : (
+            <p
+              key={`${unsent.length}-${i}`}
+              className="mb-2 rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] px-2.5 py-1.5 text-[11px] text-[#231A14]"
+            >
+              Someone else&apos;s recording is waiting here. Open their link on this phone, then come back to
+              this tab to send it.
+            </p>
+          )
+        )}
 
         <form
           onSubmit={(e) => {

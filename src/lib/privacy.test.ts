@@ -56,6 +56,7 @@ interface CallOptions {
   method?: string;
   cookie?: string;
   json?: unknown;
+  raw?: string | ReadableStream; // sent as it is
   form?: Record<string, string | Blob>;
   params?: Record<string, string>;
   headers?: Record<string, string>;
@@ -64,11 +65,15 @@ interface CallOptions {
 /** Runs a route handler as Next would. after() needs Next's own request scope, so that part is faked. */
 async function call(route: string, options: CallOptions = {}): Promise<Response> {
   const { cookie, json, form, params = {} } = options;
-  const method = options.method ?? (json || form ? "POST" : "GET");
+  const method = options.method ?? (json || form || options.raw !== undefined ? "POST" : "GET");
   const headers = new Headers(options.headers);
   if (cookie) headers.set("cookie", `kc_session=${cookie}`);
   let body: BodyInit | undefined;
-  if (json) body = JSON.stringify(json);
+  if (json) {
+    body = JSON.stringify(json);
+    if (!headers.has("content-type")) headers.set("content-type", "application/json");
+  }
+  if (options.raw !== undefined) body = options.raw;
   if (form) {
     const fd = new FormData();
     for (const [k, v] of Object.entries(form)) {
@@ -79,7 +84,7 @@ async function call(route: string, options: CallOptions = {}): Promise<Response>
   }
   const file = path.join(API, "..", route, "route.ts");
   const handler = (await load(file))[method];
-  const req = new NextRequest(`http://internal.test/${route}`, { method, headers, body });
+  const req = new NextRequest(`http://internal.test/${route}`, { method, headers, body, duplex: "half" });
   const background: Promise<unknown>[] = [];
   const store = { afterContext: { after: (task: Promise<unknown>) => background.push(task) } };
   const res = await workAsyncStorage.run(store as never, async () =>
@@ -104,6 +109,9 @@ async function newFamily(name: string, me: string): Promise<{ cookie: string; me
   });
   assert.equal(res.status, 200);
   const cookie = cookieFrom(res);
+  // The only time they are given it, and without it a cleared browser is locked out for good
+  assert.equal((await res.json()).link, `/f/${cookie}`);
+  assert.equal(res.headers.get("cache-control"), "private, no-store");
   const session = db.sessionForToken(cookie)!;
   return { cookie, me: session.memberId, familyId: session.familyId };
 }
@@ -583,9 +591,126 @@ test("every route file under src/app/api answers 401 without a session, except t
         const res = await call(`api/${route}`, { method, params, cookie });
         assert.equal(res.status, 401, `${method} ${route}`);
         assert.equal((await res.json()).code, "no_session", `${method} ${route}`);
+        assert.equal(res.headers.get("cache-control"), "private, no-store", `${method} ${route}`);
       }
       checked++;
     }
   }
   assert.ok(checked >= 18, `only ${checked}`);
+});
+
+/** Every private handler, found by reading the folder. */
+async function privateHandlers() {
+  const found: { route: string; method: string; body?: "json" | "form" }[] = [];
+  for (const file of fs.readdirSync(API, { recursive: true }) as string[]) {
+    if (!/route\.tsx?$/.test(file)) continue;
+    const route = path.dirname(file).replaceAll("\\", "/");
+    if (["status", "unlock", "families"].includes(route)) continue;
+    const source = fs.readFileSync(path.join(API, file), "utf8");
+    for (const [, method, rule] of source.matchAll(/export const (\w+) = privateRoute\((.*?), async \(/gs)) {
+      found.push({ route, method, body: /body: "(\w+)"/.exec(rule)?.[1] as "json" | "form" | undefined });
+    }
+  }
+  return found;
+}
+
+test("every write route refuses a page or draft that belongs to someone else, whatever it carries", async () => {
+  const { a, b } = await twoFamilies();
+  const params = { id: "x", category: "notes", filename: "x.webm" };
+  const writes = (await privateHandlers()).filter((h) => h.method !== "GET");
+  assert.ok(writes.length >= 16, `only ${writes.length}`);
+  for (const { route, method, body } of writes) {
+    const res = await call(`api/${route}`, {
+      method,
+      params,
+      cookie: b.cookie,
+      headers: { "x-kaapi-me": a.me },
+      json: body === "json" ? { text: "Secret typed words" } : undefined,
+      form: body === "form" ? { demoText: "Secret typed words" } : undefined,
+    });
+    assert.equal(res.status, 409, `${method} ${route}`);
+  }
+  assert.ok(!JSON.stringify(await getState(b.cookie)).includes("Secret"));
+});
+
+test("JSON that can't be read gets a plain 400, and a form pretending to be JSON gets 415", async () => {
+  const { a } = await twoFamilies();
+  const routes = (await privateHandlers()).filter((h) => h.body === "json").map((h) => ({ ...h, cookie: a.cookie }));
+  assert.ok(routes.length >= 8, `only ${routes.length}`);
+  for (const { route, method, cookie } of [...routes, { route: "families", method: "POST", cookie: undefined }]) {
+    if (route === "episode" || route === "ask") continue; // closed to everyone, so refused before the body
+    const send = (raw: string, type: string) =>
+      call(`api/${route}`, { method, cookie, raw, params: { id: a.me }, headers: { "content-type": type } });
+    for (const raw of ["{nope", "", "null", "[1]", '"x"']) {
+      const res = await send(raw, "application/json");
+      assert.equal(res.status, 400, `${method} ${route} ${raw}`);
+      assert.ok(!/JSON|Unexpected|undefined|null/.test((await res.json()).error), `${method} ${route}`);
+    }
+    for (const type of ["text/plain", "application/x-www-form-urlencoded"]) {
+      const res = await send('{"sample":true,"name":"Taken over"}', type);
+      assert.equal(res.status, 415, `${method} ${route}`);
+      assert.equal(res.headers.get("set-cookie"), null);
+    }
+  }
+});
+
+test("a link reset while the body is still arriving saves nothing", async () => {
+  const { a } = await twoFamilies();
+  const sister = await addMember(a.cookie, "Sister", "caller");
+  const json = '{"name":"Too late"}';
+  const form = '--x\r\nContent-Disposition: form-data; name="demoText"\r\n\r\nToo late\r\n--x--\r\n';
+  for (const [route, body, type] of [
+    ["api/members", json, "application/json"],
+    ["api/voice-note", form, "multipart/form-data; boundary=x"],
+  ]) {
+    const cookie = await linkFor(a.cookie, sister, route !== "api/members");
+    const slow = new ReadableStream(
+      {
+        pull(controller) {
+          db.resetLink(a.familyId, sister);
+          controller.enqueue(new TextEncoder().encode(body));
+          controller.close();
+        },
+      },
+      { highWaterMark: 0 }
+    );
+    assert.equal((await call(route, { cookie, raw: slow, headers: { "content-type": type } })).status, 401, route);
+  }
+  assert.ok(!JSON.stringify(await getState(a.cookie)).includes("Too late"));
+});
+
+test("a note still being read when its person is removed makes no card", async () => {
+  const { a, ajji } = await twoFamilies();
+  const answered = globalThis.fetch;
+  globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+    db.deleteMember(a.familyId, ajji);
+    return answered(url as string, init);
+  }) as typeof fetch;
+  const form = { file: recording(), memberId: ajji, sourceLabel: "whatsapp" };
+  assert.equal((await call("api/voice-note", { cookie: a.cookie, form })).status, 200);
+  const state = await getState(a.cookie);
+  assert.equal(state.notes[0].status, "ready");
+  assert.deepEqual(state.nudges, []);
+});
+
+test("nothing that needs a session is kept by a browser or a proxy", async () => {
+  const { a, ajji, note } = await twoFamilies();
+  const { cookie } = a;
+  const live = await call("api/events", { cookie });
+  openStreams.push(live.body!.getReader());
+  for (const res of [
+    live,
+    await call("api/state", { cookie }),
+    await call("api/reminders", { cookie }),
+    await call("api/voice-note/[id]", { cookie, params: { id: note.id } }),
+    await call("api/calls", { cookie, json: { memberId: ajji } }),
+    await call("api/calls", { cookie, json: {} }),
+    await call("api/tts", { cookie, json: { text: "x" } }),
+    await call("api/links", { cookie, json: { memberId: ajji } }),
+    await call("api/voice-note", { cookie, form: { file: recording() } }),
+    await getMedia(note.audioUrl, cookie),
+    await getMedia("/api/media/notes/none.webm", cookie),
+  ]) {
+    assert.match(res.headers.get("cache-control") ?? "none", /^private, no-store/);
+  }
 });

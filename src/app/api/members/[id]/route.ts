@@ -1,17 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { deleteMember, getFullState, updateMember } from "@/lib/db";
-import { requireSession } from "@/lib/session";
+import { privateRoute } from "@/lib/session";
 import type { SupportedLang } from "@/lib/types";
 
-export async function PATCH(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
-  const session = requireSession(req);
-  if (session instanceof NextResponse) return session;
+export const PATCH = privateRoute({ body: "json" }, async ({ session, params: { id }, body: sent }) => {
   try {
-    const { id } = await context.params;
-    const body = (await req.json()) as {
+    const body = sent as {
       name?: string;
       relation?: string;
       city?: string;
@@ -50,16 +44,10 @@ export async function PATCH(
     const message = err instanceof Error ? err.message : "Could not update member";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});
 
-export async function DELETE(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
-  const session = requireSession(req);
-  if (session instanceof NextResponse) return session;
+export const DELETE = privateRoute({}, async ({ session, params: { id } }) => {
   try {
-    const { id } = await context.params;
     // So a family always has someone left who can open it
     if (id === session.memberId) {
       return NextResponse.json({ error: "You can't remove yourself." }, { status: 400 });
@@ -80,4 +68,4 @@ export async function DELETE(
     const message = err instanceof Error ? err.message : "Could not delete member";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});
