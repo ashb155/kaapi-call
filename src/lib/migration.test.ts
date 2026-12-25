@@ -169,6 +169,18 @@ test("a database from before private links keeps every row, and its family becom
   });
   now.close();
 
+  // The old call counts as one where they spoke, and the old card decides nothing. A note from before
+  // readings asks for a call until somebody speaks to them later than it.
+  const [log] = state.callLogs;
+  assert.deepEqual([log.id, log.outcome, log.callerId, log.note, log.recaps], ["call-1", "spoke", "", "recap", []]);
+  assert.equal(state.stats.callsThisWeek, Date.now() - Date.parse(at) < 7 * 86400000 ? 1 : 0);
+  const card = () => db.getFullState(F, "mem-1").radar.find((c) => c.memberId === "ajji")!;
+  assert.deepEqual([card().group, card().noteId, card().unread], ["wants_call", "note-1", false]);
+  const callId = db.logCall(F, "mem-1", "ajji", "spoke");
+  assert.equal(card().group, "good");
+  assert.equal(db.undoCall(F, "mem-1", callId), "undone");
+  assert.equal(card().group, "wants_call");
+
   // Its own files stay its own, and a visitor gets in as someone who is really there
   for (const url of ["/api/media/notes/a.webm", "/api/media/memories/p.jpg", "/api/media/tts/abc.wav"]) {
     assert.equal(db.mediaBelongsTo(F, url), true, url);

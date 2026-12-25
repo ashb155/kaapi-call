@@ -30,11 +30,14 @@ export const POST = privateRoute({ body: "json" }, async ({ session, body: sent 
       return NextResponse.json({ error: "Family member not found" }, { status: 404 });
     }
 
-    const dueAt = body.dueAt || new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+    const due = new Date(body.dueAt || Date.now() + 2 * 60 * 60 * 1000);
+    if (Number.isNaN(due.getTime())) {
+      return NextResponse.json({ error: "Pick a date and time first." }, { status: 400 });
+    }
     const reminder = createReminder(session.familyId, {
       memberId: body.memberId,
       title: body.title,
-      dueAt,
+      dueAt: due.toISOString(),
       recurrence: body.recurrence || "once",
       source: "manual",
     });
@@ -46,7 +49,7 @@ export const POST = privateRoute({ body: "json" }, async ({ session, body: sent 
       stats: state.stats,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Could not create reminder";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("Could not create a reminder:", err instanceof Error ? err.name : err);
+    return NextResponse.json({ error: "The reminder wasn't saved. Please try again." }, { status: 500 });
   }
 });

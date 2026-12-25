@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { before, test } from "node:test";
+import { before, mock, test } from "node:test";
 import { NextRequest } from "next/server";
 import type { SupportedLang, VoiceNote } from "@/lib/types";
 
@@ -29,12 +29,12 @@ before(async () => {
   ({ POST } = await import("./route"));
 });
 
-const make = () =>
+const make = (language = "en-IN") =>
   POST(
     new NextRequest("http://localhost/api/episode", {
       method: "POST",
       headers: { cookie, "content-type": "application/json" },
-      body: JSON.stringify({ language: "en-IN", synthesizeAudio: false }),
+      body: JSON.stringify({ language, synthesizeAudio: false }),
     }),
     { params: Promise.resolve({}) }
   );
@@ -75,17 +75,29 @@ test("a note without a summary is read out in its own words, and the count match
   process.env.SARVAM_API_KEY = "fake-key-for-tests";
   const note = { ...empty, id: crypto.randomUUID(), originalTranscript: "I planted jasmine today" };
   db.insertPendingNote(FAMILY, note);
-  db.finishVoiceNote(FAMILY, note, {
-    id: crypto.randomUUID(),
-    memberId: "ajji",
-    urgency: "today",
-    headline: "New note from Ajji",
-    reason: "",
-    bestWindow: "",
-    starters: { "en-IN": [], "hi-IN": [], "kn-IN": [] },
-    sourceMode: "live",
-  });
+  db.finishVoiceNote(FAMILY, note, null);
   const { episode } = await (await make()).json();
   assert.match(prompts[0], /I planted jasmine today/);
   assert.match(episode.subtitle, /^1 voices/);
+});
+
+test("a part that couldn't be translated is never read out in the wrong language", async () => {
+  mock.method(console, "error", () => {});
+  mock.method(console, "warn", () => {});
+  const shows = db.getFullState(FAMILY).episodes.length;
+  // Without a key, the only note has no Hindi, so there is nothing to read
+  process.env.SARVAM_API_KEY = "";
+  assert.equal((await make("hi-IN")).status, 400);
+  // With one, the script came back in English and translating it fails
+  process.env.SARVAM_API_KEY = "fake-key-for-tests";
+  globalThis.fetch = (async (url: unknown) =>
+    String(url).endsWith("/translate")
+      ? new Response("secret words", { status: 500 })
+      : Response.json({
+          choices: [{ message: { content: '{"title":"T","segments":[{"role":"host","text":"Hello family"}]}' } }],
+        })) as typeof fetch;
+  const res = await make("hi-IN");
+  assert.equal(res.status, 500);
+  assert.doesNotMatch((await res.json()).error, /secret|Translate/);
+  assert.equal(db.getFullState(FAMILY).episodes.length, shows);
 });

@@ -1,101 +1,46 @@
-import { NextResponse } from "next/server";
-import { attachRecapFollowup, getFullState, getMemberById } from "@/lib/db";
-import {
-  chatCompletionJson,
-  hasSarvamKey,
-  transcribeAudio,
-  translateText,
-} from "@/lib/sarvam";
+import { after, NextResponse } from "next/server";
+import { callForRecap, getFullState, getMemberById } from "@/lib/db";
+import { receiveRecap } from "@/lib/process-note";
 import { privateRoute } from "@/lib/session";
-import type { SupportedLang } from "@/lib/types";
+import { MAX_UPLOAD_BYTES, TOO_BIG } from "@/lib/storage";
 
-interface RecapJson {
-  nextHeadline: string;
-  nextStarterEn: string;
-  followUpDays: number;
-  reminderTitle: string;
-}
-
-export const POST = privateRoute({ body: "form" }, async ({ session, body: formData }) => {
+/** What was said about a call I made. It joins that call and never logs another. */
+export const POST = privateRoute({ body: "form" }, async ({ session, body: form }) => {
   try {
-    const memberId = String(formData.get("memberId") || "");
-    const file = formData.get("file");
-    const textInput = String(formData.get("text") || "").trim();
-    const member = getMemberById(session.familyId, memberId);
-    if (!member) {
+    const memberId = String(form.get("memberId") || "");
+    if (!getMemberById(session.familyId, memberId)) {
       return NextResponse.json({ error: "Family member not found" }, { status: 404 });
     }
-    const memberName = member.name;
-
-    let recapText = textInput;
-    if (!recapText && file instanceof Blob && file.size > 0 && hasSarvamKey()) {
-      const filename = file instanceof File ? file.name : "recap.webm";
-      const stt = await transcribeAudio(file, filename, "unknown", "codemix");
-      recapText = stt.transcript;
+    const file = form.get("file");
+    const audio = file instanceof Blob && file.size > 0 ? file : undefined;
+    const typedText = String(form.get("text") || "").trim();
+    if (!audio && !typedText) {
+      return NextResponse.json({ error: "Record or type what you talked about first." }, { status: 400 });
+    }
+    if (audio && audio.size > MAX_UPLOAD_BYTES) {
+      return NextResponse.json({ error: TOO_BIG }, { status: 413 });
+    }
+    // A recording kept in Group after a failed send doesn't know its call
+    const callId = callForRecap(session.familyId, session.memberId, memberId, String(form.get("callId") || ""));
+    if (!callId) {
+      return NextResponse.json(
+        { error: "Tap We spoke first, then add what you talked about." },
+        { status: 404 }
+      );
     }
 
-    if (!recapText) {
-      recapText = `Caught up warmly with ${memberName} — schedule a friendly follow-up check-in.`;
-    }
-
-    let parsed: RecapJson = {
-      nextHeadline: `Follow up with ${memberName} on your last chat`,
-      nextStarterEn: `Last time you mentioned: "${recapText.slice(0, 65)}" — how did that go?`,
-      followUpDays: 3,
-      reminderTitle: `Follow up with ${memberName}: ${recapText.slice(0, 60)}`,
-    };
-
-    if (hasSarvamKey()) {
-      try {
-        const sys = `You extract a warm follow-up plan from a short post-call recap in an Indian family app ("Kaapi & Call").
-Respond with STRICT JSON ONLY:
-{
-  "nextHeadline": "short headline for next call (max 9 words)",
-  "nextStarterEn": "1 affectionate follow-up question referencing what happened",
-  "followUpDays": integer between 1 and 7,
-  "reminderTitle": "short reminder title (max 10 words)"
-}`;
-        const usr = `Person called: ${memberName}\nRecap spoken/typed after hanging up: "${recapText}"`;
-        const out = await chatCompletionJson<RecapJson>(sys, usr, 0.4);
-        if (out.nextStarterEn && out.reminderTitle) parsed = out;
-      } catch {
-        // keep clean fallback
-      }
-    }
-
-    let starterHi = parsed.nextStarterEn;
-    let starterKn = parsed.nextStarterEn;
-    if (hasSarvamKey()) {
-      [starterHi, starterKn] = await Promise.all([
-        translateText(parsed.nextStarterEn, "en-IN", "hi-IN").catch(() => parsed.nextStarterEn),
-        translateText(parsed.nextStarterEn, "en-IN", "kn-IN").catch(() => parsed.nextStarterEn),
-      ]);
-    }
-
-    attachRecapFollowup(session.familyId, {
-      memberId,
-      recapText,
-      nextHeadline: parsed.nextHeadline,
-      nextStarterEn: parsed.nextStarterEn,
-      nextStarterHi: starterHi,
-      nextStarterKn: starterKn,
-      followUpDays: parsed.followUpDays || 3,
-      reminderTitle: parsed.reminderTitle,
+    const { recap, done } = await receiveRecap(session.familyId, callId, {
+      audio,
+      filename: audio instanceof File ? audio.name : "recap.webm",
+      typedText,
     });
+    // Already running: an after() callback never runs if the phone has hung up by now
+    after(done);
 
-    const state = getFullState(session.familyId, session.memberId);
-    return NextResponse.json({
-      mode: hasSarvamKey() ? "live" : "demo",
-      recapText,
-      reminderTitle: parsed.reminderTitle,
-      followUpDays: parsed.followUpDays || 3,
-      members: state.members,
-      nudges: state.nudges,
-      reminders: state.reminders,
-      stats: state.stats,
-    });
+    const { radar, callLogs, reminders, stats } = getFullState(session.familyId, session.memberId);
+    return NextResponse.json({ recap: { id: recap.id, status: recap.status }, radar, callLogs, reminders, stats });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Could not save recap";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("Could not save a recap:", err instanceof Error ? err.name : err);
+    return NextResponse.json({ error: "Your recap wasn't saved. Please try again." }, { status: 500 });
   }
 });

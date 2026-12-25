@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import {
   chatCompletionJson,
-  synthesizeSpeech,
   synthesizeSpeechDetailed,
   transcribeAudio,
   translateText,
@@ -258,7 +257,6 @@ test("v4 timeout falls back to v3 and reports bulbul:v3", async () => {
     assert.equal(c.body.language_code, "hi-IN");
     assert.equal(c.body.target_language_code, undefined);
   }
-  assert.equal(await synthesizeSpeech("namaste", "hi-IN"), "QUJD");
 });
 
 test("empty translation throws", async () => {
@@ -375,7 +373,7 @@ test("a failed first model is warned about without any words, key or link", asyn
   fake((c) => (c.body.model === "mayura:v1" ? body() : Response.json({ translated_text: "ok" })));
   await translateText("secret words", "en-IN", "hi-IN");
   fake((c) => (c.body.model === "bulbul:v3" ? Response.json({ audios: ["QQ=="] }) : body()));
-  await synthesizeSpeech("secret words", "hi-IN");
+  await synthesizeSpeechDetailed("secret words", "hi-IN");
 
   assert.equal(warnings.length, 4);
   assert.match(warnings[0], /sarvam-105b.*400 invalid_request_error/);

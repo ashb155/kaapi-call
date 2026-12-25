@@ -1,0 +1,466 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { before, beforeEach, mock, test } from "node:test";
+import { call } from "./call-route.fixture";
+import type { RadarCard } from "./radar";
+
+// Calls, recaps, follow-ups and Radar, used through the routes as a phone would. Sarvam is never called.
+process.env.TZ = "UTC"; // as on the live server
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "kaapi-calls-"));
+const DAY = 86_400_000;
+let db: typeof import("./db");
+
+type Fake = (body: Record<string, any>) => Response | Promise<Response>;
+let stt: Fake;
+let chat: Fake;
+let prism: Fake;
+let translate: Fake;
+let asked: string[];
+const chatSays = (value: unknown) => Response.json({ choices: [{ message: { content: JSON.stringify(value) } }] });
+const reads = (worry: number, over: number, wants: number) => () =>
+  Response.json({ answers: { worry: { noul: worry }, over: { noul: over }, call: { noul: wants } } });
+
+before(async () => {
+  process.env.DATA_DIR = dataDir;
+  db = await import("./db");
+});
+
+beforeEach(() => {
+  process.env.SARVAM_API_KEY = "fake-key-for-tests";
+  mock.method(console, "error", () => {}); // failures are expected here
+  mock.method(console, "warn", () => {});
+  asked = [];
+  stt = () => Response.json({ transcript: "She sounded fine.", language_code: "en-IN" });
+  chat = () => chatSays({ sentence: 0, days: 0 });
+  prism = reads(0.1, 0.1, 0.1);
+  translate = (b) => Response.json({ translated_text: `[${b.target_language_code}] ${b.input}` });
+  globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+    const u = String(url);
+    asked.push(u);
+    if (u.endsWith("/speech-to-text")) return stt({});
+    const body = JSON.parse(String(init?.body));
+    if (u.endsWith("/systemone")) return prism(body);
+    if (u.endsWith("/chat/completions")) return chat(body);
+    if (u.endsWith("/translate")) return translate(body);
+    throw new Error(`Unexpected request to ${u}`);
+  }) as typeof fetch;
+});
+
+/** Changes the database behind the app's back, to move something into the past. */
+function sql(statement: string, ...values: (string | number | null)[]) {
+  const other = new DatabaseSync(path.join(dataDir, "kaapi-and-call.db"));
+  other.prepare(statement).run(...values);
+  other.close();
+}
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+const recording = () => new Blob(["fake audio"], { type: "audio/webm" });
+const post = async (route: string, cookie: string, options: object) => {
+  const res = await call(route, { cookie, ...options });
+  return { status: res.status, ...(await res.json()) };
+};
+
+/** Asha, and her grandmother in Mysuru, who was added 10 days ago and never called. */
+async function family(ajjiDetails: object = { timezone: "Asia/Kolkata", country: "IN" }) {
+  const made = db.createFamily({ name: "F", memberName: "Asha", preferredLang: "en-IN", timezone: "Europe/London" });
+  const cookie = db.createLink(made.familyId, made.memberId, "caller");
+  const { member } = await post("api/members", cookie, {
+    json: { name: "Ajji", relation: "Grandmother", preferredLang: "kn-IN", ...ajjiDetails },
+  });
+  sql("UPDATE members SET added_at = ?, last_called_at = ? WHERE id = ?", ago(10 * DAY), ago(10 * DAY), member.id);
+  const state = async () => (await call("api/state", { cookie })).json();
+  return {
+    cookie,
+    familyId: made.familyId,
+    me: made.memberId,
+    ajji: member.id as string,
+    state,
+    card: async (): Promise<RadarCard> =>
+      (await state()).radar.find((c: RadarCard) => c.memberId === member.id),
+    spoke: () => post("api/calls", cookie, { json: { memberId: member.id, outcome: "spoke" } }),
+    noAnswer: () => post("api/calls", cookie, { json: { memberId: member.id, outcome: "no_answer" } }),
+    undo: (id: string) => post("api/calls/[id]", cookie, { method: "DELETE", params: { id } }),
+    recap: (form: Record<string, string | Blob>) =>
+      post("api/calls/recap", cookie, { form: { memberId: member.id, ...form } }),
+    says: (text: string) => post("api/voice-note", cookie, { form: { file: words(text), memberId: member.id, sourceLabel: "whatsapp" } }),
+  };
+}
+function words(text: string) {
+  stt = () => Response.json({ transcript: text, language_code: "en-IN" });
+  return recording();
+}
+
+test("spoke plus recap is one call", async () => {
+  const f = await family();
+  const { callId } = await f.spoke();
+  const sent = await f.recap({ callId, text: "We talked about mangoes." });
+  assert.equal(sent.status, 200);
+  const { callLogs, stats } = await f.state();
+  assert.equal(callLogs.length, 1);
+  assert.equal(stats.callsThisWeek, 1);
+  assert.equal(callLogs[0].callerId, f.me);
+  assert.equal(callLogs[0].outcome, "spoke");
+  assert.equal(callLogs[0].recaps[0].text, "We talked about mangoes.");
+});
+
+test("a recap sent again from the unsent list, which has no call id, joins my last call with them", async () => {
+  const f = await family();
+  assert.equal((await f.recap({ text: "Too early" })).status, 404);
+  await f.noAnswer(); // not a call that can have a recap
+  assert.equal((await f.recap({ text: "Too early" })).status, 404);
+  const { callId } = await f.spoke();
+  await f.recap({ text: "First" });
+  await f.recap({ text: "Second" });
+  const { callLogs } = await f.state();
+  assert.equal(callLogs.length, 2);
+  const mine = callLogs.find((c: { id: string }) => c.id === callId);
+  assert.deepEqual(mine.recaps.map((r: { text: string }) => r.text), ["First", "Second"]);
+});
+
+test("undo removes that call and restores the last one", async () => {
+  const f = await family();
+  const first = await f.spoke();
+  sql("UPDATE call_logs SET called_at = ? WHERE id = ?", ago(6 * DAY), first.callId);
+  const before = await f.state();
+  assert.equal((await f.card()).group, "overdue");
+  assert.equal((await f.card()).daysSinceCall, 6);
+
+  for (const tap of [f.spoke, f.noAnswer]) {
+    const { callId } = await tap();
+    assert.notDeepEqual((await f.state()).callLogs, before.callLogs);
+    assert.equal((await f.undo(callId)).status, 200);
+    assert.deepEqual(await f.state(), before);
+  }
+  const { callId } = await f.spoke();
+  assert.equal((await f.card()).group, "good");
+  await f.undo(callId);
+  // Undoing the first one too leaves someone who was never called
+  await f.undo(first.callId);
+  const { members, radar } = await f.state();
+  assert.equal(members.find((m: { id: string }) => m.id === f.ajji).neverCalled, true);
+  assert.equal(radar[0].daysSinceCall, null);
+});
+
+test("a call with a recap can't be undone, so the recording isn't lost", async () => {
+  const f = await family();
+  const { callId } = await f.spoke();
+  await f.recap({ callId, file: recording() });
+  assert.equal((await f.undo(callId)).status, 409);
+  assert.equal((await f.state()).callLogs.length, 1);
+});
+
+test("only We spoke or No answer can be logged", async () => {
+  const f = await family();
+  for (const outcome of [undefined, "", "called", 5]) {
+    assert.equal((await post("api/calls", f.cookie, { json: { memberId: f.ajji, outcome } })).status, 400);
+  }
+  assert.deepEqual((await f.state()).callLogs, []);
+});
+
+test("No answer keeps the card and isn't counted as reached; We spoke clears it", async () => {
+  const f = await family();
+  prism = reads(0.9, 0.1, 0.1);
+  await f.says("My chest hurts.");
+  assert.equal((await f.card()).callNow, true);
+  await f.noAnswer();
+  assert.equal((await f.card()).callNow, true);
+  let { stats } = await f.state();
+  assert.deepEqual([stats.callsThisWeek, stats.membersReachedThisWeek], [0, 0]);
+  await f.spoke();
+  assert.equal((await f.card()).group, "good");
+  ({ stats } = await f.state());
+  assert.deepEqual([stats.callsThisWeek, stats.membersReachedThisWeek], [1, 1]);
+});
+
+test("empty recap creates no follow-up", async () => {
+  const f = await family();
+  await f.spoke();
+  chat = () => chatSays({ sentence: 1, days: 3 }); // even an AI that wants one
+  assert.equal((await f.recap({})).status, 400);
+  assert.equal((await f.recap({ text: "   " })).status, 400);
+  stt = () => Response.json({ transcript: " ", language_code: null });
+  assert.equal((await f.recap({ file: recording() })).status, 200);
+  const { callLogs, reminders } = await f.state();
+  assert.deepEqual(reminders, []);
+  const [recap] = callLogs[0].recaps;
+  assert.deepEqual([recap.text, recap.status, recap.failReason], ["", "failed", "no_speech"]);
+  const [category, filename] = recap.audioUrl.replace("/api/media/", "").split("/");
+  const audio = await call("api/media/[category]/[filename]", { cookie: f.cookie, params: { category, filename } });
+  assert.equal(await audio.text(), "fake audio"); // the recording stays
+});
+
+test("no key: a recap keeps typed words only", async () => {
+  const f = await family();
+  await f.spoke();
+  delete process.env.SARVAM_API_KEY;
+  await f.recap({ text: "Knee is better." });
+  await f.recap({ text: "Ask about rain.", file: recording() });
+  const { callLogs, reminders } = await f.state();
+  const [typed, both] = callLogs[0].recaps;
+  assert.deepEqual([typed.text, typed.status], ["Knee is better.", "ready"]);
+  assert.deepEqual([both.text, both.status, both.failReason], ["Ask about rain.", "failed", "no_key"]);
+  assert.ok(both.audioUrl);
+  assert.deepEqual(reminders, []);
+  assert.deepEqual(asked, []);
+});
+
+test("a recap is saved before it is read, keeps typed and spoken words, and can be tried again", async () => {
+  const f = await family();
+  const { callId } = await f.spoke();
+  let onDisk: Record<string, unknown> = {};
+  stt = () => {
+    const other = new DatabaseSync(path.join(dataDir, "kaapi-and-call.db"), { readOnly: true });
+    onDisk = other.prepare("SELECT * FROM recaps WHERE call_id = ?").get(callId) as Record<string, unknown>;
+    other.close();
+    return new Response("secret words", { status: 503 });
+  };
+  const sent = await f.recap({ callId, text: "Typed.", file: recording() });
+  assert.deepEqual([sent.status, sent.recap.status], [200, "processing"]);
+  assert.deepEqual([onDisk.status, onDisk.text], ["processing", "Typed."]);
+  assert.ok(fs.existsSync(path.join(dataDir, "media", String(onDisk.audio_url).replace("/api/media/", ""))));
+  let [recap] = (await f.state()).callLogs[0].recaps;
+  assert.deepEqual([recap.status, recap.failReason, recap.text], ["failed", "service", "Typed."]);
+
+  stt = () => Response.json({ transcript: "Spoken.", language_code: "en-IN" });
+  const again = () => post("api/calls/recap/[id]/retry", f.cookie, { method: "POST", params: { id: recap.id } });
+  assert.equal((await again()).status, 200);
+  [recap] = (await f.state()).callLogs[0].recaps;
+  assert.deepEqual([recap.status, recap.text], ["ready", "Typed.\nSpoken."]);
+  await again(); // already read: nothing is added twice
+  [recap] = (await f.state()).callLogs[0].recaps;
+  assert.equal(recap.text, "Typed.\nSpoken.");
+});
+
+test("a recap still being read when the server stopped can be tried again", async () => {
+  const f = await family();
+  const { callId } = await f.spoke();
+  await f.recap({ callId, text: "Typed." });
+  sql("UPDATE recaps SET status = 'processing', processing_started_at = ? WHERE call_id = ?", ago(6 * 60_000), callId);
+  const [recap] = (await f.state()).callLogs[0].recaps;
+  assert.deepEqual([recap.status, recap.failReason], ["failed", "interrupted"]);
+});
+
+test("a follow-up from a UTC server lands at 18:30 for the elder", async () => {
+  const f = await family();
+  await f.spoke();
+  chat = () => chatSays({ sentence: 2, days: 3 });
+  await f.recap({ text: "All well. She sees the doctor about her knee." });
+  const [reminder] = (await f.state()).reminders;
+  // Her own words, not the AI's
+  assert.equal(reminder.title, 'Ask about: "She sees the doctor about her knee."');
+  assert.equal(reminder.source, "recap");
+  const clock = (iso: string | number) =>
+    new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", dateStyle: "short", timeStyle: "short" }).format(new Date(iso));
+  assert.equal(clock(reminder.dueAt), `${clock(Date.now() + 3 * DAY).split(",")[0]}, 18:30`);
+});
+
+test("no time zone: a follow-up is a number of days, never a guessed evening", async () => {
+  const f = await family({});
+  await f.spoke();
+  chat = () => chatSays({ sentence: 1, days: 2 });
+  await f.recap({ text: "She sees the doctor on Friday." });
+  const [reminder] = (await f.state()).reminders;
+  assert.ok(Math.abs(Date.parse(reminder.dueAt) - Date.now() - 2 * DAY) < 60_000);
+});
+
+test("no follow-up is made up when the AI fails or its answer isn't usable", async () => {
+  for (const bad of [
+    () => new Response("down", { status: 500 }),
+    () => chatSays({ sentence: 9, days: 3 }),
+    () => chatSays({ sentence: 1 }),
+    () => chatSays({ sentence: 1, days: "soon" }),
+    () => chatSays({ sentence: 1, days: 400 }),
+    () => chatSays({ reminderTitle: "Ask about her tea" }),
+  ]) {
+    const f = await family();
+    await f.spoke();
+    chat = bad;
+    await f.recap({ text: "Nice chat." });
+    const { callLogs, reminders } = await f.state();
+    assert.deepEqual([callLogs[0].recaps[0].text, callLogs[0].recaps[0].status], ["Nice chat.", "ready"]);
+    assert.deepEqual(reminders, []);
+  }
+});
+
+test("Radar quotes the note's own sentence, with a translation of that sentence", async () => {
+  const f = await family();
+  prism = reads(0.9, 0.1, 0.1);
+  chat = (b) => chatSays(b.messages[0].content.includes("numbered sentences") ? { sentence: 2 } : { englishSummary: "AI words" });
+  await f.says("It rained today. My chest hurts. Anyway, bye.");
+  const { radar, notes } = await f.state();
+  assert.equal(radar[0].quote, "My chest hurts.");
+  assert.equal(radar[0].group, "worry");
+  assert.equal(radar[0].callNow, true);
+  assert.equal(radar[0].noteId, notes[0].id);
+  assert.equal(notes[0].quoteTranslations["kn-IN"], "[kn-IN] My chest hurts.");
+  assert.ok(!("en-IN" in notes[0].quoteTranslations)); // already English
+});
+
+test("a quote's failed translation is left out", async () => {
+  const f = await family();
+  prism = reads(0.9, 0.1, 0.1);
+  chat = () => chatSays({ sentence: 2 });
+  translate = () => new Response("down", { status: 500 });
+  await f.says("It rained today. My chest hurts.");
+  const [note] = (await f.state()).notes;
+  assert.deepEqual([note.quoteTranslations, Object.keys(note.translations)], [{}, ["en-IN"]]);
+});
+
+test("a note nobody could judge still asks for a call, and so does one from before this change", async () => {
+  const f = await family();
+  prism = () => new Response("down", { status: 500 });
+  await f.says("Hello there.");
+  let card = await f.card();
+  assert.deepEqual([card.group, card.unread, card.quote, card.callNow], ["wants_call", false, null, false]);
+  await f.spoke();
+  assert.equal((await f.card()).group, "good");
+});
+
+test("a newer calm note doesn't hide an older worry, however many notes came since", async () => {
+  const f = await family();
+  prism = reads(0.9, 0.1, 0.1);
+  await f.says("My chest hurts.");
+  const worry = (await f.card()).noteId;
+  prism = reads(0, 0, 0);
+  for (let i = 0; i < 51; i++) {
+    db.insertPendingNote(f.familyId, {
+      id: `calm-${i}-${f.ajji}`, memberId: f.ajji, createdAt: new Date(Date.now() + i).toISOString(), durationSec: 0,
+      language: "en-IN", originalTranscript: "All good", englishSummary: "", translations: {}, mood: "", urgency: "soon",
+      sourceLabel: "mic", sourceMode: "live", status: "processing",
+    });
+  }
+  assert.equal((await f.card()).noteId, worry);
+  // The page needs the note itself, for its recording and translation
+  assert.ok((await f.state()).notes.some((n: { id: string }) => n.id === worry));
+});
+
+test("a weekly reminder comes round again after a call", async () => {
+  const f = await family();
+  const due = (days: number) =>
+    sql("UPDATE call_reminders SET due_at = ? WHERE member_id = ?", ago(days * DAY), f.ajji);
+  await post("api/reminders", f.cookie, { json: { memberId: f.ajji, title: "Ring her", recurrence: "weekly" } });
+  due(5);
+  const { callId } = await f.spoke();
+  sql("UPDATE call_logs SET called_at = ? WHERE id = ?", ago(3 * DAY), callId);
+  assert.equal((await f.card()).group, "good"); // spoke after it was due
+  due(8); // so it was due again yesterday
+  assert.equal((await f.card()).group, "follow_up");
+});
+
+test("Radar is about the family, never about me, and a call by anyone in it counts", async () => {
+  const f = await family();
+  const { member: ravi } = await post("api/members", f.cookie, { json: { name: "Ravi", role: "caller" } });
+  const asRavi = db.createLink(f.familyId, ravi.id, "caller");
+  const about = async (cookie: string) =>
+    (await (await call("api/state", { cookie })).json()).radar.map((c: RadarCard) => c.memberId).sort();
+  assert.deepEqual(await about(f.cookie), [f.ajji, ravi.id].sort());
+  assert.deepEqual(await about(asRavi), [f.ajji, f.me].sort());
+  await post("api/calls", asRavi, { json: { memberId: f.ajji, outcome: "spoke" } });
+  assert.equal((await f.card()).group, "good");
+  // but only the person who logged a call can undo it or add its recap
+  const [log] = (await f.state()).callLogs;
+  assert.equal((await f.undo(log.id)).status, 404);
+  assert.equal((await f.recap({ callId: log.id, text: "x" })).status, 404);
+});
+
+test("the sample family looks sensible: read notes, real gaps between calls, nobody marked as never called", async () => {
+  const { memberId, familyId } = db.getSampleVisitor();
+  const state = await (await call("api/state", { cookie: db.createLink(familyId, memberId, "caller") })).json();
+  const card = (id: string) => state.radar.find((c: RadarCard) => c.memberId === id);
+  assert.equal(state.radar[0].memberId, "ajji");
+  assert.deepEqual([card("ajji").group, card("ajji").daysSinceCall], ["worry", 6]);
+  assert.match(card("ajji").quote, /ಕಾಲು ನೋವು/);
+  assert.equal(card("papa").group, "wants_call");
+  assert.ok(card("papa").quote);
+  assert.equal(card("amma").group, "good");
+  assert.equal(card("diya"), undefined);
+  const note = state.notes.find((n: { id: string }) => n.id === "note-ajji-1");
+  assert.match(note.quoteTranslations["en-IN"], /leg aches/);
+  assert.equal(note.sourceMode, "demo");
+});
+
+test("phone, country and time zone are checked before they are saved", async () => {
+  const f = await family({});
+  const add = (json: object) => post("api/members", f.cookie, { json: { name: "Nani", ...json } });
+  const change = (id: string, json: object) => post("api/members/[id]", f.cookie, { method: "PATCH", params: { id }, json });
+
+  const { member } = await add({ phone: "98450 11220", country: "IN", timezone: "Asia/Kolkata" });
+  assert.deepEqual([member.phone, member.country, member.timezone], ["+919845011220", "IN", "Asia/Kolkata"]);
+  assert.equal((await add({ phone: "+44 7700 900123", country: "" })).member.phone, "+447700900123");
+
+  for (const [bad, message] of [
+    [{ phone: "98450 11220" }, /Start with \+/],
+    [{ phone: "hello", country: "IN" }, /Start with \+/],
+    [{ phone: 5 }, /Start with \+/],
+    [{ country: "India" }, /country/],
+    [{ country: "XX" }, /country/],
+    [{ country: 5 }, /country/],
+    [{ timezone: "Mars/Base" }, /time zone/],
+    [{ timezone: "+05:30" }, /time zone/],
+    [{ timezone: null }, /time zone/],
+  ] as const) {
+    for (const res of [await add(bad), await change(member.id, bad.hasOwnProperty("phone") ? { country: "", ...bad } : bad)]) {
+      assert.equal(res.status, 400, JSON.stringify(bad));
+      assert.match(res.error, message);
+    }
+  }
+  const saved = (await f.state()).members.find((m: { id: string }) => m.id === member.id);
+  assert.deepEqual([saved.phone, saved.country, saved.timezone], ["+919845011220", "IN", "Asia/Kolkata"]);
+
+  // Someone added before numbers were checked can still be edited, until the number itself changes
+  sql("UPDATE members SET phone = '98450 11220', country = '' WHERE id = ?", member.id);
+  assert.equal((await change(member.id, { name: "Nani K", phone: "98450 11220" })).member.phone, "98450 11220");
+  assert.equal((await change(member.id, { phone: "98450 11221" })).status, 400);
+  const cleared = await change(member.id, { phone: "", country: "", timezone: "" });
+  assert.deepEqual([cleared.member.phone, cleared.member.country, cleared.member.timezone], ["", "", ""]);
+});
+
+test("a server error is a plain sentence", async () => {
+  const f = await family();
+  const { callId } = await f.spoke();
+  const broken = new DatabaseSync(path.join(dataDir, "kaapi-and-call.db"));
+  broken.exec("ALTER TABLE recaps RENAME TO recaps_away");
+  try {
+    for (const [route, options] of [
+      ["api/state", {}],
+      ["api/calls", { json: { memberId: f.ajji, outcome: "spoke" } }],
+      ["api/calls/[id]", { method: "DELETE", params: { id: callId } }],
+      ["api/calls/recap", { form: { memberId: f.ajji, callId, text: "x" } }],
+      ["api/calls/recap/[id]/retry", { method: "POST", params: { id: "x" } }],
+      ["api/members", { json: { name: "x" } }],
+      ["api/members/[id]", { method: "PATCH", json: { name: "x" }, params: { id: f.ajji } }],
+      ["api/voice-note", { form: { demoText: "x" } }],
+    ] as const) {
+      const res = await post(route, f.cookie, options);
+      assert.equal(res.status, 500, route);
+      assert.doesNotMatch(res.error, /recaps|table|SQL/i, route);
+    }
+  } finally {
+    broken.exec("ALTER TABLE recaps_away RENAME TO recaps");
+    broken.close();
+  }
+});
+
+test("Done on a weekly reminder that is weeks late moves it past today", async () => {
+  const f = await family();
+  const { reminder } = await post("api/reminders", f.cookie, { json: { memberId: f.ajji, title: "Ring her", recurrence: "weekly" } });
+  sql("UPDATE call_reminders SET due_at = ? WHERE id = ?", ago(20 * DAY), reminder.id);
+  assert.equal((await f.card()).group, "follow_up");
+  await post("api/reminders/[id]", f.cookie, { method: "PATCH", params: { id: reminder.id }, json: { status: "done" } });
+  assert.notEqual((await f.card()).group, "follow_up");
+  const [next] = (await f.state()).reminders;
+  assert.ok(Date.parse(next.dueAt) > Date.now() && Date.parse(next.dueAt) < Date.now() + 7 * DAY);
+});
+
+test("a reminder's date is refused if it can't be read, and never breaks the page", async () => {
+  const f = await family();
+  const json = { memberId: f.ajji, title: "Ring her" };
+  assert.equal((await post("api/reminders", f.cookie, { json: { ...json, dueAt: "soon" } })).status, 400);
+  const { reminder } = await post("api/reminders", f.cookie, { json: { ...json, dueAt: "2026-12-30T10:00:00+05:30" } });
+  assert.equal(reminder.dueAt, "2026-12-30T04:30:00.000Z");
+  const change = { method: "PATCH", params: { id: reminder.id }, json: { dueAt: "soon" } };
+  assert.equal((await post("api/reminders/[id]", f.cookie, change)).status, 400);
+  assert.equal((await call("api/state", { cookie: f.cookie })).status, 200);
+});

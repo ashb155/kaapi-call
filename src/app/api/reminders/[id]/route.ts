@@ -11,12 +11,14 @@ export const PATCH = privateRoute({ body: "json" }, async ({ session, params: { 
       dueAt?: string;
     };
 
-    let dueAt = body.dueAt;
-    if (body.snoozeHours && body.snoozeHours > 0) {
-      dueAt = new Date(Date.now() + body.snoozeHours * 3600 * 1000).toISOString();
+    const moveTo =
+      body.snoozeHours && body.snoozeHours > 0 ? Date.now() + body.snoozeHours * 3600 * 1000 : body.dueAt;
+    const due = moveTo ? new Date(moveTo) : undefined;
+    if (due && Number.isNaN(due.getTime())) {
+      return NextResponse.json({ error: "Pick a date and time first." }, { status: 400 });
     }
 
-    const updated = updateReminder(session.familyId, id, { status: body.status, dueAt });
+    const updated = updateReminder(session.familyId, id, { status: body.status, dueAt: due?.toISOString() });
     if (!updated) {
       return NextResponse.json({ error: "Reminder not found" }, { status: 404 });
     }
@@ -27,8 +29,8 @@ export const PATCH = privateRoute({ body: "json" }, async ({ session, params: { 
       stats: state.stats,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Could not update reminder";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("Could not change a reminder:", err instanceof Error ? err.name : err);
+    return NextResponse.json({ error: "The reminder wasn't changed. Please try again." }, { status: 500 });
   }
 });
 
@@ -45,7 +47,7 @@ export const DELETE = privateRoute({}, async ({ session, params: { id } }) => {
       stats: state.stats,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Could not delete reminder";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("Could not delete a reminder:", err instanceof Error ? err.name : err);
+    return NextResponse.json({ error: "The reminder wasn't deleted. Please try again." }, { status: 500 });
   }
 });

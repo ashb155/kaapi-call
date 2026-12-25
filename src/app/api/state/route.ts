@@ -18,7 +18,7 @@ export const GET = privateRoute({}, async ({ session }) => {
       ...(canUse(session, "memories", "view") && { memories }),
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to load backend state";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("Failed to load backend state:", err instanceof Error ? err.name : err);
+    return NextResponse.json({ error: "We couldn't load your family. Please try again." }, { status: 500 });
   }
 });

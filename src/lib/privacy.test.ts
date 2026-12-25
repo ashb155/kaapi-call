@@ -5,27 +5,16 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, before, beforeEach, mock, test } from "node:test";
-import { pathToFileURL } from "node:url";
-import "next/dist/server/node-environment-baseline"; // before next/server, as Next's own server does
-import { workAsyncStorage } from "next/dist/server/app-render/work-async-storage.external";
-import { NextRequest } from "next/server";
+import { API, call, load } from "./call-route.fixture";
 import type { MemoryItem } from "./types";
 
 // Two real families, used only through the route handlers, as two strangers' phones would.
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "kaapi-privacy-"));
-const API = path.join(__dirname, "..", "app", "api");
 const HEARD = "ಅಜ್ಜಿ ರಹಸ್ಯ ಮಾತು";
-type Handler = (req: NextRequest, context: never) => Response | Promise<Response>;
-type Route = Record<string, Handler>;
 
 let db: typeof import("./db");
 let storage: typeof import("./storage");
 let sarvamCalls: string[] = [];
-
-const load = async (file: string): Promise<Route> => {
-  const loaded = await import(pathToFileURL(file).href);
-  return loaded.default && !loaded.GET && !loaded.POST ? loaded.default : loaded;
-};
 
 before(async () => {
   process.env.DATA_DIR = dataDir;
@@ -36,6 +25,7 @@ before(async () => {
 
 beforeEach(() => {
   mock.method(console, "error", () => {});
+  mock.method(console, "warn", () => {});
   sarvamCalls = [];
   globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
     const u = String(url);
@@ -43,56 +33,17 @@ beforeEach(() => {
     if (u.endsWith("/speech-to-text")) return Response.json({ transcript: HEARD, language_code: "kn-IN" });
     const body = JSON.parse(String(init?.body));
     if (u.endsWith("/chat/completions")) {
-      const content = JSON.stringify({ englishSummary: "Secret words", urgency: "today", nudgeHeadline: "Call Ajji" });
+      const content = JSON.stringify({ englishSummary: "Secret words", sentence: 1, days: 2 });
       return Response.json({ choices: [{ message: { content } }] });
+    }
+    if (u.endsWith("/systemone")) {
+      return Response.json({ answers: { worry: { noul: 0.9 }, over: { noul: 0.1 }, call: { noul: 0.9 } } });
     }
     if (u.endsWith("/translate")) return Response.json({ translated_text: `[${body.target_language_code}] ${body.input}` });
     if (u.endsWith("/text-to-speech")) return Response.json({ audios: [Buffer.from("fake wav").toString("base64")] });
     throw new Error(`Unexpected request to ${u}`);
   }) as typeof fetch;
 });
-
-interface CallOptions {
-  method?: string;
-  cookie?: string;
-  json?: unknown;
-  raw?: string | ReadableStream; // sent as it is
-  form?: Record<string, string | Blob>;
-  params?: Record<string, string>;
-  headers?: Record<string, string>;
-}
-
-/** Runs a route handler as Next would. after() needs Next's own request scope, so that part is faked. */
-async function call(route: string, options: CallOptions = {}): Promise<Response> {
-  const { cookie, json, form, params = {} } = options;
-  const method = options.method ?? (json || form || options.raw !== undefined ? "POST" : "GET");
-  const headers = new Headers(options.headers);
-  if (cookie) headers.set("cookie", `kc_session=${cookie}`);
-  let body: BodyInit | undefined;
-  if (json) {
-    body = JSON.stringify(json);
-    if (!headers.has("content-type")) headers.set("content-type", "application/json");
-  }
-  if (options.raw !== undefined) body = options.raw;
-  if (form) {
-    const fd = new FormData();
-    for (const [k, v] of Object.entries(form)) {
-      if (v instanceof Blob) fd.append(k, v, "clip.webm");
-      else fd.append(k, v);
-    }
-    body = fd;
-  }
-  const file = path.join(API, "..", route, "route.ts");
-  const handler = (await load(file))[method];
-  const req = new NextRequest(`http://internal.test/${route}`, { method, headers, body, duplex: "half" });
-  const background: Promise<unknown>[] = [];
-  const store = { afterContext: { after: (task: Promise<unknown>) => background.push(task) } };
-  const res = await workAsyncStorage.run(store as never, async () =>
-    handler(req, { params: Promise.resolve(params) } as never)
-  );
-  await Promise.all(background);
-  return res;
-}
 
 const cookieFrom = (res: Response) => /^kc_session=([^;]+)/.exec(res.headers.get("set-cookie") ?? "")?.[1] ?? "";
 const mediaParams = (url: string) => {
@@ -158,13 +109,16 @@ async function twoFamilies() {
     sourceMode: "live",
   };
   db.insertMemoryRecord(a.familyId, memory);
-  const card = (await getState(a.cookie)).nudges.find((n: { memberId: string }) => n.memberId === ajji);
-  return { a, b, ajji, note, reminder, memory, photo, story, card };
+  const { callId } = await (await call("api/calls", { cookie: a.cookie, json: { memberId: ajji, outcome: "spoke" } })).json();
+  await call("api/calls/recap", { cookie: a.cookie, form: { memberId: ajji, callId, file: recording(), text: "Secret recap" } });
+  const recap = (await getState(a.cookie)).callLogs[0].recaps[0];
+  return { a, b, ajji, note, reminder, memory, photo, story, callId, recap };
 }
 
 test("family B gets 404 for family A's note, retry, delete, member, reminder, photo and audio link", async () => {
-  const { a, b, ajji, note, reminder, photo, story, card } = await twoFamilies();
+  const { a, b, ajji, note, reminder, photo, story, callId, recap } = await twoFamilies();
   const theirs = await addMember(b.cookie, "Bela", "elder");
+  assert.equal((await call("api/calls", { cookie: b.cookie, json: { memberId: theirs, outcome: "spoke" } })).status, 200);
   const asB = { cookie: b.cookie };
   const before = JSON.stringify(await getState(a.cookie));
   const tries: [string, Promise<Response>][] = [
@@ -181,10 +135,12 @@ test("family B gets 404 for family A's note, retry, delete, member, reminder, ph
     // Ids inside a body
     ["note as", call("api/voice-note", { ...asB, form: { file: recording(), memberId: ajji, sourceLabel: "whatsapp" } })],
     ["reminder for", call("api/reminders", { ...asB, json: { memberId: ajji, title: "x" } })],
-    ["call to", call("api/calls", { ...asB, json: { memberId: ajji } })],
-    ["card of", call("api/calls", { ...asB, json: { memberId: theirs, nudgeId: card.id } })],
-    ["automatic card of", call("api/calls", { ...asB, json: { memberId: theirs, nudgeId: `auto-nudge-${ajji}` } })],
+    ["call to", call("api/calls", { ...asB, json: { memberId: ajji, outcome: "spoke" } })],
+    ["undo call", call("api/calls/[id]", { ...asB, method: "DELETE", params: { id: callId } })],
     ["recap of", call("api/calls/recap", { ...asB, form: { memberId: ajji, text: "x" } })],
+    ["recap on their call", call("api/calls/recap", { ...asB, form: { memberId: theirs, callId, file: recording() } })],
+    ["recap retry", call("api/calls/recap/[id]/retry", { ...asB, method: "POST", params: { id: recap.id } })],
+    ["recap audio", getMedia(recap.audioUrl, b.cookie)],
     ["voice of", call("api/tts", { ...asB, json: { text: "x", memberId: ajji } })],
     ["link for", call("api/links", { ...asB, json: { memberId: ajji } })],
     ["reset link of", call("api/links", { ...asB, json: { memberId: a.me, reset: true } })],
@@ -194,16 +150,22 @@ test("family B gets 404 for family A's note, retry, delete, member, reminder, ph
   assert.deepEqual((await getState(b.cookie)).notes, []);
   // The refused upload must not leave a file behind either
   assert.equal(fs.readdirSync(path.join(dataDir, "media", "notes")).length, 1);
+  assert.equal(fs.readdirSync(path.join(dataDir, "media", "recaps")).length, 1);
 });
 
 test("family B's state contains no text, name, phone or link from family A", async () => {
-  const { a, b, ajji, note } = await twoFamilies();
+  const { a, b, ajji, note, callId, recap } = await twoFamilies();
   await call("api/tts", { cookie: a.cookie, json: { text: "Secret speech" } });
   const text = JSON.stringify(await getState(b.cookie));
-  for (const secret of ["Secret", "Alpha", "Aarav", "Kamala", "7700", HEARD, ajji, a.me, a.familyId, a.cookie, note.id, note.audioUrl]) {
+  for (const secret of ["Secret", "Alpha", "Aarav", "Kamala", "7700", HEARD, ajji, a.me, a.familyId, a.cookie, note.id, note.audioUrl, callId, recap.id, recap.audioUrl]) {
     assert.ok(!text.includes(secret), secret);
   }
-  assert.ok(JSON.stringify(await getState(a.cookie)).includes(HEARD)); // or the check above proves nothing
+  // Or the check above proves nothing. Radar's quote goes only to its own family too.
+  const own = await getState(a.cookie);
+  for (const words of [HEARD, "Secret recap", callId, recap.audioUrl]) assert.ok(JSON.stringify(own).includes(words));
+  await call("api/voice-note", { cookie: a.cookie, form: { file: recording(), memberId: ajji, sourceLabel: "whatsapp" } });
+  assert.equal((await getState(a.cookie)).radar[0].quote, HEARD);
+  assert.deepEqual((await getState(b.cookie)).radar, []);
 });
 
 test("a copied audio link gives 401 without a cookie and 404 with family B's", async () => {
@@ -316,7 +278,7 @@ test("an empty family looks empty, never like the sample", async () => {
   const { cookie, me } = await newFamily("Gamma", "Gita");
   const state = await getState(cookie);
   assert.deepEqual(
-    [state.notes, state.nudges, state.reminders, state.callLogs],
+    [state.notes, state.radar, state.reminders, state.callLogs],
     [[], [], [], []]
   );
   assert.deepEqual(state.members.map((m: { id: string }) => m.id), [me]);
@@ -335,7 +297,7 @@ test("a new person's unknown details stay empty, and nobody is said to have call
   const nani = (await getState(cookie)).members.find((m: { id: string }) => m.id === id);
   assert.deepEqual([nani.phone, nani.city, nani.country, nani.timezone, nani.bio], ["", "", "", "", ""]);
   assert.equal(nani.neverCalled, true);
-  await call("api/calls", { cookie, json: { memberId: id, called: true } });
+  await call("api/calls", { cookie, json: { memberId: id, outcome: "spoke" } });
   assert.equal((await getState(cookie)).members.find((m: { id: string }) => m.id === id).neverCalled, false);
 });
 
@@ -451,7 +413,7 @@ test("a page still open for the first person can't act as the second", async () 
 });
 
 test("an elder can't read state, delete a note or add a member", async () => {
-  const { a, ajji, note, reminder, photo } = await twoFamilies();
+  const { a, ajji, note, reminder, photo, callId, recap } = await twoFamilies();
   const cookie = await linkFor(a.cookie, ajji);
   for (const [what, answer] of [
     ["state", call("api/state", { cookie })],
@@ -467,7 +429,10 @@ test("an elder can't read state, delete a note or add a member", async () => {
     ["speech", call("api/tts", { cookie, json: { text: "x" } })],
     ["translate", call("api/translate", { cookie, json: { text: "x" } })],
     ["rename", call("api/family", { cookie, method: "PATCH", json: { name: "x" } })],
-    ["call", call("api/calls", { cookie, json: { memberId: ajji } })],
+    ["call", call("api/calls", { cookie, json: { memberId: ajji, outcome: "spoke" } })],
+    ["undo", call("api/calls/[id]", { cookie, method: "DELETE", params: { id: callId } })],
+    ["recap", call("api/calls/recap", { cookie, form: { memberId: ajji, text: "x" } })],
+    ["recap retry", call("api/calls/recap/[id]/retry", { cookie, method: "POST", params: { id: recap.id } })],
   ] as const) {
     assert.equal((await answer).status, 403, what);
   }
@@ -511,7 +476,7 @@ test("I am never in my own Radar, but others see me", async () => {
   const { a } = await twoFamilies();
   const sister = await linkFor(a.cookie, await addMember(a.cookie, "Sister", "caller"));
   await call("api/voice-note", { cookie: a.cookie, form: { file: recording() } });
-  const aboutMe = (state: { nudges: { memberId: string }[] }) => state.nudges.filter((n) => n.memberId === a.me);
+  const aboutMe = (state: { radar: { memberId: string }[] }) => state.radar.filter((c) => c.memberId === a.me);
   assert.equal(aboutMe(await getState(a.cookie)).length, 0);
   assert.equal(aboutMe(await getState(sister)).length, 1);
 });
@@ -532,7 +497,7 @@ test("the sample: each visitor has their own session, any sample person can spea
   assert.equal(state.session.kind, "sample");
   assert.ok(state.episodes.length > 0 && state.memories.length > 0);
   assert.equal((await call("api/state", { cookie: two })).status, 200);
-  assert.ok(!state.nudges.some((n: { memberId: string }) => n.memberId === state.session.memberId));
+  assert.ok(!state.radar.some((c: { memberId: string }) => c.memberId === state.session.memberId));
 
   const asAjji = await call("api/voice-note", { cookie: one, form: { file: recording(), memberId: "ajji", sourceLabel: "mic" } });
   assert.equal((await asAjji.json()).note.memberId, "ajji");
@@ -690,7 +655,7 @@ test("a note still being read when its person is removed makes no card", async (
   assert.equal((await call("api/voice-note", { cookie: a.cookie, form })).status, 200);
   const state = await getState(a.cookie);
   assert.equal(state.notes[0].status, "ready");
-  assert.deepEqual(state.nudges, []);
+  assert.deepEqual(state.radar, []);
 });
 
 test("nothing that needs a session is kept by a browser or a proxy", async () => {
@@ -703,7 +668,8 @@ test("nothing that needs a session is kept by a browser or a proxy", async () =>
     await call("api/state", { cookie }),
     await call("api/reminders", { cookie }),
     await call("api/voice-note/[id]", { cookie, params: { id: note.id } }),
-    await call("api/calls", { cookie, json: { memberId: ajji } }),
+    await call("api/calls", { cookie, json: { memberId: ajji, outcome: "spoke" } }),
+    await call("api/calls/recap", { cookie, form: { memberId: ajji, text: "x" } }),
     await call("api/calls", { cookie, json: {} }),
     await call("api/tts", { cookie, json: { text: "x" } }),
     await call("api/links", { cookie, json: { memberId: ajji } }),

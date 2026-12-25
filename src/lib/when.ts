@@ -26,6 +26,17 @@ function wallClock(at: Date, timeZone: string) {
   return { year: parts.year, month: parts.month, day: parts.day, hour: parts.hour, minute: parts.minute };
 }
 
+/** Is it a place Intl knows? An offset such as +05:30 isn't a place, so it doesn't count. */
+export function isTimeZone(value: unknown): value is string {
+  if (typeof value !== "string" || !/^[A-Za-z]/.test(value)) return false;
+  try {
+    wallClock(new Date(0), value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** How far the zone's clock is ahead of UTC at `utc`, in milliseconds. */
 function offset(utc: number, timeZone: string): number {
   const w = wallClock(new Date(utc), timeZone);

@@ -1,14 +1,15 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { SEED_EPISODE, SEED_FAMILY, SEED_MEMORIES, SEED_NOTES, SEED_NUDGES } from "./seed";
 import { emitLiveUpdate } from "./events";
+import { decideRadar, type NoteReading, type RadarCard } from "./radar";
+import { SEED_EPISODE, SEED_FAMILY, SEED_MEMORIES, SEED_NOTES, SEED_READINGS } from "./seed";
 import type { Session } from "./session";
 import { getDataRoot } from "./storage";
 import type {
   BackendStats,
   CallLogEntry,
-  CallNudge,
+  CallRecap,
   CallReminder,
   EpisodeSegment,
   FamilyMember,
@@ -20,9 +21,11 @@ import type {
   VoiceNote,
   WeeklyEpisode,
 } from "./types";
+import { eveningFor, isSameLocalDay, isTimeZone } from "./when";
 
 /** The made-up family. In a database from before private links it is the only one. */
 export const SAMPLE_FAMILY_ID = "fam-kaapi-default";
+const SAMPLE_ZONE = "Asia/Kolkata"; // all of them live in India
 
 let _db: DatabaseSync | null = null;
 
@@ -35,39 +38,40 @@ function getDb(): DatabaseSync {
   initSchema(db);
   seedIfEmpty(db);
   _db = db;
-  failInterruptedNotes(db);
+  failInterrupted(db);
   return db;
 }
 
 // Once per server process, not per module: the dev server reloads this file while notes are running.
 const globalForDb = globalThis as unknown as { __kaapiCheckedInterrupted?: boolean };
 
-function failInterruptedNotes(db: DatabaseSync): void {
+function failInterrupted(db: DatabaseSync): void {
   if (globalForDb.__kaapiCheckedInterrupted) return;
   globalForDb.__kaapiCheckedInterrupted = true;
-  failNotesStartedBefore(db, "9999");
+  failStartedBefore(db, "9999");
 }
 
-const STUCK_AFTER_MS = 5 * 60000; // Sarvam's own time limits add up to about 2 minutes
+const STUCK_AFTER_MS = 5 * 60000; // reading a note takes 285 s at most: see process-note.ts
 
-function failStuckNotes(db: DatabaseSync): void {
-  failNotesStartedBefore(db, new Date(Date.now() - STUCK_AFTER_MS).toISOString());
+function failStuck(db: DatabaseSync): void {
+  failStartedBefore(db, new Date(Date.now() - STUCK_AFTER_MS).toISOString());
 }
 
-function failNotesStartedBefore(db: DatabaseSync, cutoff: string): void {
-  const rows = db
-    .prepare(
-      `SELECT id, family_id FROM voice_notes
-       WHERE status = 'processing' AND COALESCE(processing_started_at, created_at) < ?
-       ORDER BY created_at ASC`
-    )
-    .all(cutoff) as Array<{ id: string; family_id: string }>;
-  for (const { id, family_id } of rows) {
+/** Notes and recaps the server stopped reading. The recording is safe, so they offer Try again. */
+function failStartedBefore(db: DatabaseSync, cutoff: string): void {
+  for (const [table, topic] of [["voice_notes", "notes"], ["recaps", "calls"]] as const) {
     try {
-      failVoiceNote(family_id, id, "interrupted");
+      const stopped = db
+        .prepare(
+          `UPDATE ${table} SET status = 'failed', fail_reason = 'interrupted'
+           WHERE status = 'processing' AND COALESCE(processing_started_at, created_at) < ?
+           RETURNING family_id`
+        )
+        .all(cutoff) as Array<{ family_id: string }>;
+      new Set(stopped.map((r) => r.family_id)).forEach((familyId) => emitLiveUpdate(familyId, topic));
     } catch (err) {
       // The family's data must still load. The next read tries again.
-      console.error(`Voice note ${id} could not be marked interrupted:`, err);
+      console.error(`Stuck ${topic} could not be marked interrupted:`, err);
     }
   }
 }
@@ -124,6 +128,7 @@ function initSchema(db: DatabaseSync): void {
       FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE
     );
 
+    -- The old AI-written cards. Nothing reads or adds to them: Radar is worked out in radar.ts.
     CREATE TABLE IF NOT EXISTS call_nudges (
       id TEXT PRIMARY KEY,
       family_id TEXT NOT NULL,
@@ -148,6 +153,21 @@ function initSchema(db: DatabaseSync): void {
       called_at TEXT NOT NULL,
       note TEXT,
       FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE
+    );
+
+    -- What was said about a call afterwards. A call can have more than one.
+    CREATE TABLE IF NOT EXISTS recaps (
+      id TEXT PRIMARY KEY,
+      family_id TEXT NOT NULL,
+      call_id TEXT NOT NULL,
+      text TEXT NOT NULL,
+      audio_url TEXT,
+      created_at TEXT NOT NULL,
+      status TEXT NOT NULL,
+      fail_reason TEXT,
+      processing_started_at TEXT NOT NULL,
+      FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE,
+      FOREIGN KEY (call_id) REFERENCES call_logs(id) ON DELETE CASCADE
     );
 
     CREATE TABLE IF NOT EXISTS episodes (
@@ -246,12 +266,22 @@ function initSchema(db: DatabaseSync): void {
     "members ADD COLUMN country TEXT NOT NULL DEFAULT ''",
     "members ADD COLUMN role TEXT NOT NULL DEFAULT ''",
     "members ADD COLUMN added_at TEXT NOT NULL DEFAULT ''",
+    // Every call logged before this was one where they spoke
+    "call_logs ADD COLUMN outcome TEXT NOT NULL DEFAULT 'spoke'",
+    "call_logs ADD COLUMN caller_id TEXT NOT NULL DEFAULT ''",
   ]) {
     try {
       db.exec(`ALTER TABLE ${column};`);
     } catch {
       // Column already exists
     }
+  }
+  try {
+    // Empty for a note nobody has judged. It counts as asking for a call.
+    db.exec("ALTER TABLE voice_notes ADD COLUMN reading_json TEXT;");
+    seedReadings(db);
+  } catch {
+    // Column already exists
   }
 }
 
@@ -269,6 +299,14 @@ function daysSinceIso(iso: string): number {
   return Math.max(0, Math.floor(diffMs / 86400000));
 }
 
+/** The sample notes never went through the AI, so their readings are written by hand like the notes. */
+function seedReadings(db: DatabaseSync): void {
+  const update = db.prepare("UPDATE voice_notes SET reading_json = ? WHERE family_id = ? AND id = ?");
+  for (const [noteId, reading] of Object.entries(SEED_READINGS)) {
+    update.run(JSON.stringify(reading), SAMPLE_FAMILY_ID, noteId);
+  }
+}
+
 function seedIfEmpty(db: DatabaseSync): void {
   const row = db
     .prepare("SELECT COUNT(*) as cnt FROM families WHERE id = ?")
@@ -281,8 +319,8 @@ function seedIfEmpty(db: DatabaseSync): void {
   ).run(SAMPLE_FAMILY_ID, "KAAPI-2026", "Our Family Circle", now);
 
   const insertMember = db.prepare(`
-    INSERT INTO members (id, family_id, name, relation, city, phone, preferred_lang, avatar_initials, accent_color, bio, last_called_at, voice_gender)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO members (id, family_id, name, relation, city, phone, preferred_lang, avatar_initials, accent_color, bio, last_called_at, voice_gender, timezone, country)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   for (const m of SEED_FAMILY) {
     const lastCalledAt = new Date(Date.now() - m.lastCalledDaysAgo * 86400000).toISOString();
@@ -298,7 +336,9 @@ function seedIfEmpty(db: DatabaseSync): void {
       m.accentColor,
       m.bio,
       lastCalledAt,
-      m.voiceGender || "female"
+      m.voiceGender || "female",
+      SAMPLE_ZONE,
+      "IN"
     );
   }
 
@@ -325,26 +365,7 @@ function seedIfEmpty(db: DatabaseSync): void {
     );
   }
 
-  const insertNudge = db.prepare(`
-    INSERT INTO call_nudges (id, family_id, member_id, urgency, headline, reason, best_window, starters_json, linked_note_id, called_at, created_at, source_mode)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  for (const ng of SEED_NUDGES) {
-    insertNudge.run(
-      ng.id,
-      SAMPLE_FAMILY_ID,
-      ng.memberId,
-      ng.urgency,
-      ng.headline,
-      ng.reason,
-      ng.bestWindow,
-      JSON.stringify(ng.starters),
-      ng.linkedNoteId ?? null,
-      null,
-      now,
-      ng.sourceMode
-    );
-  }
+  seedReadings(db);
 
   db.prepare(`
     INSERT INTO episodes (id, family_id, week_key, edition_label, title, subtitle, date_label, language, host_name, segments_json, source_mode, created_at)
@@ -400,22 +421,12 @@ function seedDefaultReminders(db: DatabaseSync): void {
   if (Number(existing?.cnt || 0) > 0) return;
 
   const now = new Date();
-  const todayEvening = new Date(now);
-  todayEvening.setHours(18, 30, 0, 0);
-  if (todayEvening.getTime() < now.getTime()) {
-    todayEvening.setDate(todayEvening.getDate() + 1);
-  }
-
-  const todayNight = new Date(now);
-  todayNight.setHours(21, 15, 0, 0);
-  if (todayNight.getTime() < now.getTime()) {
-    todayNight.setDate(todayNight.getDate() + 1);
-  }
-
-  const sundayMorning = new Date(now);
-  const daysToSun = (7 - sundayMorning.getDay()) % 7 || 7;
-  sundayMorning.setDate(sundayMorning.getDate() + daysToSun);
-  sundayMorning.setHours(10, 0, 0, 0);
+  const at = (days: number, hour: number, minute: number) =>
+    new Date(eveningFor(SAMPLE_ZONE, days, now).getTime() + (hour * 60 + minute - (18 * 60 + 30)) * 60000);
+  const next = (hour: number, minute: number) => (at(0, hour, minute) < now ? at(1, hour, minute) : at(0, hour, minute));
+  const isSunday = (date: Date) =>
+    new Intl.DateTimeFormat("en", { timeZone: SAMPLE_ZONE, weekday: "short" }).format(date) === "Sun";
+  const sundayMorning = [1, 2, 3, 4, 5, 6, 7].map((days) => at(days, 10, 0)).find(isSunday)!;
 
   const insertRem = db.prepare(`
     INSERT INTO call_reminders (id, family_id, member_id, title, due_at, recurrence, status, source, created_at)
@@ -427,7 +438,7 @@ function seedDefaultReminders(db: DatabaseSync): void {
     SAMPLE_FAMILY_ID,
     "ajji",
     "Ask Ajji how her knee feels after the rain",
-    todayEvening.toISOString(),
+    next(18, 30).toISOString(),
     "once",
     "pending",
     "auto",
@@ -438,7 +449,7 @@ function seedDefaultReminders(db: DatabaseSync): void {
     SAMPLE_FAMILY_ID,
     "diya",
     "2-min hype call for Diya's Monday jury",
-    todayNight.toISOString(),
+    next(21, 15).toISOString(),
     "once",
     "pending",
     "auto",
@@ -448,7 +459,7 @@ function seedDefaultReminders(db: DatabaseSync): void {
     "rem-sunday-ritual",
     SAMPLE_FAMILY_ID,
     "amma",
-    "Weekly Kaapi & Call — listen to Sunday Radio together",
+    "Weekly Kaapi & Call: listen to Sunday Radio together",
     sundayMorning.toISOString(),
     "weekly",
     "pending",
@@ -456,6 +467,10 @@ function seedDefaultReminders(db: DatabaseSync): void {
     createdAt
   );
 }
+
+type StoredReading = NoteReading & Pick<VoiceNote, "quoteTranslations">;
+const readingOf = (r: Record<string, unknown>): StoredReading | null =>
+  r.reading_json ? JSON.parse(String(r.reading_json)) : null;
 
 function rowToNote(r: Record<string, unknown>): VoiceNote {
   return {
@@ -475,7 +490,29 @@ function rowToNote(r: Record<string, unknown>): VoiceNote {
     status: String(r.status) as VoiceNote["status"],
     failReason: r.fail_reason ? (String(r.fail_reason) as VoiceNote["failReason"]) : undefined,
     processingStartedAt: r.processing_started_at ? String(r.processing_started_at) : undefined,
+    quoteTranslations: readingOf(r)?.quoteTranslations ?? {},
   };
+}
+
+function rowToRecap(r: Record<string, unknown>): CallRecap {
+  return {
+    id: String(r.id),
+    text: String(r.text),
+    audioUrl: r.audio_url ? String(r.audio_url) : undefined,
+    createdAt: String(r.created_at),
+    status: String(r.status) as CallRecap["status"],
+    failReason: r.fail_reason ? (String(r.fail_reason) as CallRecap["failReason"]) : undefined,
+  };
+}
+
+/**
+ * When anyone in the family last spoke to them, or null. Always worked out from the calls, so undoing one
+ * brings back exactly what was there. last_called_at only holds what was known before calls were logged:
+ * it never changes, and equals added_at for someone who hadn't been called.
+ */
+function lastSpokeAt(r: Record<string, unknown>): string | null {
+  const known = [r.last_called_at === r.added_at ? null : r.last_called_at, r.last_spoke];
+  return (known.filter(Boolean) as string[]).sort().at(-1) ?? null;
 }
 
 function rowToMember(r: Record<string, unknown>): FamilyMember {
@@ -489,8 +526,8 @@ function rowToMember(r: Record<string, unknown>): FamilyMember {
     avatarInitials: String(r.avatar_initials),
     accentColor: String(r.accent_color),
     bio: String(r.bio),
-    lastCalledDaysAgo: daysSinceIso(String(r.last_called_at)),
-    neverCalled: r.last_called_at === r.added_at,
+    lastCalledDaysAgo: daysSinceIso(lastSpokeAt(r) ?? String(r.last_called_at)),
+    neverCalled: lastSpokeAt(r) === null,
     targetEveryDays: Number(r.target_every_days || 4),
     voiceGender: String(r.voice_gender) === "male" ? "male" : "female",
     timezone: String(r.timezone),
@@ -502,11 +539,24 @@ function rowToMember(r: Record<string, unknown>): FamilyMember {
 
 const SELECT_MEMBER = `SELECT m.*, EXISTS (
     SELECT 1 FROM links l WHERE l.member_id = m.id AND l.family_id = m.family_id
-  ) AS has_link FROM members m WHERE m.family_id = ?`;
+  ) AS has_link, (
+    SELECT MAX(c.called_at) FROM call_logs c
+    WHERE c.member_id = m.id AND c.family_id = m.family_id AND c.outcome = 'spoke'
+  ) AS last_spoke FROM members m WHERE m.family_id = ?`;
+
+const memberRows = (familyId: string) =>
+  getDb().prepare(`${SELECT_MEMBER} ORDER BY m.rowid ASC`).all(familyId) as Array<Record<string, unknown>>;
 
 export function getMembers(familyId: string): FamilyMember[] {
-  const rows = getDb().prepare(`${SELECT_MEMBER} ORDER BY m.rowid ASC`).all(familyId);
-  return (rows as Array<Record<string, unknown>>).map(rowToMember);
+  return memberRows(familyId).map(rowToMember);
+}
+
+/** When a reminder was last due. One that repeats comes round again even if nobody ticked it off. */
+function lastDue(reminder: CallReminder, now: Date): string {
+  const every = { once: 0, daily: 86400000, weekly: 7 * 86400000 }[reminder.recurrence];
+  const late = now.getTime() - new Date(reminder.dueAt).getTime();
+  if (!every || !(late > every)) return reminder.dueAt;
+  return new Date(now.getTime() - (late % every)).toISOString();
 }
 
 /** Everything the family's phones show. With `me`, Radar and its counts leave that person out. */
@@ -514,7 +564,7 @@ export function getFullState(familyId: string, me?: string): {
   family: FamilyProfile;
   members: FamilyMember[];
   notes: VoiceNote[];
-  nudges: CallNudge[];
+  radar: RadarCard[];
   reminders: CallReminder[];
   callLogs: CallLogEntry[];
   episodes: WeeklyEpisode[];
@@ -522,7 +572,7 @@ export function getFullState(familyId: string, me?: string): {
   stats: BackendStats;
 } {
   const db = getDb();
-  failStuckNotes(db);
+  failStuck(db);
 
   const famRow = db
     .prepare("SELECT * FROM families WHERE id = ?")
@@ -533,62 +583,15 @@ export function getFullState(familyId: string, me?: string): {
     createdAt: famRow.created_at,
   };
 
-  const members = getMembers(familyId);
-
-  const noteRows = db
-    .prepare("SELECT * FROM voice_notes WHERE family_id = ? ORDER BY created_at DESC LIMIT 50")
-    .all(familyId) as Array<Record<string, unknown>>;
-  const notes: VoiceNote[] = noteRows.map(rowToNote);
-
-  const todayPrefix = new Date().toISOString().slice(0, 10);
-  const nudgeRows = db
-    .prepare(
-      `SELECT * FROM call_nudges WHERE family_id = ?
-       ORDER BY CASE urgency WHEN 'today' THEN 0 WHEN 'soon' THEN 1 ELSE 2 END, created_at DESC`
-    )
-    .all(familyId) as Array<Record<string, unknown>>;
-  const allNudges: CallNudge[] = nudgeRows.map((r) => {
-    const calledAt = r.called_at ? String(r.called_at) : null;
-    return {
-      id: String(r.id),
-      memberId: String(r.member_id),
-      urgency: String(r.urgency) as UrgencyLevel,
-      headline: String(r.headline),
-      reason: String(r.reason),
-      bestWindow: String(r.best_window),
-      starters: JSON.parse(String(r.starters_json || "{}")),
-      linkedNoteId: r.linked_note_id ? String(r.linked_note_id) : undefined,
-      calledToday: Boolean(calledAt && calledAt.startsWith(todayPrefix)),
-      sourceMode: String(r.source_mode) === "live" ? "live" : "demo",
-    };
-  });
-
-  // Dynamic auto-nudge: surface any family member overdue past their target cadence
-  const nudges = allNudges.filter((n) => n.memberId !== me);
+  const people = memberRows(familyId);
+  const members = people.map(rowToMember);
   const others = members.filter((m) => m.id !== me);
-  const coveredMembers = new Set(nudges.map((n) => n.memberId));
-  for (const m of others) {
-    const target = m.targetEveryDays || 4;
-    if (!coveredMembers.has(m.id) && m.lastCalledDaysAgo >= target) {
-      const firstName = m.name.split(" ")[0];
-      nudges.push({
-        id: `auto-nudge-${m.id}`,
-        memberId: m.id,
-        urgency: m.lastCalledDaysAgo >= target + 2 ? "today" : "soon",
-        headline: m.neverCalled
-          ? `No call with ${firstName} logged yet`
-          : `Been ${m.lastCalledDaysAgo} days since you called ${firstName}`,
-        reason: `Longer than your ${target}-day goal. Even 2 warm minutes counts.`,
-        bestWindow: "",
-        starters: {
-          "en-IN": [`No big agenda, just wanted to hear your voice for two minutes!`],
-          "hi-IN": [`कोई खास काम नहीं, बस 2 मिनट आपकी आवाज़ सुनने का मन किया।`],
-          "kn-IN": [`ಏನೂ ವಿಷಯ ಇಲ್ಲ, ಸುಮ್ಮನೆ 2 ನಿಮಿಷ ನಿಮ್ಮ ಧ್ವನಿ ಕೇಳೋಣ ಅಂತ ಕಾಲ್ ಮಾಡಿದೆ!`],
-        },
-        sourceMode: "live",
-      });
-    }
-  }
+
+  // ponytail: reads every note of the family each time. Leave out the ones before the last call if a
+  // family ever has thousands.
+  const noteRows = db
+    .prepare("SELECT * FROM voice_notes WHERE family_id = ? ORDER BY created_at DESC")
+    .all(familyId) as Array<Record<string, unknown>>;
 
   const epRows = db
     .prepare("SELECT * FROM episodes WHERE family_id = ? ORDER BY created_at DESC LIMIT 12")
@@ -634,16 +637,25 @@ export function getFullState(familyId: string, me?: string): {
     sourceMode: String(r.source_mode) === "live" ? "live" : "demo",
   }));
 
+  const recapRows = db
+    .prepare("SELECT * FROM recaps WHERE family_id = ? ORDER BY created_at ASC")
+    .all(familyId) as Array<Record<string, unknown>>;
   const logRows = db
     .prepare("SELECT * FROM call_logs WHERE family_id = ? ORDER BY called_at DESC LIMIT 30")
     .all(familyId) as Array<Record<string, unknown>>;
-  const callLogs: CallLogEntry[] = logRows.map((r) => ({
-    id: String(r.id),
-    memberId: String(r.member_id),
-    nudgeId: r.nudge_id ? String(r.nudge_id) : undefined,
-    calledAt: String(r.called_at),
-    note: r.note ? String(r.note) : undefined,
-  }));
+  const callLogs: CallLogEntry[] = logRows.map((r) => {
+    const recaps = recapRows.filter((recap) => recap.call_id === r.id).map(rowToRecap);
+    return {
+      id: String(r.id),
+      memberId: String(r.member_id),
+      callerId: String(r.caller_id),
+      outcome: String(r.outcome) as CallLogEntry["outcome"],
+      calledAt: String(r.called_at),
+      // A call from before recaps had their own table keeps its words in `note`
+      note: [r.note, ...recaps.map((recap) => recap.text)].filter(Boolean).join("\n") || undefined,
+      recaps,
+    };
+  });
 
   const remRows = db
     .prepare(
@@ -663,26 +675,56 @@ export function getFullState(familyId: string, me?: string): {
     createdAt: String(r.created_at),
   }));
 
-  const sevenDaysAgo = new Date(Date.now() - 7 * 86400000).toISOString();
+  const now = new Date(); // after the calls are loaded, or a call made just now would look like the future
+  const radar = decideRadar({
+    me: me ?? "",
+    now,
+    members: people.map((r) => ({
+      id: String(r.id),
+      everyDays: Number(r.target_every_days || 4),
+      addedAt: String(r.added_at),
+    })),
+    notes: noteRows.map((r) => ({
+      id: String(r.id),
+      memberId: String(r.member_id),
+      createdAt: String(r.created_at),
+      status: String(r.status) as VoiceNote["status"],
+      transcript: String(r.original_transcript),
+      reading: readingOf(r),
+    })),
+    calls: people.flatMap((r) => {
+      const at = lastSpokeAt(r);
+      return at ? [{ memberId: String(r.id), at, outcome: "spoke" as const }] : [];
+    }),
+    followUps: reminders.map((r) => ({
+      id: r.id,
+      memberId: r.memberId,
+      dueAt: lastDue(r, now),
+      done: r.status === "done",
+    })),
+  });
+
+  // The newest 50, and any older one that a card is about
+  const onRadar = new Set(radar.map((card) => card.noteId));
+  const notes: VoiceNote[] = noteRows
+    .filter((r, i) => i < 50 || onRadar.has(String(r.id)))
+    .map((r) => ({ ...rowToNote(r), urgency: onRadar.has(String(r.id)) ? "today" : "calm" }));
+
+  const sevenDaysAgo = new Date(now.getTime() - 7 * 86400000).toISOString();
   const callsWeekRow = db
-    .prepare("SELECT COUNT(*) as cnt FROM call_logs WHERE family_id = ? AND called_at >= ?")
+    .prepare("SELECT COUNT(*) as cnt FROM call_logs WHERE family_id = ? AND called_at >= ? AND outcome = 'spoke'")
     .get(familyId, sevenDaysAgo) as { cnt: number };
-  const reachedRow = db
-    .prepare(
-      `SELECT COUNT(DISTINCT member_id) as cnt FROM call_logs
-       WHERE family_id = ? AND called_at >= ? AND member_id IS NOT ?`
-    )
-    .get(familyId, sevenDaysAgo, me ?? null) as { cnt: number };
-  const endOfToday = new Date();
-  endOfToday.setHours(23, 59, 59, 999);
-  const pendingRemindersToday = reminders.filter(
-    (r) => r.status === "pending" && new Date(r.dueAt).getTime() <= endOfToday.getTime()
-  ).length;
+  // My own today. With no time zone, only what is already due.
+  const myZone = members.find((m) => m.id === me)?.timezone;
+  const pendingRemindersToday = reminders.filter((r) => {
+    const due = new Date(r.dueAt);
+    return r.status === "pending" && (due <= now || (isTimeZone(myZone) && isSameLocalDay(due, now, myZone)));
+  }).length;
 
   const stats: BackendStats = {
     totalNotes: notes.length,
-    callsThisWeek: Number(callsWeekRow?.cnt || 0),
-    membersReachedThisWeek: Number(reachedRow?.cnt || 0),
+    callsThisWeek: Number(callsWeekRow.cnt),
+    membersReachedThisWeek: people.filter((r) => r.id !== me && (lastSpokeAt(r) ?? "") >= sevenDaysAgo).length,
     totalMembers: others.length,
     pendingRemindersToday,
   };
@@ -691,7 +733,7 @@ export function getFullState(familyId: string, me?: string): {
     family,
     members,
     notes,
-    nudges,
+    radar,
     reminders,
     callLogs,
     episodes,
@@ -781,12 +823,13 @@ export function sessionForToken(token: string): Session | null {
     : null;
 }
 
-/** True only if one of this family's own notes, photos, stories or AI clips uses the file. */
+/** True only if one of this family's own notes, recaps, photos, stories or AI clips uses the file. */
 export function mediaBelongsTo(familyId: string, url: string): boolean {
   return Boolean(
     getDb()
       .prepare(
         `SELECT 1 FROM voice_notes WHERE family_id = ?1 AND audio_url = ?2
+         UNION ALL SELECT 1 FROM recaps WHERE family_id = ?1 AND audio_url = ?2
          UNION ALL SELECT 1 FROM memories WHERE family_id = ?1 AND (image_url = ?2 OR story_audio_url = ?2)
          UNION ALL SELECT 1 FROM tts_cache WHERE family_id = ?1 AND audio_url = ?2
          LIMIT 1`
@@ -805,6 +848,7 @@ export function insertMember(familyId: string, input: {
   voiceGender?: "female" | "male";
   bio?: string;
   timezone?: string;
+  country?: string;
   role?: FamilyMember["role"];
 }): FamilyMember {
   const db = getDb();
@@ -821,8 +865,8 @@ export function insertMember(familyId: string, input: {
   const now = new Date().toISOString();
 
   db.prepare(`
-    INSERT INTO members (id, family_id, name, relation, city, phone, preferred_lang, avatar_initials, accent_color, bio, last_called_at, added_at, target_every_days, voice_gender, timezone, role)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO members (id, family_id, name, relation, city, phone, preferred_lang, avatar_initials, accent_color, bio, last_called_at, added_at, target_every_days, voice_gender, timezone, country, role)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     familyId,
@@ -839,6 +883,7 @@ export function insertMember(familyId: string, input: {
     Math.max(1, Math.min(30, Number(input.targetEveryDays || 4))),
     input.voiceGender === "male" ? "male" : "female",
     input.timezone ?? "",
+    input.country ?? "",
     input.role ?? ""
   );
   emitLiveUpdate(familyId, "members");
@@ -882,131 +927,51 @@ export function getVoiceNote(familyId: string, id: string): VoiceNote | null {
   return r ? rowToNote(r) : null;
 }
 
-// Ends a note's processing and writes its card together, or does neither.
-// A note deleted in the meantime matches no row, so it gets no card either.
-function settleNote(
-  familyId: string,
-  updateNote: (db: DatabaseSync) => number | bigint,
-  nudge: CallNudge,
-  keepCardAboutReadNote = false
-): void {
-  const db = getDb();
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const settled = Number(updateNote(db)) > 0;
-    const kept =
-      keepCardAboutReadNote &&
-      db
-        .prepare(
-          `SELECT 1 FROM call_nudges c JOIN voice_notes v ON v.id = c.linked_note_id AND v.family_id = c.family_id
-           WHERE c.family_id = ? AND c.member_id = ? AND c.called_at IS NULL AND v.status = 'ready'`
-        )
-        .get(familyId, nudge.memberId);
-    if (settled && !kept) {
-      // Replace older nudge for the same family member so Call Radar stays crisp and de-duplicated
-      db.prepare("DELETE FROM call_nudges WHERE family_id = ? AND member_id = ?").run(
-        familyId,
-        nudge.memberId
-      );
-      db.prepare(`
-        INSERT INTO call_nudges (id, family_id, member_id, urgency, headline, reason, best_window, starters_json, linked_note_id, called_at, created_at, source_mode)
-        SELECT ?, family_id, id, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM members WHERE family_id = ? AND id = ?
-      `).run(
-        nudge.id,
-        nudge.urgency,
-        nudge.headline,
-        nudge.reason,
-        nudge.bestWindow,
-        JSON.stringify(nudge.starters),
-        nudge.linkedNoteId ?? null,
-        null,
-        new Date().toISOString(),
-        nudge.sourceMode,
-        familyId,
-        nudge.memberId // no row, so no card, for someone removed while their note was being read
-      );
-    }
-    db.exec("COMMIT");
-  } catch (err) {
-    try {
-      db.exec("ROLLBACK");
-    } catch {
-      // SQLite already rolled back by itself
-    }
-    throw err;
-  }
-  emitLiveUpdate(familyId, "notes");
+/** Saves what was read. A note deleted or restarted in the meantime matches no row, so nothing changes. */
+export function finishVoiceNote(familyId: string, note: VoiceNote, reading: NoteReading | null): void {
+  const stored: StoredReading | null = reading && { ...reading, quoteTranslations: note.quoteTranslations };
+  const saved = getDb()
+    .prepare(
+      `UPDATE voice_notes
+       SET status = 'ready', fail_reason = NULL, language = ?, original_transcript = ?, english_summary = ?, translations_json = ?, mood = ?, reading_json = ?
+       WHERE family_id = ? AND id = ? AND status = 'processing'
+         AND processing_started_at IS COALESCE(?, processing_started_at)`
+    )
+    .run(
+      note.language,
+      note.originalTranscript,
+      note.englishSummary,
+      JSON.stringify(note.translations),
+      note.mood,
+      stored && JSON.stringify(stored),
+      familyId,
+      note.id,
+      note.processingStartedAt ?? null
+    );
+  if (Number(saved.changes) > 0) emitLiveUpdate(familyId, "notes");
 }
 
-export function finishVoiceNote(familyId: string, note: VoiceNote, nudge: CallNudge): void {
-  settleNote(
-    familyId,
-    (db) =>
-      db
-        .prepare(
-          `UPDATE voice_notes
-           SET status = 'ready', fail_reason = NULL, language = ?, original_transcript = ?, english_summary = ?, translations_json = ?, mood = ?, urgency = ?
-           WHERE family_id = ? AND id = ? AND status = 'processing'
-             AND processing_started_at IS COALESCE(?, processing_started_at)`
-        )
-        .run(
-          note.language,
-          note.originalTranscript,
-          note.englishSummary,
-          JSON.stringify(note.translations),
-          note.mood,
-          note.urgency,
-          familyId,
-          note.id,
-          note.processingStartedAt ?? null
-        ).changes,
-    { ...nudge, linkedNoteId: note.id }
-  );
-}
-
-// startedAt names the try that failed, so a late one can't fail a newer one.
-// A card about a note we could read stays: this note still shows in Group with Try again.
+// startedAt names the try that failed, so a late one can't fail a newer one
 export function failVoiceNote(
   familyId: string,
   id: string,
   reason: NonNullable<VoiceNote["failReason"]>,
   startedAt?: string
 ): void {
-  const note = getVoiceNote(familyId, id);
-  if (!note) return;
-  settleNote(
-    familyId,
-    (db) =>
-      db
-        .prepare(
-          `UPDATE voice_notes SET status = 'failed', fail_reason = ?, urgency = 'today'
-           WHERE family_id = ? AND id = ? AND status = 'processing'
-             AND processing_started_at IS COALESCE(?, processing_started_at)`
-        )
-        .run(reason, familyId, id, startedAt ?? null).changes,
-    {
-      id: crypto.randomUUID(),
-      memberId: note.memberId,
-      urgency: "today",
-      headline: newNoteHeadline(familyId, note.memberId),
-      reason: "We couldn't read it. Tap to listen.",
-      bestWindow: "",
-      starters: { "en-IN": [], "hi-IN": [], "kn-IN": [] },
-      linkedNoteId: id,
-      sourceMode: note.sourceMode,
-    },
-    true
-  );
-}
-
-export function newNoteHeadline(familyId: string, memberId: string): string {
-  return `New note from ${getMemberById(familyId, memberId)?.name.split(" ")[0] || "your family"}`;
+  const failed = getDb()
+    .prepare(
+      `UPDATE voice_notes SET status = 'failed', fail_reason = ?
+       WHERE family_id = ? AND id = ? AND status = 'processing'
+         AND processing_started_at IS COALESCE(?, processing_started_at)`
+    )
+    .run(reason, familyId, id, startedAt ?? null);
+  if (Number(failed.changes) > 0) emitLiveUpdate(familyId, "notes");
 }
 
 // Only a failed or stuck note can restart, so a double tap starts it once.
 export function restartVoiceNote(familyId: string, id: string): boolean {
   const db = getDb();
-  failStuckNotes(db);
+  failStuck(db);
   const res = db
     .prepare(
       `UPDATE voice_notes SET status = 'processing', fail_reason = NULL, processing_started_at = ?
@@ -1018,55 +983,119 @@ export function restartVoiceNote(familyId: string, id: string): boolean {
   return true;
 }
 
-/** Is this card on this person's Radar? The automatic "it's been a while" cards aren't stored. */
-export function isCardFor(familyId: string, memberId: string, nudgeId: string): boolean {
-  if (nudgeId === `auto-nudge-${memberId}`) return getMemberById(familyId, memberId) !== null;
-  return Boolean(
-    getDb()
-      .prepare("SELECT 1 FROM call_nudges WHERE family_id = ? AND member_id = ? AND id = ?")
-      .get(familyId, memberId, nudgeId)
-  );
+/** One tap, one call, by the person whose link is open. Returns its id, for undo and the recap. */
+export function logCall(
+  familyId: string,
+  callerId: string,
+  memberId: string,
+  outcome: CallLogEntry["outcome"]
+): string {
+  const id = crypto.randomUUID();
+  getDb()
+    .prepare("INSERT INTO call_logs (id, family_id, member_id, called_at, outcome, caller_id) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(id, familyId, memberId, new Date().toISOString(), outcome, callerId);
+  emitLiveUpdate(familyId, "calls");
+  return id;
 }
 
-export function logFamilyCall(familyId: string, input: {
-  memberId: string;
-  nudgeId?: string;
-  called: boolean;
-  note?: string;
-}): void {
+/** Takes back a call I logged. One with a recap stays, or its recording would go too. */
+export function undoCall(familyId: string, callerId: string, callId: string): "undone" | "missing" | "has_recap" {
   const db = getDb();
-  const now = new Date().toISOString();
-
-  if (input.called) {
-    db.prepare(
-      "INSERT INTO call_logs (id, family_id, member_id, nudge_id, called_at, note) VALUES (?, ?, ?, ?, ?, ?)"
-    ).run(
-      crypto.randomUUID(),
-      familyId,
-      input.memberId,
-      input.nudgeId ?? null,
-      now,
-      input.note ?? null
-    );
-    db.prepare("UPDATE members SET last_called_at = ? WHERE family_id = ? AND id = ?").run(
-      now,
-      familyId,
-      input.memberId
-    );
-    if (input.nudgeId) {
-      db.prepare("UPDATE call_nudges SET called_at = ? WHERE family_id = ? AND id = ?").run(
-        now,
-        familyId,
-        input.nudgeId
-      );
-    }
-  } else if (input.nudgeId) {
-    db.prepare("UPDATE call_nudges SET called_at = NULL WHERE family_id = ? AND id = ?").run(
-      familyId,
-      input.nudgeId
-    );
-  }
+  const mine = db
+    .prepare(
+      `SELECT EXISTS (SELECT 1 FROM recaps r WHERE r.call_id = c.id) AS has_recap FROM call_logs c
+       WHERE c.family_id = ? AND c.caller_id = ? AND c.id = ?`
+    )
+    .get(familyId, callerId, callId) as { has_recap: number } | undefined;
+  if (!mine) return "missing";
+  if (mine.has_recap) return "has_recap";
+  db.prepare("DELETE FROM call_logs WHERE family_id = ? AND id = ?").run(familyId, callId);
   emitLiveUpdate(familyId, "calls");
+  return "undone";
+}
+
+/** The call a recap belongs to: the one named, or else my last one with them. Null if there is none. */
+export function callForRecap(
+  familyId: string,
+  callerId: string,
+  memberId: string,
+  callId?: string
+): string | null {
+  const row = getDb()
+    .prepare(
+      `SELECT id FROM call_logs
+       WHERE family_id = ?1 AND caller_id = ?2 AND member_id = ?3 AND outcome = 'spoke' AND id = COALESCE(?4, id)
+       ORDER BY called_at DESC LIMIT 1`
+    )
+    .get(familyId, callerId, memberId, callId || null) as { id: string } | undefined;
+  return row?.id ?? null;
+}
+
+export function insertPendingRecap(
+  familyId: string,
+  callId: string,
+  recap: { text: string; audioUrl?: string }
+): CallRecap {
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  getDb()
+    .prepare(
+      `INSERT INTO recaps (id, family_id, call_id, text, audio_url, created_at, status, processing_started_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'processing', ?)`
+    )
+    .run(id, familyId, callId, recap.text, recap.audioUrl ?? null, now, now);
+  emitLiveUpdate(familyId, "calls");
+  return getRecap(familyId, id)!;
+}
+
+/** With who was called, and which try this is. */
+export function getRecap(
+  familyId: string,
+  id: string
+): (CallRecap & { memberId: string; processingStartedAt: string }) | null {
+  const r = getDb()
+    .prepare(
+      `SELECT r.*, c.member_id FROM recaps r JOIN call_logs c ON c.id = r.call_id AND c.family_id = r.family_id
+       WHERE r.family_id = ? AND r.id = ?`
+    )
+    .get(familyId, id) as Record<string, unknown> | undefined;
+  return r
+    ? { ...rowToRecap(r), memberId: String(r.member_id), processingStartedAt: String(r.processing_started_at) }
+    : null;
+}
+
+/** Ends one try at reading a recap. False if a newer try, or a removal, got there first. */
+export function settleRecap(
+  familyId: string,
+  id: string,
+  startedAt: string,
+  result: { text: string } | { failReason: NonNullable<CallRecap["failReason"]> }
+): boolean {
+  const failReason = "failReason" in result ? result.failReason : null;
+  const settled = getDb()
+    .prepare(
+      `UPDATE recaps SET status = ?, fail_reason = ?, text = COALESCE(?, text)
+       WHERE family_id = ? AND id = ? AND status = 'processing' AND processing_started_at = ?`
+    )
+    .run(failReason ? "failed" : "ready", failReason, "text" in result ? result.text : null, familyId, id, startedAt);
+  if (Number(settled.changes) === 0) return false;
+  emitLiveUpdate(familyId, "calls");
+  return true;
+}
+
+// Only a failed or stuck recap can restart, so a double tap starts it once
+export function restartRecap(familyId: string, id: string): boolean {
+  const db = getDb();
+  failStuck(db);
+  const res = db
+    .prepare(
+      `UPDATE recaps SET status = 'processing', fail_reason = NULL, processing_started_at = ?
+       WHERE family_id = ? AND id = ? AND status = 'failed'`
+    )
+    .run(new Date().toISOString(), familyId, id);
+  if (Number(res.changes) === 0) return false;
+  emitLiveUpdate(familyId, "calls");
+  return true;
 }
 
 export function saveEpisodeRecord(familyId: string, episode: WeeklyEpisode): void {
@@ -1206,6 +1235,8 @@ export function updateMember(
     targetEveryDays?: number;
     voiceGender?: "female" | "male";
     bio?: string;
+    timezone?: string;
+    country?: string;
     role?: FamilyMember["role"];
   }
 ): FamilyMember | null {
@@ -1237,7 +1268,7 @@ export function updateMember(
 
   db.prepare(`
     UPDATE members
-    SET name = ?, relation = ?, city = ?, phone = ?, preferred_lang = ?, target_every_days = ?, voice_gender = ?, avatar_initials = ?, bio = ?, role = ?
+    SET name = ?, relation = ?, city = ?, phone = ?, preferred_lang = ?, target_every_days = ?, voice_gender = ?, avatar_initials = ?, bio = ?, timezone = ?, country = ?, role = ?
     WHERE family_id = ? AND id = ?
   `).run(
     name,
@@ -1249,6 +1280,8 @@ export function updateMember(
     voiceGender,
     avatarInitials,
     bio,
+    input.timezone ?? existing.timezone ?? "",
+    input.country ?? existing.country ?? "",
     input.role ?? existing.role ?? "",
     familyId,
     memberId
@@ -1275,29 +1308,25 @@ export function deleteMember(familyId: string, memberId: string): boolean {
   return false;
 }
 
-export function deleteVoiceNote(familyId: string, noteId: string): { deleted: boolean; audioUrl?: string | null } {
+/** Deletes a note and everything made from it. The files at `urls` are the caller's to delete. */
+export function deleteVoiceNote(familyId: string, noteId: string): { deleted: boolean; urls: string[] } {
   const db = getDb();
-  const row = db
-    .prepare("SELECT audio_url FROM voice_notes WHERE family_id = ? AND id = ?")
-    .get(familyId, noteId) as { audio_url?: string | null } | undefined;
-  if (!row) return { deleted: false };
+  const note = getVoiceNote(familyId, noteId);
+  if (!note) return { deleted: false, urls: [] };
 
-  // "Tap to listen" is untrue once the recording is gone, so that card goes with it,
-  // even while the note is being tried again
-  db.prepare(
-    `DELETE FROM call_nudges WHERE family_id = ? AND linked_note_id IN
-       (SELECT id FROM voice_notes WHERE family_id = ? AND id = ? AND status <> 'ready')`
-  ).run(familyId, familyId, noteId);
-  db.prepare("DELETE FROM voice_notes WHERE family_id = ? AND id = ?").run(
-    familyId,
-    noteId
+  // Its words read aloud, found by how they begin. Sharing a beginning only means a clip is made again.
+  const clips = [note.originalTranscript, ...Object.values(note.translations)].flatMap((words) =>
+    (
+      db
+        .prepare("DELETE FROM tts_cache WHERE family_id = ? AND text_preview = ? RETURNING audio_url")
+        .all(familyId, ttsPreview(words)) as { audio_url: string }[]
+    ).map((r) => r.audio_url)
   );
-  // Detach linked nudge if it pointed directly to this deleted note
-  db.prepare("UPDATE call_nudges SET linked_note_id = NULL WHERE family_id = ? AND linked_note_id = ?").run(
-    familyId,
-    noteId
-  );
-  return { deleted: true, audioUrl: row.audio_url ?? null };
+  // An old AI-written card repeats what the note said
+  db.prepare("DELETE FROM call_nudges WHERE family_id = ? AND linked_note_id = ?").run(familyId, noteId);
+  db.prepare("DELETE FROM voice_notes WHERE family_id = ? AND id = ?").run(familyId, noteId);
+  emitLiveUpdate(familyId, "notes");
+  return { deleted: true, urls: note.audioUrl ? [note.audioUrl, ...clips] : clips };
 }
 
 export function deleteMemory(familyId: string, memoryId: string): {
@@ -1324,6 +1353,8 @@ export function deleteMemory(familyId: string, memoryId: string): {
   };
 }
 
+const ttsPreview = (text: string) => text.trim().slice(0, 80);
+
 export function getCachedTtsUrl(familyId: string, hash: string): string | null {
   const db = getDb();
   const row = db
@@ -1343,7 +1374,7 @@ export function setCachedTtsUrl(
   db.prepare(`
     INSERT OR REPLACE INTO tts_cache (hash, family_id, language, text_preview, audio_url, created_at)
     VALUES (?, ?, ?, ?, ?, ?)
-  `).run(hash, familyId, language, text.slice(0, 80), audioUrl, new Date().toISOString());
+  `).run(hash, familyId, language, ttsPreview(text), audioUrl, new Date().toISOString());
 }
 
 export function createReminder(familyId: string, input: {
@@ -1402,8 +1433,8 @@ export function updateReminder(
   let finalStatus = status;
   if (status === "done" && recurrence !== "once") {
     const next = new Date(dueAt);
-    if (recurrence === "daily") next.setDate(next.getDate() + 1);
-    if (recurrence === "weekly") next.setDate(next.getDate() + 7);
+    do next.setDate(next.getDate() + (recurrence === "daily" ? 1 : 7));
+    while (next.getTime() <= Date.now());
     dueAt = next.toISOString();
     finalStatus = "pending";
   }
@@ -1438,62 +1469,4 @@ export function deleteReminder(familyId: string, id: string): boolean {
     return true;
   }
   return false;
-}
-
-export function attachRecapFollowup(familyId: string, input: {
-  memberId: string;
-  recapText: string;
-  nextHeadline: string;
-  nextStarterEn: string;
-  nextStarterHi: string;
-  nextStarterKn: string;
-  followUpDays: number;
-  reminderTitle: string;
-}): void {
-  const db = getDb();
-  const now = new Date();
-
-  // Log call note
-  db.prepare(
-    "INSERT INTO call_logs (id, family_id, member_id, nudge_id, called_at, note) VALUES (?, ?, ?, ?, ?, ?)"
-  ).run(crypto.randomUUID(), familyId, input.memberId, null, now.toISOString(), input.recapText);
-
-  db.prepare("UPDATE members SET last_called_at = ? WHERE family_id = ? AND id = ?").run(
-    now.toISOString(),
-    familyId,
-    input.memberId
-  );
-
-  // Update the member's Call Radar nudge starters so next call feels deeply personal
-  const starters = {
-    "en-IN": [input.nextStarterEn],
-    "hi-IN": [input.nextStarterHi],
-    "kn-IN": [input.nextStarterKn],
-  };
-
-  db.prepare(
-    `UPDATE call_nudges
-     SET headline = ?, reason = ?, starters_json = ?, called_at = ?
-     WHERE family_id = ? AND member_id = ?`
-  ).run(
-    input.nextHeadline,
-    `From your last call recap: ${input.recapText.slice(0, 120)}`,
-    JSON.stringify(starters),
-    now.toISOString(),
-    familyId,
-    input.memberId
-  );
-
-  // Schedule the follow-up daily/weekly reminder automatically
-  const due = new Date(now);
-  due.setDate(due.getDate() + Math.max(1, Math.min(14, input.followUpDays || 3)));
-  due.setHours(18, 30, 0, 0);
-
-  createReminder(familyId, {
-    memberId: input.memberId,
-    title: input.reminderTitle,
-    dueAt: due.toISOString(),
-    recurrence: "once",
-    source: "recap",
-  });
 }

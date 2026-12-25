@@ -7,10 +7,11 @@ import { chooseEpisode } from "@/lib/choose-episode";
 import { fetchAs, onlyWhile, type UnsentRecording } from "@/lib/drafts";
 import { canUse } from "@/lib/features";
 import { isSupportedLang, LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
+import type { RadarCard } from "@/lib/radar";
 import type { Session } from "@/lib/session";
 import type {
   BackendStats,
-  CallNudge,
+  CallLogEntry,
   CallReminder,
   FamilyMember,
   FamilyProfile,
@@ -19,7 +20,7 @@ import type {
   VoiceNote,
   WeeklyEpisode,
 } from "@/lib/types";
-import { TodayTab } from "./TodayTab";
+import { TodayTab, type FamilyData } from "./TodayTab";
 import { RadioTab } from "./RadioTab";
 import { MemoriesTab } from "./MemoriesTab";
 import { VoiceDropSheet } from "./VoiceDropSheet";
@@ -48,7 +49,8 @@ export function KaapiCallApp() {
   const [family, setFamily] = useState<FamilyProfile | null>(null);
   const [members, setMembers] = useState<FamilyMember[]>([]);
   const [notes, setNotes] = useState<VoiceNote[]>([]);
-  const [nudges, setNudges] = useState<CallNudge[]>([]);
+  const [radar, setRadar] = useState<RadarCard[]>([]);
+  const [callLogs, setCallLogs] = useState<CallLogEntry[]>([]);
   const [reminders, setReminders] = useState<CallReminder[]>([]);
   const [episodes, setEpisodes] = useState<WeeklyEpisode[]>([]);
   const [pickedEpisodeId, setPickedEpisodeId] = useState<string | null>(null);
@@ -151,7 +153,8 @@ export function KaapiCallApp() {
     setFamily(null);
     setMembers([]);
     setNotes([]);
-    setNudges([]);
+    setRadar([]);
+    setCallLogs([]);
     setReminders([]);
     setEpisodes([]);
     setPickedEpisodeId(null);
@@ -191,7 +194,8 @@ export function KaapiCallApp() {
       if (d.family) setFamily(d.family);
       if (Array.isArray(d.members) && d.members.length) setMembers(d.members);
       if (Array.isArray(d.notes)) setNotes(d.notes);
-      if (Array.isArray(d.nudges)) setNudges(d.nudges);
+      if (Array.isArray(d.radar)) setRadar(d.radar);
+      if (Array.isArray(d.callLogs)) setCallLogs(d.callLogs);
       if (Array.isArray(d.reminders)) setReminders(d.reminders);
       // Left out for a real family. Another person's link may have been opened, so clear what was here.
       setEpisodes(d.episodes ?? []);
@@ -254,8 +258,8 @@ export function KaapiCallApp() {
     };
   }, []);
 
-  // Live updates can stop for good when the server restarts, so ask too while a note is being read
-  const listening = notes.some((n) => n.status === "processing");
+  // Live updates can stop for good when the server restarts, so ask too while a note or recap is being read
+  const listening = [...notes, ...callLogs.flatMap((c) => c.recaps)].some((n) => n.status === "processing");
   useEffect(() => {
     if (!listening) return;
     const timer = window.setInterval(() => hydrateFromBackend(), 5000);
@@ -329,16 +333,12 @@ export function KaapiCallApp() {
   }
   const say = mine(showToast);
 
-  const show = mine((d: Partial<{
-    members: FamilyMember[];
-    notes: VoiceNote[];
-    nudges: CallNudge[];
-    memories: MemoryItem[];
-    stats: BackendStats;
-  }>) => {
+  const show = mine((d: FamilyData & { memories?: MemoryItem[] }) => {
     if (Array.isArray(d.members)) setMembers(d.members);
     if (Array.isArray(d.notes)) setNotes(d.notes);
-    if (Array.isArray(d.nudges)) setNudges(d.nudges);
+    if (Array.isArray(d.radar)) setRadar(d.radar);
+    if (Array.isArray(d.callLogs)) setCallLogs(d.callLogs);
+    if (Array.isArray(d.reminders)) setReminders(d.reminders);
     if (Array.isArray(d.memories)) setMemories(d.memories);
     if (d.stats) setStats(d.stats);
   });
@@ -348,28 +348,11 @@ export function KaapiCallApp() {
     showToast("Not sent. The recording is kept in Group.");
   }
 
-  function handleVoiceNoteCreated(updatedNotes: VoiceNote[], updatedNudges: CallNudge[]) {
+  function handleVoiceNoteCreated(updatedNotes: VoiceNote[]) {
     setNotes(updatedNotes);
-    setNudges(updatedNudges);
     setTab("today");
     hydrateFromBackend();
     showToast("Saved. Listening to it now.");
-  }
-
-  async function handleToggleCalled(memberId: string, nudgeId: string, called: boolean) {
-    try {
-      const res = await fetchAs(meId, "/api/calls", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ memberId, nudgeId, called }),
-      });
-      if (!res.ok) throw new Error(`Calls answered ${res.status}`);
-      show(await res.json());
-      say(called ? "Call logged & streak updated!" : "Unmarked call");
-    } catch {
-      say("Could not update call log");
-      hydrateFromBackend(); // the card may have been replaced by a newer one
-    }
   }
 
   async function handleRetryNote(noteId: string) {
@@ -678,15 +661,17 @@ export function KaapiCallApp() {
                 <TodayTab
                   session={session}
                   members={members}
-                  nudges={nudges}
+                  radar={radar}
                   notes={notes}
+                  callLogs={callLogs}
                   reminders={reminders}
                   stats={stats}
                   displayLang={displayLang}
                   seniorMode={seniorMode}
                   onOpenDrop={() => setDropOpen(true)}
+                  onOpenFamily={() => setFamilyOpen(true)}
                   onJumpToRadio={canRadio ? () => setTab("radio") : undefined}
-                  onToggleCalled={handleToggleCalled}
+                  onData={show}
                   onDeleteNote={handleDeleteNote}
                   onRetryNote={handleRetryNote}
                   onNotSent={keepUnsent}
@@ -694,13 +679,6 @@ export function KaapiCallApp() {
                     setReminders(updated);
                     hydrateFromBackend();
                     showToast(msg);
-                  })}
-                  onRecapSaved={mine((payload) => {
-                    setMembers(payload.members);
-                    setNudges(payload.nudges);
-                    setReminders(payload.reminders);
-                    setStats(payload.stats);
-                    showToast(payload.msg);
                   })}
                   onError={say}
                 />
@@ -716,9 +694,8 @@ export function KaapiCallApp() {
                   unsent={unsent}
                   onNotSent={keepUnsent}
                   onSentAgain={(recording) => setUnsent((list) => list.filter((r) => r !== recording))}
-                  onMessageCreated={mine((updatedNotes, updatedNudges, msg) => {
+                  onMessageCreated={mine((updatedNotes, _oldCards, msg) => {
                     setNotes(updatedNotes);
-                    if (updatedNudges.length) setNudges(updatedNudges);
                     hydrateFromBackend();
                     showToast(msg);
                   })}

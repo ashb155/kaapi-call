@@ -27,6 +27,7 @@ beforeEach(() => {
   process.env.SARVAM_API_KEY = "fake-key-for-tests";
   mock.restoreAll();
   mock.method(console, "error", () => {}); // failures are expected here
+  mock.method(console, "warn", () => {});
   asked = [];
   prism = prismSays(0.9, 0.1, 0.1);
   chat = picks(2);
@@ -163,6 +164,7 @@ test("failures never log the key or the family's words", async () => {
   const logged: string[] = [];
   mock.restoreAll();
   mock.method(console, "error", (...args: unknown[]) => logged.push(args.map(String).join(" ")));
+  mock.method(console, "warn", () => {});
   // fetch puts the header's value in the message when a key contains a stray character
   prism = () => {
     throw new TypeError(`"${process.env.SARVAM_API_KEY}" is an invalid header value. ${INPUT.transcript}`);
