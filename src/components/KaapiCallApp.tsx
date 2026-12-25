@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Accessibility, Database, Images, Loader2, MessageCircleHeart, PhoneCall, Radio, Users } from "lucide-react";
+import { Accessibility, Images, Loader2, MessageCircleHeart, PhoneCall, Radio, Users } from "lucide-react";
 import {
   SEED_EPISODE,
   SEED_FAMILY,
@@ -202,83 +202,157 @@ export function KaapiCallApp() {
 
   return (
     <div className="min-h-[100dvh] md:flex md:items-center md:justify-center md:gap-10 md:px-6 md:py-6">
-      {/* Desktop Studio Sidebar */}
-      <aside className="hidden max-w-xs flex-col space-y-5 lg:flex">
+      {/* Desktop Editorial Sidebar */}
+      <aside className="hidden w-[340px] shrink-0 flex-col space-y-6 py-4 lg:flex">
+        {/* Eyebrow + Brand Lockup */}
         <div>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#DFC9A6] bg-[#FFFBF4] px-3 py-1 text-[11px] font-bold uppercase tracking-[0.16em] text-[#C2522D]">
-            Sarvam Year-End Hackathon · Call Family More
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#DFC9A6] bg-[#FFFBF4]/90 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-[#C2522D] shadow-xs">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#C2522D]" />
+            Call Family More · 2026
           </span>
-          <h1 className="mt-3 font-display text-5xl font-semibold leading-[1.05] text-[#231A14]">
-            Kaapi &amp; Call
-          </h1>
-          <p className="mt-2 text-xs font-semibold text-[#2F6B55]">
-            {family?.name || "Our Family Circle"} · {members.length} members
-          </p>
-          <p className="mt-2 text-sm leading-relaxed text-[#6E5B4B]">
-            Real SQLite backend + saved media storage. Drop messy voice notes in{" "}
-            <strong className="text-[#231A14]">Hindi, Kannada or Hinglish</strong> — get{" "}
-            <strong className="text-[#231A14]">live Call Radar nudges</strong>, a cozy{" "}
-            <strong className="text-[#231A14]">weekly Sunday radio show</strong> with cached Bulbul WAVs, and preserved{" "}
-            <strong className="text-[#231A14]">photo voice stories</strong>.
+
+          <div className="mt-4 flex items-center gap-3.5">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#C2522D] to-[#9F3E1E] text-[#FFF8EE] shadow-md shadow-[#C2522D]/25">
+              <Radio className="h-6 w-6" />
+            </div>
+            <div>
+              <h1 className="font-display text-4xl font-semibold leading-none tracking-tight text-[#231A14]">
+                Kaapi &amp; Call
+              </h1>
+              <p className="mt-1 text-xs font-medium text-[#2F6B55]">
+                {family?.name || "Our Family Circle"} · {members.length} members ·{" "}
+                <span className="text-[#6E5B4B]">{family?.code || "KAAPI-2026"}</span>
+              </p>
+            </div>
+          </div>
+
+          <p className="mt-4 text-[14px] leading-[1.6] text-[#5B493B]">
+            One warm circle for families across{" "}
+            <strong className="font-semibold text-[#231A14]">Hindi, Kannada &amp; English</strong>.
+            Drop quick voice notes all week — get gentle daily call reminders, an
+            auto-translated family chat, a cozy{" "}
+            <strong className="font-semibold text-[#231A14]">Sunday Radio</strong> show, and
+            preserved photo stories.
           </p>
         </div>
 
-        <div className="space-y-2.5 rounded-3xl border border-[#E8DCCA] bg-[#FFFBF4]/85 p-4 text-xs">
-          <div className="flex items-center justify-between">
-            <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-[#2F6B55]">
-              <Database className="h-3.5 w-3.5" />
-              Persistent Backend
+        {/* This Week's Circle Card */}
+        <div className="rounded-3xl border border-[#E4D5BF] bg-[#FFFBF4]/95 p-5 shadow-sm shadow-[#231A14]/[0.04]">
+          <div className="mb-3.5 flex items-center justify-between">
+            <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#6E5B4B]">
+              This Week in Your Circle
             </p>
-            {family && (
-              <span className="rounded bg-[#E8DCCA]/70 px-1.5 py-0.5 text-[10px] font-bold text-[#231A14]">
-                {family.code}
+            {liveConnected && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#2F6B55]/10 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.1em] text-[#2F6B55]">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#2F6B55]" />
+                Live
               </span>
             )}
           </div>
+
           {stats ? (
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              <div className="rounded-xl bg-[#FAF5EC] p-2.5">
-                <p className="font-display text-lg font-bold text-[#2F6B55]">
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setTab("today")}
+                className="rounded-2xl border border-[#EFE6D8] bg-[#FAF5EC] p-3 text-left transition hover:border-[#2F6B55]/40"
+              >
+                <p className="font-display text-2xl font-semibold tabular-nums leading-none text-[#2F6B55]">
                   {stats.membersReachedThisWeek}/{stats.totalMembers}
                 </p>
-                <p className="text-[10px] text-[#6E5B4B]">Reached this week</p>
-              </div>
-              <div className="rounded-xl bg-[#FAF5EC] p-2.5">
-                <p className="font-display text-lg font-bold text-[#D99429]">
+                <p className="mt-1.5 text-[11px] font-medium text-[#6E5B4B]">Reached this week</p>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("today")}
+                className="rounded-2xl border border-[#EFE6D8] bg-[#FAF5EC] p-3 text-left transition hover:border-[#D99429]/50"
+              >
+                <p className="font-display text-2xl font-semibold tabular-nums leading-none text-[#C48216]">
                   {stats.pendingRemindersToday}
                 </p>
-                <p className="text-[10px] text-[#6E5B4B]">Reminders due today</p>
-              </div>
-              <div className="rounded-xl bg-[#FAF5EC] p-2.5">
-                <p className="font-display text-lg font-bold text-[#C2522D]">{stats.episodesCount}</p>
-                <p className="text-[10px] text-[#6E5B4B]">Sunday editions</p>
-              </div>
-              <div className="rounded-xl bg-[#FAF5EC] p-2.5">
-                <p className="font-display text-lg font-bold text-[#8A5A10]">{stats.cachedTtsClips}</p>
-                <p className="text-[10px] text-[#6E5B4B]">Cached TTS WAVs</p>
-              </div>
+                <p className="mt-1.5 text-[11px] font-medium text-[#6E5B4B]">Due today</p>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("group")}
+                className="rounded-2xl border border-[#EFE6D8] bg-[#FAF5EC] p-3 text-left transition hover:border-[#C2522D]/40"
+              >
+                <p className="font-display text-2xl font-semibold tabular-nums leading-none text-[#C2522D]">
+                  {stats.totalNotes}
+                </p>
+                <p className="mt-1.5 text-[11px] font-medium text-[#6E5B4B]">Voice notes</p>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("radio")}
+                className="rounded-2xl border border-[#EFE6D8] bg-[#FAF5EC] p-3 text-left transition hover:border-[#231A14]/30"
+              >
+                <p className="font-display text-2xl font-semibold tabular-nums leading-none text-[#231A14]">
+                  {stats.episodesCount}
+                </p>
+                <p className="mt-1.5 text-[11px] font-medium text-[#6E5B4B]">Sunday shows</p>
+              </button>
             </div>
           ) : (
-            <p className="text-[11px] text-[#8E7A68]">Syncing with SQLite database...</p>
+            <p className="text-xs text-[#8E7A68]">Loading circle activity...</p>
           )}
+
+          {/* Quick Explore Actions */}
+          <div className="mt-3.5 flex flex-wrap gap-2 border-t border-[#EFE6D8] pt-3.5">
+            <button
+              type="button"
+              onClick={() => {
+                setTab("radio");
+                setDisplayLang("kn-IN");
+                setSeniorMode(true);
+                showToast("Previewing Ajji's Kannada Senior view");
+              }}
+              className="rounded-full bg-[#231A14] px-3 py-1.5 text-[11px] font-semibold text-[#FAF5EC] transition hover:bg-[#3A281E]"
+            >
+              Try Ajji View · ಕನ್ನಡ
+            </button>
+            <button
+              type="button"
+              onClick={() => setFamilyOpen(true)}
+              className="rounded-full border border-[#DFC9A6] bg-[#FAF5EC] px-3 py-1.5 text-[11px] font-semibold text-[#231A14] transition hover:border-[#2F6B55]"
+            >
+              Manage Circle
+            </button>
+          </div>
         </div>
 
-        <p className="text-[11px] leading-relaxed text-[#8E7A68]">
-          {appMode === "live" ? (
-            <span className="font-semibold text-[#2F6B55]">
-              ● Live Sarvam API connected via SARVAM_API_KEY
-            </span>
-          ) : (
-            <span>
-              Running in <strong>Demo Mode</strong>. Add{" "}
-              <code className="rounded bg-[#E8DCCA]/70 px-1 py-0.5 text-[#231A14]">
-                SARVAM_API_KEY
-              </code>{" "}
-              in <code className="rounded bg-[#E8DCCA]/70 px-1 py-0.5">.env.local</code>{" "}
-              for live Saaras v4, Sarvam 105B, Bulbul &amp; Vision OCR.
-            </span>
-          )}
-        </p>
+        {/* Crisp Powered-By Strip */}
+        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-medium text-[#7D6A59]">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold ${
+              appMode === "live"
+                ? "bg-[#2F6B55]/10 text-[#2F6B55]"
+                : "bg-[#D99429]/15 text-[#8A5A10]"
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                appMode === "live" ? "bg-[#2F6B55]" : "bg-[#D99429]"
+              }`}
+            />
+            {appMode === "live" ? "Sarvam AI Live" : "Demo Mode"}
+          </span>
+          <span className="rounded-full border border-[#E4D5BF] bg-[#FFFBF4]/70 px-2 py-0.5">
+            Saaras v4
+          </span>
+          <span className="rounded-full border border-[#E4D5BF] bg-[#FFFBF4]/70 px-2 py-0.5">
+            105B
+          </span>
+          <span className="rounded-full border border-[#E4D5BF] bg-[#FFFBF4]/70 px-2 py-0.5">
+            Mayura
+          </span>
+          <span className="rounded-full border border-[#E4D5BF] bg-[#FFFBF4]/70 px-2 py-0.5">
+            Bulbul v4
+          </span>
+          <span className="rounded-full border border-[#E4D5BF] bg-[#FFFBF4]/70 px-2 py-0.5">
+            Vision
+          </span>
+        </div>
       </aside>
 
       {/* Mobile-First PWA Shell */}
