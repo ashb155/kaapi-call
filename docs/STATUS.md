@@ -7,7 +7,7 @@ Keep this file short. Replace old facts instead of adding a diary.
 
 ## Working now
 
-Install, 49 tests, type check, build and app start all pass on Node 24.15. Live speech works: Bulbul v4 Flash answered in Kannada, Telugu and Tamil with the app's own voices and no fallback (25 December, 4 calls). Nothing else has been tested live, and nothing has been tested on a real phone. Failures were tested with Sarvam's replies faked locally.
+Install, 49 tests, type check, build and app start all pass on Node 24.15. Live speech works: Bulbul v4 Flash answered in Kannada, Telugu and Tamil with the app's own voices and no fallback (25 December, 4 calls). One real Kannada note also went through the whole app that night: saved in 0.1 s and read in 13.5 s, with the right words and good English and Hindi translations. It was a clean computer voice, not a person speaking. Longer notes, photos, radio and recaps haven't been tested live, and nothing has been tested on a real phone. Failures were tested with Sarvam's replies faked locally.
 
 - Four tabs: Group (opens first), Radar, Radio, Memories
 - Voice notes up to 30 seconds, with text, translation and a Radar card. Each is saved first. If we can't read it, it says so and offers **Try again**.
@@ -62,6 +62,8 @@ All 14 were checked on 25 December. **Fixed** rows were closed by stage 1, apart
 | 32 | Asking for the last part of a recording returns the first part. Dates from the first commit. Task 4 edits this file. | `src/app/api/media/[category]/[filename]/route.ts:23` |
 | 33 | A newer note that was read can replace an older worrying card. Tasks 5 and 8 fix it. Until then, test with made-up notes only. | `src/lib/db.ts` |
 | 34 | On-screen translations outside the family's languages aren't saved, so each phone and each reload pays again. Task 9. | `src/app/api/translate/route.ts` |
+| 35 | The main AI model, `sarvam-105b`, used its whole 1,800-token limit and returned nothing. The backup model wrote the card. This added about 4 seconds and nobody is told. Seen in 1 live note of 1. Task 6, and Task 5 uses the same model. | `src/lib/sarvam.ts:130` |
+| 36 | Radar's reason and opening lines include things nobody said. The live note only said hello and "I'll call this evening", but the card mentioned an afternoon nap and evening tea. It also named the wrong caller, because the clip was filed under Ajji. Task 8. | `src/lib/process-note.ts:24` |
 
 ## Not confirmed
 
@@ -75,6 +77,6 @@ All 14 were checked on 25 December. **Fixed** rows were closed by stage 1, apart
 
 ## Next
 
-**Stage 1** of [the build plan](plans/2026-12-25-build-plan.md) is built, reviewed and merged into the local `build` branch. It isn't live yet. Next: one live note, push `build`, deploy, then the phone checks. After that, stage 2.
+**Stage 1** of [the build plan](plans/2026-12-25-build-plan.md) is built, reviewed and merged into the local `build` branch. The live note worked. It isn't on a live site yet. Next: deploy `build` on Render, then the phone checks. After that, stage 2.
 
-Waiting on Aneesh: a Render account, and permission to push.
+Waiting on Aneesh: a Render account.

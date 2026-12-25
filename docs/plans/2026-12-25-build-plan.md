@@ -213,6 +213,7 @@ The only task touching `src/lib/db.ts` or the existing routes until it merges.
 - `readNote` numbers the sentences and asks for a number. An index out of range becomes null, and the card shows no quote.
 - `readNote` asks Prism (`POST /v2/systemone`, `sarvam-prism`) three yes/no questions: any worry, clearly over, wants or needs a call. Worry at 0.40 or more counts. It is `past` only when "clearly over" is 0.80 or more. "Fine now" never removes the worry. The sentence number comes from `sarvam-105b`.
 - If a worry is found but no sentence is picked, the card still goes to the top, without a quote.
+- `sarvam-105b` can spend its whole token limit thinking and return nothing (gap 35). Test the sentence step with an empty reply.
 
 - [ ] **Step 1:** Write failing tests in `radar.test.ts`:
   - `order is worry, wants_call, follow_up, overdue, good`
@@ -246,6 +247,7 @@ The only task touching `src/lib/db.ts` or the existing routes until it merges.
 - Send the language field that Task 1 proves right, to both v4 and v3.
 - A timeout or network error on the first model tries the backup, just as a bad status does.
 - A 200 with no translated text is an error, not the original text.
+- Stop `sarvam-105b` returning an empty answer (gap 35). Check Sarvam's current docs for the reasoning setting and token limit first. Test: `empty first answer uses the backup model`.
 
 - [ ] **Step 1:** Write failing tests with `fetch` replaced: `short note uses one request`, `31 second error switches to batch and returns the full words`, `batch job fails: throws`, `v4 timeout falls back to v3 and reports bulbul:v3`, `empty translation throws`
 - [ ] **Step 2:** Implement until they pass. Commit: `feat: handle voice notes longer than 30 seconds`
@@ -280,6 +282,7 @@ Starts after 4, 5, 6 and 7 merge. The only task touching `src/lib/db.ts`.
 **Behaviour:**
 - Radar cards come first on the page. The first Call button is visible without scrolling on a 375 × 812 phone (gap 17).
 - A card shows the quote, a listen button, the translation labelled with its language, and where the reason came from.
+- The AI's own reason is no longer shown. Opening lines only use what the note says: no guessed naps, tea or routines (gap 36). If the note gives nothing to ask about, show no opening lines.
 - "Call now" shows only when `callNow` is true, with the emergency number if we have one. Both worry cards say "This app can miss things."
 - After Call: **We spoke**, **No answer**, **Skip**. One tap logs one call. A recap adds to that call and never logs another (gap 27).
 - An empty recap saves no text and no follow-up (gap 7). A failed recap keeps the recording and offers **Try again** (gap 25).
