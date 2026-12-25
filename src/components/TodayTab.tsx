@@ -7,7 +7,7 @@ import { fetchAs, useDraft, type UnsentRecording } from "@/lib/drafts";
 import { downloadReminderIcs, formatReminderWhen } from "@/lib/reminders";
 import { canUse } from "@/lib/features";
 import { eveningFor, formatBoth, isTimeZone } from "@/lib/when";
-import { AfterCall, callsToList, Recaps } from "./AfterCall";
+import { AfterCall, callsToList, Recaps, wordsWaiting } from "./AfterCall";
 import { AskFamilyBar } from "./AskFamilyBar";
 import { BUTTON, daysWords, firstName, QUIET, RadarCard, recapSource, whenWords } from "./RadarCard";
 import type { RadarCard as Card } from "@/lib/radar";
@@ -124,6 +124,7 @@ export function TodayTab({
   function reminderWhen(rem: CallReminder): string {
     const member = memberMap.get(rem.memberId);
     const due = new Date(rem.dueAt);
+    if (Number.isNaN(due.getTime())) return "No date";
     if (member && isTimeZone(member.timezone)) {
       return formatBoth(due, member.timezone, myZone, member.id === meId ? "you" : firstName(member));
     }
@@ -294,7 +295,8 @@ export function TodayTab({
                   <span className="block text-xs font-normal text-[#6E5B4B]">{whenWords(call.calledAt)}</span>
                 </p>
                 <Recaps meId={meId} call={call} onData={onData} />
-                {call.callerId === meId && !call.note && call.recaps.length === 0 && (
+                {call.callerId === meId &&
+                  ((!call.note && call.recaps.length === 0) || wordsWaiting(meId, call)) && (
                   <button type="button" onClick={() => setOpenCallId(call.id)} className={QUIET}>
                     Add what you talked about
                   </button>

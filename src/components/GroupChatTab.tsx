@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { LANGUAGES } from "@/lib/languages";
 import { playAudioUrl, readAudioDuration, speakFallback } from "@/lib/audio";
-import { canSend, fetchAs, useDraft, useGone, whyFailed, type UnsentRecording } from "@/lib/drafts";
+import { canSend, fetchAs, recapForm, useDraft, useGone, whyFailed, type UnsentRecording } from "@/lib/drafts";
 import { translateOnce } from "@/lib/translate-once";
 import type { Session } from "@/lib/session";
 import type {
@@ -154,12 +154,10 @@ export function GroupChatTab({
     setError(null);
     rec.clear();
     try {
-      const fd = new FormData();
-      if (recording) fd.append("file", recording.audioBlob, recording.filename);
-      fd.append("memberId", from.id);
-      if (recording?.recap) {
-        if (recording.text) fd.append("text", recording.text);
-      } else {
+      const fd = recording?.recap ? recapForm(recording) : new FormData();
+      if (!recording?.recap) {
+        if (recording) fd.append("file", recording.audioBlob, recording.filename);
+        fd.append("memberId", from.id);
         fd.append("demoText", recording ? (recording.text ?? "") : cleanText);
         fd.append("language", recording ? "unknown" : from.preferredLang);
         const durationSec = recording && (recording.durationSec || (await readAudioDuration(recording.audioBlob)));

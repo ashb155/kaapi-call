@@ -332,6 +332,7 @@ export function KaapiCallApp() {
     return onlyWhile(meId, () => loadedFor.current, fn);
   }
   const say = mine(showToast);
+  const savedRecaps = new Set<string | undefined>(callLogs.flatMap((c) => c.recaps.map((r) => r.id)));
 
   const show = mine((d: FamilyData & { memories?: MemoryItem[] }) => {
     if (Array.isArray(d.members)) setMembers(d.members);
@@ -626,7 +627,8 @@ export function KaapiCallApp() {
         {/* Scrollable Content */}
         <div
           className={`no-scrollbar flex-1 px-4 pt-3 ${
-            shownTab === "group" ? "flex flex-col overflow-hidden" : "overflow-y-auto"
+            // On a phone the whole page scrolls. A second scrolling box here would stop Call from staying in reach.
+            shownTab === "group" ? "flex flex-col overflow-hidden" : "overflow-x-clip md:overflow-y-auto"
           }`}
         >
           <div className="mb-3 flex shrink-0 items-center justify-between px-0.5 text-[11px] font-medium text-[#6E5B4B]">
@@ -691,7 +693,8 @@ export function KaapiCallApp() {
                   notes={notes}
                   displayLang={displayLang}
                   seniorMode={seniorMode}
-                  unsent={unsent}
+                  // A recap can be saved although its answer was lost. Once it shows up there is nothing to send.
+                  unsent={unsent.filter((r) => !savedRecaps.has(r.sendId))}
                   onNotSent={keepUnsent}
                   onSentAgain={(recording) => setUnsent((list) => list.filter((r) => r !== recording))}
                   onMessageCreated={mine((updatedNotes, _oldCards, msg) => {

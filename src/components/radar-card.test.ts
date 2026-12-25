@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { saveDraft, sendId } from "@/lib/drafts";
 import type { RadarCard as Card } from "@/lib/radar";
-import type { CallReminder, FamilyMember, SupportedLang, VoiceNote } from "@/lib/types";
+import type { CallLogEntry, CallReminder, FamilyMember, SupportedLang, VoiceNote } from "@/lib/types";
+import { AfterCall, wordsWaiting } from "./AfterCall";
 import { RadarCard, recapSource } from "./RadarCard";
 
 const KANNADA = "ನನಗೆ ಎದೆ ನೋವು ಇದೆ.";
@@ -140,4 +142,18 @@ test("a follow-up says whose recap it is from", () => {
   assert.equal(recapSource({ ...reminder, callerId: "" }, "asha", family), "from a call recap");
   assert.equal(recapSource(reminder, "asha", []), "from a call recap");
   assert.equal(recapSource({ ...reminder, source: "manual" }, "asha", family), undefined);
+});
+
+test("words left in the form are shown again when it opens, also after the first ones turned out to be saved", () => {
+  const recap = { id: sendId("me", "recap:c", "Hello.", null), text: "Hello.", createdAt: "", triedAt: "", status: "ready" as const };
+  const open = (recaps: CallLogEntry["recaps"]) => {
+    const call: CallLogEntry = { id: "c", memberId: "ajji", callerId: "me", outcome: "spoke", calledAt: "2026-12-25T10:00:00.000Z", recaps };
+    const html = renderToStaticMarkup(createElement(AfterCall, { meId: "me", call, member: member(), onData: none, onClose: none, onNotSent: none }));
+    return { form: html.includes("<textarea"), waiting: wordsWaiting("me", call) };
+  };
+  saveDraft("me", "recap:c", "Hello.");
+  assert.deepEqual(open([]), { form: true, waiting: true });
+  assert.deepEqual(open([recap]), { form: false, waiting: false });
+  saveDraft("me", "recap:c", "Hello. And more.");
+  assert.deepEqual(open([recap]), { form: true, waiting: true });
 });

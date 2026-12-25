@@ -25,6 +25,10 @@ export const BUTTON =
   "inline-flex min-h-11 min-w-0 max-w-full items-center justify-center gap-2 rounded-xl px-3 py-1.5 text-center text-sm font-semibold wrap-anywhere disabled:opacity-60 [&>svg]:shrink-0";
 export const QUIET = `${BUTTON} border border-[#CDBBA2] bg-[#FAF5EC] text-[#4E3F33]`;
 
+// However long the card right under the heading is, Call waits just above the tab bar until you scroll down
+// to it. From md up the tab bar is outside the part that scrolls.
+const IN_REACH = "in-[h2+article]:sticky bottom-[4.25rem] z-10 bg-[#FFFBF4] pb-2 md:bottom-0";
+
 /** In this phone's own time zone. */
 export const whenWords = (iso: string) =>
   new Date(iso).toLocaleString("en-GB", {
@@ -344,6 +348,9 @@ export function RadarCard({
         </span>
       </div>
 
+      {/* Up here and not by the button, so it is seen before calling however long the card is */}
+      {waiting && <p className={`font-semibold text-[#8A3416] ${small}`}>{waiting}</p>}
+
       {card.noteId ? (
         <NoteWords reason={{ ...card, noteId: card.noteId }} note={noteWith(card.noteId)} {...wordsProps} />
       ) : (
@@ -355,18 +362,7 @@ export function RadarCard({
         </p>
       )}
 
-      {card.group === "worry" && (
-        <p className="text-xs text-[#4E3F33]">
-          {emergency?.emergency && (
-            <strong className="block text-sm text-[#8A3416]">
-              {emergency.name}&apos;s emergency number: {emergency.emergency}
-            </strong>
-          )}
-          This app can miss things.
-        </p>
-      )}
-
-      {waiting && <p className={`font-semibold text-[#8A3416] ${small}`}>{waiting}</p>}
+      {card.group === "worry" && <p className="text-xs text-[#4E3F33]">This app can miss things.</p>}
 
       {missedAt && (
         <p className="flex items-center gap-1.5 text-xs font-semibold text-[#6B4212]">
@@ -375,40 +371,47 @@ export function RadarCard({
         </p>
       )}
 
-      {isSample ? (
-        <button
-          type="button"
-          onClick={() => {
-            setSampleNotice(true);
-            setAsking(true);
-          }}
-          className={callButton}
-        >
-          {callLabel}
-        </button>
-      ) : number ? (
-        <a href={`tel:${number}`} onClick={() => setAsking(true)} className={callButton}>
-          {callLabel}
-        </a>
-      ) : (
-        <div className="space-y-2 rounded-2xl bg-[#FAF5EC] p-3">
-          <p className="text-sm text-[#4E3F33]">
-            {member.phone
-              ? `${name}'s number isn't complete. Edit it to start with + and the country code.`
-              : `There is no phone number for ${name} yet.`}
+      <div className={`${IN_REACH} space-y-2`}>
+        {emergency?.emergency && (
+          <p className="text-sm font-bold text-[#8A3416]">
+            {emergency.name}&apos;s emergency number: {emergency.emergency}
           </p>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={onEditFamily} className={`${BUTTON} flex-1 bg-[#2F6B55] text-white`}>
-              {member.phone ? "Edit number" : "Add number"}
-            </button>
-            {!asking && (
-              <button type="button" onClick={() => setAsking(true)} className={`${QUIET} flex-1`}>
-                I called already
+        )}
+        {isSample ? (
+          <button
+            type="button"
+            onClick={() => {
+              setSampleNotice(true);
+              setAsking(true);
+            }}
+            className={callButton}
+          >
+            {callLabel}
+          </button>
+        ) : number ? (
+          <a href={`tel:${number}`} onClick={() => setAsking(true)} className={callButton}>
+            {callLabel}
+          </a>
+        ) : (
+          <div className="space-y-2 rounded-2xl bg-[#FAF5EC] p-3">
+            <p className="text-sm text-[#4E3F33]">
+              {member.phone
+                ? `${name}'s number isn't complete. Edit it to start with + and the country code.`
+                : `There is no phone number for ${name} yet.`}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={onEditFamily} className={`${BUTTON} flex-1 bg-[#2F6B55] text-white`}>
+                {member.phone ? "Edit number" : "Add number"}
               </button>
-            )}
+              {!asking && (
+                <button type="button" onClick={() => setAsking(true)} className={`${QUIET} flex-1`}>
+                  I called already
+                </button>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
       {sampleNotice && (
         <p role="status" className="text-sm text-[#4E3F33]">
           This is a sample person, so nothing is dialled. In your own family, this opens your phone.

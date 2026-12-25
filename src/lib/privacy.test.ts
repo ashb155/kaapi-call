@@ -140,6 +140,7 @@ test("family B gets 404 for family A's note, retry, delete, member, reminder, ph
     ["recap of", call("api/calls/recap", { ...asB, form: { memberId: ajji, text: "x" } })],
     ["recap on their call", call("api/calls/recap", { ...asB, form: { memberId: theirs, callId, file: recording() } })],
     ["recap retry", call("api/calls/recap/[id]/retry", { ...asB, method: "POST", params: { id: recap.id } })],
+    ["recap dismiss", call("api/calls/recap/[id]/dismiss", { ...asB, method: "POST", params: { id: recap.id } })],
     ["recap audio", getMedia(recap.audioUrl, b.cookie)],
     ["voice of", call("api/tts", { ...asB, json: { text: "x", memberId: ajji } })],
     ["link for", call("api/links", { ...asB, json: { memberId: ajji } })],
@@ -432,6 +433,7 @@ test("an elder can't read state, delete a note or add a member", async () => {
     ["call", call("api/calls", { cookie, json: { memberId: ajji, outcome: "spoke" } })],
     ["undo", call("api/calls/[id]", { cookie, method: "DELETE", params: { id: callId } })],
     ["recap", call("api/calls/recap", { cookie, form: { memberId: ajji, text: "x" } })],
+    ["recap dismiss", call("api/calls/recap/[id]/dismiss", { cookie, method: "POST", params: { id: recap.id } })],
     ["recap retry", call("api/calls/recap/[id]/retry", { cookie, method: "POST", params: { id: recap.id } })],
   ] as const) {
     assert.equal((await answer).status, 403, what);

@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { before, beforeEach, mock, test } from "node:test";
 import { callsToList } from "../components/AfterCall";
 import { call } from "./call-route.fixture";
+import { recapForm } from "./drafts";
 import type { RadarCard } from "./radar";
 
 // Calls, recaps, follow-ups and Radar, used through the routes as a phone would. Sarvam is never called.
@@ -594,4 +595,61 @@ test("an extreme date is refused, and one already saved can't stop the server", 
     const due = Date.parse((await f.state()).reminders[0].dueAt);
     assert.ok(due > Date.now() && due <= Date.now() + 2 * DAY, new Date(due).toISOString());
   }
+});
+
+test("a recap kept in Group is saved once, however often it is sent", async () => {
+  const f = await family();
+  const { callId } = await f.spoke();
+  const kept = { memberId: f.ajji, sendId: "cd".repeat(16), text: "Hello.", audioBlob: recording(), filename: "recap.webm" };
+  const send = (more: object = {}) =>
+    f.recap(Object.fromEntries(recapForm({ ...kept, ...more }).entries()) as Record<string, string | Blob>);
+  assert.equal((await send({ callId })).status, 200); // from the form, and the answer was lost
+  assert.equal((await send()).recap.id, kept.sendId); // from Group
+  assert.equal((await send({ text: undefined })).recap.id, kept.sendId);
+  const { recaps, note } = (await f.state()).callLogs[0];
+  assert.deepEqual([recaps.length, note], [1, "Hello.\nShe sounded fine."]);
+});
+
+test("a recap with no words in it can be dismissed, and keeps its recording", async () => {
+  const f = await family();
+  const { callId } = await f.spoke();
+  stt = () => Response.json({ transcript: " ", language_code: null });
+  await f.recap({ callId, file: recording() });
+  sql("UPDATE call_logs SET called_at = ? WHERE id = ?", ago(9 * DAY), callId);
+  for (let i = 0; i < 6; i++) db.logCall(f.familyId, f.me, f.ajji, "spoke");
+  const old = async () => callsToList((await f.state()).callLogs).find((c) => c.id === callId);
+  const [recap] = (await old())!.recaps;
+  assert.equal(recap.failReason, "no_speech");
+  const dismiss = (id: string) => post("api/calls/recap/[id]/dismiss", f.cookie, { method: "POST", params: { id } });
+  const sent = await dismiss(recap.id);
+  assert.equal(sent.status, 200);
+  assert.equal(await old(), undefined);
+  const saved = sent.callLogs.find((c: { id: string }) => c.id === callId);
+  assert.deepEqual([saved.recaps[0].status, saved.recaps[0].audioUrl], ["ready", recap.audioUrl]);
+  assert.equal((await dismiss("nothing")).status, 404);
+
+  // One that may still be read can't be dismissed by mistake
+  stt = () => new Response("down", { status: 503 });
+  const newest = (await f.state()).callLogs[0].id;
+  await f.recap({ callId: newest, file: recording() });
+  const [failed] = (await f.state()).callLogs[0].recaps;
+  assert.equal((await dismiss(failed.id)).status, 200);
+  assert.equal((await f.state()).callLogs[0].recaps[0].status, "failed");
+});
+
+test("one bad reminder never stops the page loading", async () => {
+  const f = await family();
+  const { reminder } = await post("api/reminders", f.cookie, { json: { memberId: f.ajji, title: "Ring her" } });
+  const latest = new Date(8.64e15).toISOString();
+  for (const due of [latest, new Date(-8.64e15).toISOString(), "+275760-09-12T23:59:00.000Z", "-271821-04-21T00:00:00.000Z", "0000-01-01T00:00:00.000Z", "soon", ""]) {
+    for (const recurrence of ["once", "daily", "weekly", "hourly"]) {
+      for (const zone of ["Asia/Kolkata", "America/Los_Angeles", ""]) {
+        sql("UPDATE call_reminders SET due_at = ?, recurrence = ? WHERE id = ?", due, recurrence, reminder.id);
+        sql("UPDATE members SET timezone = ? WHERE id = ?", zone, f.ajji);
+        assert.equal((await call("api/state", { cookie: f.cookie })).status, 200, `${due} ${recurrence} ${zone}`);
+      }
+    }
+  }
+  sql("UPDATE call_reminders SET due_at = ?, recurrence = 'daily'", latest);
+  assert.equal((await f.card()).followUpId, null); // it isn't due yet
 });

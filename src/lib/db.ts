@@ -556,7 +556,8 @@ export function getMembers(familyId: string): FamilyMember[] {
 /** When a reminder was last due. One that repeats comes round again even if nobody ticked it off. */
 function lastDue(reminder: CallReminder, now: Date, timeZone?: string): string {
   const due = new Date(reminder.dueAt);
-  if (reminder.recurrence === "once" || Number.isNaN(due.getTime())) return reminder.dueAt;
+  // Not due yet, or no date at all. The day after the last date there is doesn't exist, so don't ask for it.
+  if (reminder.recurrence === "once" || !(due <= now)) return reminder.dueAt;
   return repeatsAround(due, reminder.recurrence === "daily" ? 1 : 7, now, timeZone)[0].toISOString();
 }
 
@@ -758,7 +759,8 @@ export function getFullState(familyId: string, me?: string): {
   const myZone = members.find((m) => m.id === me)?.timezone;
   const pendingRemindersToday = reminders.filter((r) => {
     const due = new Date(r.dueAt);
-    return r.status === "pending" && (due <= now || (isTimeZone(myZone) && isSameLocalDay(due, now, myZone)));
+    if (r.status !== "pending" || Number.isNaN(due.getTime())) return false;
+    return due <= now || (isTimeZone(myZone) && isSameLocalDay(due, now, myZone));
   }).length;
 
   const stats: BackendStats = {
@@ -1137,6 +1139,17 @@ export function restartRecap(familyId: string, id: string): boolean {
   if (Number(res.changes) === 0) return false;
   emitLiveUpdate(familyId, "calls");
   return true;
+}
+
+/** Stops asking about a recap in which no words were heard. Only those: any other may still be read. */
+export function dismissRecap(familyId: string, id: string): void {
+  const res = getDb()
+    .prepare(
+      `UPDATE recaps SET status = 'ready', fail_reason = NULL
+       WHERE family_id = ? AND id = ? AND status = 'failed' AND fail_reason = 'no_speech'`
+    )
+    .run(familyId, id);
+  if (Number(res.changes) > 0) emitLiveUpdate(familyId, "calls");
 }
 
 export function saveEpisodeRecord(familyId: string, episode: WeeklyEpisode): void {

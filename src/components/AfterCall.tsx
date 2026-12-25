@@ -2,7 +2,21 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Mic, Square } from "lucide-react";
-import { fetchAs, holdAudio, oneAtATime, sendId, sentOk, useDraft, useGone, type UnsentRecording } from "@/lib/drafts";
+import {
+  draftOf,
+  fetchAs,
+  handOver,
+  holdAudio,
+  lastSent,
+  leftToSend,
+  oneAtATime,
+  recapForm,
+  sendId,
+  sentOk,
+  useDraft,
+  useGone,
+  type UnsentRecording,
+} from "@/lib/drafts";
 import type { CallLogEntry, CallRecap, CallReminder, FamilyMember } from "@/lib/types";
 import { BUTTON, firstName, Listen, QUIET } from "./RadarCard";
 
@@ -17,8 +31,24 @@ const FAILED: Record<NonNullable<CallRecap["failReason"]>, string> = {
 export const callsToList = (calls: CallLogEntry[]) =>
   calls.filter(
     (c, i) =>
-      i < 5 || c.recaps.some((r) => r.status !== "ready" || Date.now() - Date.parse(r.triedAt) < 3600_000)
+      i < 5 ||
+      c.recaps.some((r) => r.status !== "ready" || (r.text && Date.now() - Date.parse(r.triedAt) < 3600_000))
   );
+
+const fieldFor = (callId: string) => `recap:${callId}`;
+
+/** Was the last recap I sent about this call saved after all? */
+const turnedUp = (meId: string, call: CallLogEntry) => {
+  const sent = lastSent(meId, fieldFor(call.id));
+  return Boolean(sent && call.recaps.some((r) => r.id === sent.id));
+};
+
+/** Did I leave words in the form that aren't saved? */
+export function wordsWaiting(meId: string, call: CallLogEntry): boolean {
+  const text = draftOf(meId, fieldFor(call.id)).trim();
+  if (!turnedUp(meId, call)) return text !== "";
+  return leftToSend(lastSent(meId, fieldFor(call.id))!, { text, audio: null }).text !== "";
+}
 
 /** What was said about one call, and how reading it went. */
 export function Recaps({
@@ -31,10 +61,10 @@ export function Recaps({
   onData: (data: Partial<{ callLogs: CallLogEntry[]; reminders: CallReminder[] }>) => void;
 }) {
   const [error, setError] = useState<string | null>(null);
-  async function retry(id: string) {
+  async function change(id: string, how: "retry" | "dismiss") {
     setError(null);
     try {
-      const res = await fetchAs(meId, `/api/calls/recap/${id}/retry`, { method: "POST" });
+      const res = await fetchAs(meId, `/api/calls/recap/${id}/${how}`, { method: "POST" });
       const data = await res.json();
       if (!res.ok) throw new Error();
       onData(data);
@@ -52,9 +82,14 @@ export function Recaps({
           {recap.status === "processing" && <p className="text-sm text-[#4E3F33]">Saved. Reading it now.</p>}
           {recap.status === "failed" && (
             <>
-              <button type="button" onClick={() => retry(recap.id)} className={`${BUTTON} bg-[#9F3E1E] text-white`}>
+              <button type="button" onClick={() => change(recap.id, "retry")} className={`${BUTTON} bg-[#9F3E1E] text-white`}>
                 Try again
               </button>
+              {recap.failReason === "no_speech" && (
+                <button type="button" onClick={() => change(recap.id, "dismiss")} className={QUIET}>
+                  Dismiss
+                </button>
+              )}
               <p className="basis-full text-sm text-[#8A3416]">{FAILED[recap.failReason ?? "service"]}</p>
             </>
           )}
@@ -80,23 +115,30 @@ interface AfterCallProps {
 
 /** Shown once a call is logged, apart from the card, because the card may have gone by then. */
 export function AfterCall({ meId, call, member, onData, onClose, onNotSent }: AfterCallProps) {
-  const field = `recap:${call.id}`;
+  const field = fieldFor(call.id);
   const [text, setText] = useDraft(meId, field);
   const [recording, setRecording] = useState(false);
   const [busy, setBusy] = useState(false);
   const [unsent, setUnsent] = useState<Blob | null>(null);
+  const audio = useRef<Blob | null>(null); // the same, for answers that arrive late
   const [error, setError] = useState<string | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const panel = useRef<HTMLElement | null>(null);
   const [guard] = useState(oneAtATime);
-  const sentId = useRef<string | null>(null);
   const gone = useGone();
   const name = firstName(member);
 
-  // Leaving with a recording that wasn't sent: it goes to the list in Group, still marked as mine
+  const words = () => draftOf(meId, field).trim(); // as they are now, not when something was sent
+  function setAudio(now: Blob | null) {
+    audio.current = now;
+    setUnsent(now);
+  }
+
+  // A recording that wasn't sent goes to the list in Group, still marked as mine: the one here on leaving,
+  // or the last one when another is made
   const keep = useRef<(audio: Blob) => void>(() => {});
   keep.current = (audioBlob) => {
-    if (audioBlob.size === 0) return;
+    const { text: along, sendId: id } = handOver(lastSent(meId, field), audioBlob, words(), !gone.current);
     onNotSent({
       meId,
       memberId: call.memberId,
@@ -104,11 +146,11 @@ export function AfterCall({ meId, call, member, onData, onClose, onNotSent }: Af
       filename: "recap.webm",
       sourceLabel: "mic",
       durationSec: 0,
-      text: text.trim(),
+      text: along,
       recap: true,
-      sendId: sendId(meId, field, text.trim(), audioBlob),
+      sendId: id,
     });
-    setText("");
+    if (along) setText("");
   };
   const [hold] = useState(() => holdAudio<Blob>((audio) => keep.current(audio)));
   useEffect(() => {
@@ -121,15 +163,24 @@ export function AfterCall({ meId, call, member, onData, onClose, onNotSent }: Af
     };
   }, [hold]);
 
-  // The answer to Save can be lost after the recap was saved. Once it shows up, there is nothing left to send.
-  const arrived = call.recaps.some((r) => r.id === sentId.current);
-  useEffect(() => {
-    if (!arrived) return;
-    hold.sent(true);
+  /** What was sent last is saved. Lets go of that and nothing else: anything newer stays here to be sent. */
+  function saved() {
+    const sent = lastSent(meId, field);
+    if (!sent) return;
+    const left = leftToSend(sent, { text: words(), audio: audio.current });
     sentOk(meId, field);
-    setUnsent(null);
+    if (!left.text) setText("");
+    if (!left.audio) {
+      hold.sent(true);
+      setAudio(null);
+    }
     setError(null);
-    setText("");
+  }
+
+  // The answer to Save can be lost after the recap was saved. Then the recap turns up by itself.
+  const arrived = turnedUp(meId, call);
+  useEffect(() => {
+    if (arrived) saved();
   }, [arrived]);
 
   async function record() {
@@ -151,12 +202,12 @@ export function AfterCall({ meId, call, member, onData, onClose, onNotSent }: Af
       };
       rec.onstop = () => {
         stream.getTracks().forEach((track) => track.stop());
-        const audio = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
-        hold.put(audio);
+        const made = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+        if (made.size > 0) hold.put(made); // one that is here already goes to Group
         if (gone.current) return;
         setRecording(false);
-        if (audio.size === 0) return setError("Nothing was recorded. Please try again.");
-        setUnsent(audio); // sent with Save, so words can still be typed beside it
+        if (made.size === 0) return setError("Nothing was recorded. Please try again.");
+        setAudio(made); // sent with Save, so words can still be typed beside it
       };
       recorder.current = rec;
       rec.start();
@@ -167,33 +218,47 @@ export function AfterCall({ meId, call, member, onData, onClose, onNotSent }: Af
   }
 
   const save = () => guard(async () => {
-    if (!text.trim() && !unsent) return setError("Record or type what you talked about first.");
+    const nothing = () => !words() && !audio.current;
+    if (nothing()) return setError("Record or type what you talked about first.");
     setBusy(true);
     setError(null);
     hold.sending();
-    let saved = false;
     try {
-      const form = new FormData();
-      form.append("memberId", call.memberId);
-      form.append("callId", call.id);
-      sentId.current = sendId(meId, field, text.trim(), unsent);
-      form.append("id", sentId.current);
-      if (text.trim()) form.append("text", text.trim());
-      if (unsent) form.append("file", unsent, "recap.webm");
+      const before = lastSent(meId, field);
+      if (before && (before.text !== words() || before.audio !== audio.current)) {
+        // The last answer was lost, and something changed since. If that one was saved, sending all of this
+        // would save part of it twice, so find out first.
+        const res = await fetchAs(meId, "/api/state");
+        const { callLogs, reminders }: { callLogs: CallLogEntry[]; reminders: CallReminder[] } = await res.json();
+        if (!res.ok) throw new Error();
+        if (callLogs.some((c) => turnedUp(meId, c))) saved();
+        else sentOk(meId, field); // it never arrived, so there is nothing to wait for
+        onData({ callLogs, reminders });
+        if (nothing()) return;
+        hold.sending();
+      }
+      const now = { text: words(), audioBlob: audio.current };
+      const form = recapForm({
+        ...now,
+        memberId: call.memberId,
+        callId: call.id,
+        filename: "recap.webm",
+        sendId: sendId(meId, field, now.text, now.audioBlob),
+      });
       const res = await fetchAs(meId, "/api/calls/recap", { method: "POST", body: form });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
-      saved = true;
-      sentOk(meId, field);
-      setText("");
-      setUnsent(null);
+      saved();
       onData(data);
     } catch {
-      setError(
-        unsent ? "Not saved yet. Your recording is still here. Please try again." : "Not saved yet. Please try again."
-      );
+      // Nothing is waiting if it turned up in the meantime
+      if (lastSent(meId, field)) {
+        setError(
+          audio.current ? "Not saved yet. Your recording is still here. Please try again." : "Not saved yet. Please try again."
+        );
+      }
     } finally {
-      hold.sent(saved);
+      hold.sent(false); // saved() has let go of what was saved
       setBusy(false);
     }
   });
@@ -215,6 +280,8 @@ export function AfterCall({ meId, call, member, onData, onClose, onNotSent }: Af
 
   const spoke = call.outcome === "spoke";
   const hasRecap = call.recaps.length > 0;
+  // Also with a recap saved, while there is something here that isn't part of it
+  const showForm = spoke && (!hasRecap || recording || unsent !== null || wordsWaiting(meId, call));
   return (
     <section
       ref={panel}
@@ -235,8 +302,11 @@ export function AfterCall({ meId, call, member, onData, onClose, onNotSent }: Af
 
       {hasRecap && <Recaps meId={meId} call={call} onData={onData} />}
 
-      {spoke && !hasRecap && (
+      {showForm && (
         <>
+          {hasRecap && (
+            <p className="text-sm font-semibold text-[#225241]">That one is saved. This is a new one, not saved yet.</p>
+          )}
           <label className="block text-sm text-[#4E3F33]">
             What did you talk about?
             <textarea
@@ -261,13 +331,13 @@ export function AfterCall({ meId, call, member, onData, onClose, onNotSent }: Af
           {unsent && !recording && !error && <p className="text-sm font-semibold text-[#225241]">Recording ready. Tap Save.</p>}
         </>
       )}
-      {error && !hasRecap && (
+      {error && (
         <p role="alert" className="text-sm font-semibold text-[#8A3416]">
           {error}
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        {spoke && !hasRecap && (
+        {showForm && (
           <button
             type="button"
             onClick={save}
@@ -277,8 +347,8 @@ export function AfterCall({ meId, call, member, onData, onClose, onNotSent }: Af
             {busy ? "Saving..." : error && unsent ? "Try again" : "Save"}
           </button>
         )}
-        <button type="button" onClick={onClose} disabled={busy || recording} className={`${QUIET} flex-1`}>
-          {spoke && !hasRecap ? "Not now" : "Close"}
+        <button type="button" onClick={onClose} disabled={busy} className={`${QUIET} flex-1`}>
+          {showForm ? "Not now" : "Close"}
         </button>
       </div>
     </section>
