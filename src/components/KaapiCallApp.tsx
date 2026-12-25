@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Accessibility, Database, Images, Loader2, PhoneCall, Radio } from "lucide-react";
+import { Accessibility, Database, Images, Loader2, PhoneCall, Radio, Users } from "lucide-react";
 import {
   SEED_EPISODE,
   SEED_FAMILY,
@@ -24,15 +24,17 @@ import { TodayTab } from "./TodayTab";
 import { RadioTab } from "./RadioTab";
 import { MemoriesTab } from "./MemoriesTab";
 import { VoiceDropSheet } from "./VoiceDropSheet";
+import { FamilySheet } from "./FamilySheet";
 
 type TabKey = "today" | "radio" | "memories";
 
-export function GharFmApp() {
+export function KaapiCallApp() {
   const [tab, setTab] = useState<TabKey>("today");
   const [displayLang, setDisplayLang] = useState<SupportedLang>("en-IN");
   const [seniorMode, setSeniorMode] = useState(false);
   const [appMode, setAppMode] = useState<"live" | "demo">("demo");
   const [dropOpen, setDropOpen] = useState(false);
+  const [familyOpen, setFamilyOpen] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [family, setFamily] = useState<FamilyProfile | null>(null);
@@ -83,7 +85,7 @@ export function GharFmApp() {
     setNudges(updatedNudges);
     setTab("today");
     hydrateFromBackend();
-    showToast("Saved to SQLite & Call Radar updated live!");
+    showToast("Saved & Call Radar updated live!");
   }
 
   async function handleToggleCalled(memberId: string, nudgeId: string, called: boolean) {
@@ -104,6 +106,33 @@ export function GharFmApp() {
     }
   }
 
+  async function handleDeleteNote(noteId: string) {
+    try {
+      const res = await fetch(`/api/voice-note/${noteId}`, { method: "DELETE" });
+      if (!res.ok) return;
+      const d = await res.json();
+      if (Array.isArray(d.notes)) setNotes(d.notes);
+      if (Array.isArray(d.nudges)) setNudges(d.nudges);
+      if (d.stats) setStats(d.stats);
+      showToast("Voice note removed");
+    } catch {
+      showToast("Could not delete voice note");
+    }
+  }
+
+  async function handleDeleteMemory(memoryId: string) {
+    try {
+      const res = await fetch(`/api/memory/${memoryId}`, { method: "DELETE" });
+      if (!res.ok) return;
+      const d = await res.json();
+      if (Array.isArray(d.memories)) setMemories(d.memories);
+      if (d.stats) setStats(d.stats);
+      showToast("Memory removed");
+    } catch {
+      showToast("Could not delete memory");
+    }
+  }
+
   return (
     <div className="min-h-[100dvh] md:flex md:items-center md:justify-center md:gap-10 md:px-6 md:py-6">
       {/* Desktop Studio Sidebar */}
@@ -115,7 +144,10 @@ export function GharFmApp() {
           <h1 className="mt-3 font-display text-5xl font-semibold leading-[1.05] text-[#231A14]">
             Kaapi &amp; Call
           </h1>
-          <p className="mt-3 text-sm leading-relaxed text-[#6E5B4B]">
+          <p className="mt-2 text-xs font-semibold text-[#2F6B55]">
+            {family?.name || "Our Family Circle"} · {members.length} members
+          </p>
+          <p className="mt-2 text-sm leading-relaxed text-[#6E5B4B]">
             Real SQLite backend + saved media storage. Drop messy voice notes in{" "}
             <strong className="text-[#231A14]">Hindi, Kannada or Hinglish</strong> — get{" "}
             <strong className="text-[#231A14]">live Call Radar nudges</strong>, a cozy{" "}
@@ -187,8 +219,8 @@ export function GharFmApp() {
         {/* Top Bar */}
         <header className="sticky top-0 z-20 border-b border-[#E8DCCA] bg-[#FAF5EC]/92 px-4 pb-3 pt-4 backdrop-blur-md">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#C2522D] text-white shadow-sm">
+            <div className="flex items-center gap-2">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#C2522D] text-white shadow-sm">
                 <Radio className="h-4.5 w-4.5" />
               </div>
               <div>
@@ -230,6 +262,16 @@ export function GharFmApp() {
 
               <button
                 type="button"
+                onClick={() => setFamilyOpen(true)}
+                title="Manage family circle"
+                aria-label="Manage family circle"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[#E8DCCA] bg-[#FFFBF4] text-[#6E5B4B] hover:border-[#2F6B55] hover:text-[#2F6B55]"
+              >
+                <Users className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setSeniorMode((s) => !s)}
                 title="Toggle larger elder-friendly Senior Mode"
                 aria-label="Toggle Senior Mode"
@@ -264,6 +306,7 @@ export function GharFmApp() {
                   onOpenDrop={() => setDropOpen(true)}
                   onJumpToRadio={() => setTab("radio")}
                   onToggleCalled={handleToggleCalled}
+                  onDeleteNote={handleDeleteNote}
                 />
               )}
 
@@ -299,6 +342,7 @@ export function GharFmApp() {
                     hydrateFromBackend();
                     showToast(msg);
                   }}
+                  onDeleteMemory={handleDeleteMemory}
                 />
               )}
             </>
@@ -349,13 +393,28 @@ export function GharFmApp() {
         </nav>
       </main>
 
-      {/* Drop Voice Note Sheet */}
+      {/* Modals / Sheets */}
       <VoiceDropSheet
         open={dropOpen}
         onClose={() => setDropOpen(false)}
         members={members}
         appMode={appMode}
         onCreated={handleVoiceNoteCreated}
+      />
+      <FamilySheet
+        open={familyOpen}
+        onClose={() => setFamilyOpen(false)}
+        family={family}
+        members={members}
+        onFamilyRenamed={(f) => {
+          setFamily(f);
+          showToast(`Renamed circle to "${f.name}"`);
+        }}
+        onMembersChanged={(updated, msg) => {
+          setMembers(updated);
+          hydrateFromBackend();
+          showToast(msg);
+        }}
       />
     </div>
   );

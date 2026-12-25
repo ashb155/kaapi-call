@@ -11,6 +11,7 @@ import {
   Volume2,
   X,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 import { LANGUAGES } from "@/lib/languages";
 import { playAudioUrl, playBase64Audio, speakFallback } from "@/lib/audio";
@@ -24,6 +25,7 @@ interface MemoriesTabProps {
   seniorMode: boolean;
   appMode: "live" | "demo";
   onMemoriesUpdated: (memories: MemoryItem[], toastMsg: string) => void;
+  onDeleteMemory: (memoryId: string) => void;
 }
 
 export function MemoriesTab({
@@ -33,11 +35,13 @@ export function MemoriesTab({
   seniorMode,
   appMode,
   onMemoriesUpdated,
+  onDeleteMemory,
 }: MemoriesTabProps) {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [recordingMemoryId, setRecordingMemoryId] = useState<string | null>(null);
   const [savingStoryId, setSavingStoryId] = useState<string | null>(null);
+  const [confirmMemId, setConfirmMemId] = useState<string | null>(null);
 
   // Upload photo form state
   const [title, setTitle] = useState("");
@@ -245,17 +249,40 @@ export function MemoriesTab({
                       {member?.name.split(" ")[0] || "Family"}
                     </p>
                   </div>
-                  {mem.docAiStatus === "parsed" || mem.docAiStatus === "demo" ? (
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#D99429]/15 px-2 py-0.5 text-[10px] font-semibold text-[#8A5A10]">
-                      <FileText className="h-3 w-3" />
-                      Vision OCR
-                    </span>
-                  ) : (
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#E8DCCA]/70 px-2 py-0.5 text-[10px] font-medium text-[#6E5B4B]">
-                      <Camera className="h-3 w-3" />
-                      Photo
-                    </span>
-                  )}
+                  <div className="flex shrink-0 items-center gap-1">
+                    {mem.docAiStatus === "parsed" || mem.docAiStatus === "demo" ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#D99429]/15 px-2 py-0.5 text-[10px] font-semibold text-[#8A5A10]">
+                        <FileText className="h-3 w-3" />
+                        Vision OCR
+                      </span>
+                    ) : (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#E8DCCA]/70 px-2 py-0.5 text-[10px] font-medium text-[#6E5B4B]">
+                        <Camera className="h-3 w-3" />
+                        Photo
+                      </span>
+                    )}
+                    {confirmMemId === mem.id ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmMemId(null);
+                          onDeleteMemory(mem.id);
+                        }}
+                        className="rounded-lg bg-[#C2522D] px-1.5 py-0.5 text-[9px] font-bold text-white"
+                      >
+                        Delete?
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmMemId(mem.id)}
+                        aria-label="Delete memory"
+                        className="rounded-lg p-1 text-[#A99582] hover:bg-[#C2522D]/10 hover:text-[#C2522D]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* OCR text read from card/letter */}

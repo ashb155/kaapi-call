@@ -1,5 +1,5 @@
-import { GharFmApp } from "@/components/GharFmApp";
+import { KaapiCallApp } from "@/components/KaapiCallApp";
 
 export default function HomePage() {
-  return <GharFmApp />;
+  return <KaapiCallApp />;
 }

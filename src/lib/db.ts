@@ -707,6 +707,128 @@ export function attachMemoryStoryRecord(
   };
 }
 
+export function updateFamilyName(name: string): FamilyProfile {
+  const db = getDb();
+  const clean = name.trim().slice(0, 60) || "Our Family Circle";
+  db.prepare("UPDATE families SET name = ? WHERE id = ?").run(clean, DEFAULT_FAMILY_ID);
+  const r = db.prepare("SELECT * FROM families WHERE id = ?").get(DEFAULT_FAMILY_ID) as Record<
+    string,
+    string
+  >;
+  return {
+    id: r.id,
+    code: r.code,
+    name: r.name,
+    createdAt: r.created_at,
+  };
+}
+
+export function updateMember(
+  memberId: string,
+  input: {
+    name?: string;
+    relation?: string;
+    city?: string;
+    phone?: string;
+    preferredLang?: SupportedLang;
+    bio?: string;
+  }
+): FamilyMember | null {
+  const db = getDb();
+  const existing = getMemberById(memberId);
+  if (!existing) return null;
+
+  const name = input.name?.trim() || existing.name;
+  const relation = input.relation?.trim() || existing.relation;
+  const city = input.city?.trim() || existing.city;
+  const phone = input.phone?.trim() || existing.phone;
+  const preferredLang = input.preferredLang || existing.preferredLang;
+  const bio = input.bio !== undefined ? input.bio.trim() : existing.bio;
+  const avatarInitials =
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase() || "F")
+      .join("") || existing.avatarInitials;
+
+  db.prepare(`
+    UPDATE members
+    SET name = ?, relation = ?, city = ?, phone = ?, preferred_lang = ?, avatar_initials = ?, bio = ?
+    WHERE family_id = ? AND id = ?
+  `).run(
+    name,
+    relation,
+    city,
+    phone,
+    preferredLang,
+    avatarInitials,
+    bio,
+    DEFAULT_FAMILY_ID,
+    memberId
+  );
+
+  return getMemberById(memberId);
+}
+
+export function deleteMember(memberId: string): boolean {
+  const db = getDb();
+  const res = db
+    .prepare("DELETE FROM members WHERE family_id = ? AND id = ?")
+    .run(DEFAULT_FAMILY_ID, memberId);
+  if (Number(res.changes) > 0) {
+    db.prepare("DELETE FROM call_nudges WHERE family_id = ? AND member_id = ?").run(
+      DEFAULT_FAMILY_ID,
+      memberId
+    );
+    return true;
+  }
+  return false;
+}
+
+export function deleteVoiceNote(noteId: string): { deleted: boolean; audioUrl?: string | null } {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT audio_url FROM voice_notes WHERE family_id = ? AND id = ?")
+    .get(DEFAULT_FAMILY_ID, noteId) as { audio_url?: string | null } | undefined;
+  if (!row) return { deleted: false };
+
+  db.prepare("DELETE FROM voice_notes WHERE family_id = ? AND id = ?").run(
+    DEFAULT_FAMILY_ID,
+    noteId
+  );
+  // Detach linked nudge if it pointed directly to this deleted note
+  db.prepare("UPDATE call_nudges SET linked_note_id = NULL WHERE family_id = ? AND linked_note_id = ?").run(
+    DEFAULT_FAMILY_ID,
+    noteId
+  );
+  return { deleted: true, audioUrl: row.audio_url ?? null };
+}
+
+export function deleteMemory(memoryId: string): {
+  deleted: boolean;
+  imageUrl?: string | null;
+  storyAudioUrl?: string | null;
+} {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT image_url, story_audio_url FROM memories WHERE family_id = ? AND id = ?")
+    .get(DEFAULT_FAMILY_ID, memoryId) as
+    | { image_url?: string | null; story_audio_url?: string | null }
+    | undefined;
+  if (!row) return { deleted: false };
+
+  db.prepare("DELETE FROM memories WHERE family_id = ? AND id = ?").run(
+    DEFAULT_FAMILY_ID,
+    memoryId
+  );
+  return {
+    deleted: true,
+    imageUrl: row.image_url ?? null,
+    storyAudioUrl: row.story_audio_url ?? null,
+  };
+}
+
 export function getCachedTtsUrl(hash: string): string | null {
   const db = getDb();
   const row = db

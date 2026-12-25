@@ -1,0 +1,337 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { Check, Loader2, Pencil, Plus, Trash2, Users, X } from "lucide-react";
+import { LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
+import type { FamilyMember, FamilyProfile, SupportedLang } from "@/lib/types";
+
+interface FamilySheetProps {
+  open: boolean;
+  onClose: () => void;
+  family: FamilyProfile | null;
+  members: FamilyMember[];
+  onFamilyRenamed: (family: FamilyProfile) => void;
+  onMembersChanged: (members: FamilyMember[], msg: string) => void;
+}
+
+export function FamilySheet({
+  open,
+  onClose,
+  family,
+  members,
+  onFamilyRenamed,
+  onMembersChanged,
+}: FamilySheetProps) {
+  const [familyName, setFamilyName] = useState(family?.name || "Our Family Circle");
+  const [savingFamily, setSavingFamily] = useState(false);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [showAdd, setShowAdd] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const [name, setName] = useState("");
+  const [relation, setRelation] = useState("");
+  const [city, setCity] = useState("");
+  const [phone, setPhone] = useState("");
+  const [preferredLang, setPreferredLang] = useState<SupportedLang>("en-IN");
+  const [bio, setBio] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (family?.name) setFamilyName(family.name);
+  }, [family?.name]);
+
+  if (!open) return null;
+
+  function resetForm() {
+    setEditingId(null);
+    setShowAdd(false);
+    setName("");
+    setRelation("");
+    setCity("");
+    setPhone("");
+    setPreferredLang("en-IN");
+    setBio("");
+    setError(null);
+  }
+
+  function startEdit(m: FamilyMember) {
+    setShowAdd(false);
+    setEditingId(m.id);
+    setName(m.name);
+    setRelation(m.relation);
+    setCity(m.city);
+    setPhone(m.phone);
+    setPreferredLang(m.preferredLang);
+    setBio(m.bio);
+    setError(null);
+  }
+
+  async function handleSaveFamilyName() {
+    if (!familyName.trim()) return;
+    setSavingFamily(true);
+    try {
+      const res = await fetch("/api/family", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: familyName.trim() }),
+      });
+      const d = await res.json();
+      if (res.ok && d.family) onFamilyRenamed(d.family);
+    } finally {
+      setSavingFamily(false);
+    }
+  }
+
+  async function handleSaveMember() {
+    if (!name.trim()) {
+      setError("Please enter a name.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      const payload = {
+        name: name.trim(),
+        relation: relation.trim() || "Family",
+        city: city.trim() || "India",
+        phone: phone.trim() || "+91",
+        preferredLang,
+        bio: bio.trim(),
+      };
+
+      const res = editingId
+        ? await fetch(`/api/members/${editingId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          })
+        : await fetch("/api/members", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || "Could not save member");
+
+      onMembersChanged(
+        d.members,
+        editingId ? `Updated ${payload.name}` : `Added ${payload.name} to your circle!`
+      );
+      resetForm();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Save failed");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDeleteMember(id: string, memberName: string) {
+    setError(null);
+    try {
+      const res = await fetch(`/api/members/${id}`, { method: "DELETE" });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || "Could not remove member");
+      setConfirmDeleteId(null);
+      onMembersChanged(d.members, `Removed ${memberName}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Delete failed");
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-[#231A14]/45 backdrop-blur-[2px] md:items-center md:p-4">
+      <div className="no-scrollbar max-h-[88dvh] w-full max-w-[430px] overflow-y-auto rounded-t-3xl border border-[#E8DCCA] bg-[#FAF5EC] p-5 shadow-2xl md:rounded-3xl">
+        <div className="mb-4 flex items-start justify-between">
+          <div>
+            <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#2F6B55]">
+              <Users className="h-3.5 w-3.5" />
+              Family Circle
+            </p>
+            <h2 className="font-display text-2xl font-semibold text-[#231A14]">
+              Manage People
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              resetForm();
+              onClose();
+            }}
+            aria-label="Close family circle"
+            className="rounded-full p-2 text-[#6E5B4B] hover:bg-[#E8DCCA]/60"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Rename Family Circle */}
+        <div className="mb-4 rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3">
+          <label className="mb-1 block text-[10px] font-bold uppercase tracking-[0.14em] text-[#6E5B4B]">
+            Circle Name · Invite Code: {family?.code || "KAAPI-2026"}
+          </label>
+          <div className="flex gap-2">
+            <input
+              value={familyName}
+              onChange={(e) => setFamilyName(e.target.value)}
+              className="flex-1 rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-1.5 text-sm font-medium focus:border-[#2F6B55] focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={handleSaveFamilyName}
+              disabled={savingFamily}
+              className="rounded-xl bg-[#231A14] px-3 py-1.5 text-xs font-semibold text-[#FAF5EC]"
+            >
+              {savingFamily ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Save"}
+            </button>
+          </div>
+        </div>
+
+        {error && (
+          <p className="mb-3 rounded-xl bg-[#C2522D]/10 px-3 py-2 text-xs text-[#9F3E1E]">
+            {error}
+          </p>
+        )}
+
+        {/* Member List */}
+        <div className="space-y-2">
+          {members.map((m) => (
+            <div
+              key={m.id}
+              className="flex items-center justify-between gap-2 rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-bold text-white"
+                  style={{ backgroundColor: m.accentColor }}
+                >
+                  {m.avatarInitials}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-[#231A14]">{m.name}</p>
+                  <p className="truncate text-[11px] text-[#6E5B4B]">
+                    {m.relation} · {m.city} · {LANGUAGES[m.preferredLang].nativeLabel}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => startEdit(m)}
+                  aria-label={`Edit ${m.name}`}
+                  className="rounded-lg p-1.5 text-[#6E5B4B] hover:bg-[#E8DCCA]/70"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+                {confirmDeleteId === m.id ? (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteMember(m.id, m.name)}
+                    className="rounded-lg bg-[#C2522D] px-2 py-1 text-[10px] font-bold text-white"
+                  >
+                    Remove?
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteId(m.id)}
+                    aria-label={`Delete ${m.name}`}
+                    className="rounded-lg p-1.5 text-[#8E7A68] hover:bg-[#C2522D]/10 hover:text-[#C2522D]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Add / Edit Form */}
+        {showAdd || editingId ? (
+          <div className="mt-4 space-y-2.5 rounded-2xl border border-[#2F6B55]/35 bg-[#FFFBF4] p-3.5">
+            <p className="text-xs font-bold text-[#2F6B55]">
+              {editingId ? "Edit family member" : "Add family member"}
+            </p>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Name (e.g., Thatha / Nani / Rohan)"
+              className="w-full rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                value={relation}
+                onChange={(e) => setRelation(e.target.value)}
+                placeholder="Relation (e.g. Uncle)"
+                className="rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
+              />
+              <input
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+                placeholder="City (e.g. Hubballi)"
+                className="rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+91 98..."
+                className="rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
+              />
+              <select
+                value={preferredLang}
+                onChange={(e) => setPreferredLang(e.target.value as SupportedLang)}
+                className="rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
+              >
+                {LANGUAGE_LIST.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.nativeLabel}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <input
+              value={bio}
+              onChange={(e) => setBio(e.target.value)}
+              placeholder="Short note (loves cricket, morning walks...)"
+              className="w-full rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
+            />
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleSaveMember}
+                disabled={saving}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#2F6B55] py-2.5 text-xs font-semibold text-white"
+              >
+                {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                {editingId ? "Save Changes" : "Add to Circle"}
+              </button>
+              <button
+                type="button"
+                onClick={resetForm}
+                className="rounded-xl border border-[#E8DCCA] px-3 py-2.5 text-xs font-semibold text-[#6E5B4B]"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              resetForm();
+              setShowAdd(true);
+            }}
+            className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[#2F6B55]/50 bg-[#FFFBF4] py-3 text-xs font-semibold text-[#2F6B55] hover:bg-[#2F6B55]/5"
+          >
+            <Plus className="h-4 w-4" />
+            Add Family Member
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

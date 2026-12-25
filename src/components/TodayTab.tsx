@@ -11,6 +11,7 @@ import {
   Volume2,
   MessageCircle,
   Loader2,
+  Trash2,
 } from "lucide-react";
 import { getDaysUntilSundayLabel, LANGUAGES } from "@/lib/languages";
 import { playAudioUrl, playBase64Audio, speakFallback } from "@/lib/audio";
@@ -25,6 +26,7 @@ interface TodayTabProps {
   onOpenDrop: () => void;
   onJumpToRadio: () => void;
   onToggleCalled: (memberId: string, nudgeId: string, called: boolean) => void;
+  onDeleteNote: (noteId: string) => void;
 }
 
 const URGENCY_META = {
@@ -57,8 +59,10 @@ export function TodayTab({
   onOpenDrop,
   onJumpToRadio,
   onToggleCalled,
+  onDeleteNote,
 }: TodayTabProps) {
   const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [confirmNoteId, setConfirmNoteId] = useState<string | null>(null);
   const memberMap = new Map(members.map((m) => [m.id, m]));
   const sundayLabel = getDaysUntilSundayLabel();
 
@@ -325,7 +329,30 @@ export function TodayTab({
                       </span>
                     )}
                   </div>
-                  <span className="text-[10px] text-[#8E7A68]">{note.durationSec}s</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] text-[#8E7A68]">{note.durationSec}s</span>
+                    {confirmNoteId === note.id ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmNoteId(null);
+                          onDeleteNote(note.id);
+                        }}
+                        className="rounded bg-[#C2522D] px-1.5 py-0.5 text-[9px] font-bold text-white"
+                      >
+                        Delete?
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmNoteId(note.id)}
+                        aria-label="Delete voice note"
+                        className="rounded p-1 text-[#A99582] hover:bg-[#C2522D]/10 hover:text-[#C2522D]"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <p className={`leading-relaxed text-[#3A281A] ${seniorMode ? "text-sm" : "text-xs"}`}>
                   {shownText}

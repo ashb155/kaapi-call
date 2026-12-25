@@ -45,6 +45,7 @@ export async function transcribeAudio(
     method: "POST",
     headers: getHeaders(false),
     body: formData,
+    signal: AbortSignal.timeout(25000),
   });
 
   if (!res.ok) {
@@ -87,6 +88,7 @@ export async function translateText(
     method: "POST",
     headers: getHeaders(true),
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15000),
   });
 
   if (!res.ok) {
@@ -100,6 +102,7 @@ export async function translateText(
         target_language_code: targetLang,
         model: "sarvam-translate:v1",
       }),
+      signal: AbortSignal.timeout(15000),
     });
     if (!fallbackRes.ok) {
       const errText = await fallbackRes.text();
@@ -144,6 +147,7 @@ export async function chatCompletionJson<T>(
       method: "POST",
       headers: getHeaders(true),
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(25000),
     });
 
     if (!res.ok) {
@@ -204,6 +208,7 @@ export async function synthesizeSpeech(
       pace,
       speech_sample_rate: 24000,
     }),
+    signal: AbortSignal.timeout(22000),
   });
 
   if (primaryRes.ok) {
@@ -223,6 +228,7 @@ export async function synthesizeSpeech(
       pace,
       speech_sample_rate: 24000,
     }),
+    signal: AbortSignal.timeout(22000),
   });
 
   if (!fallbackRes.ok) {
@@ -255,6 +261,7 @@ export async function parseDocumentWithVision(
     method: "POST",
     headers: getHeaders(false),
     body: formData,
+    signal: AbortSignal.timeout(20000),
   });
 
   if (!startRes.ok) {
