@@ -15,6 +15,7 @@ export async function PATCH(
       phone?: string;
       preferredLang?: SupportedLang;
       targetEveryDays?: number;
+      voiceGender?: "female" | "male";
       bio?: string;
     };
 

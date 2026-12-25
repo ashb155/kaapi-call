@@ -17,6 +17,7 @@ export const SEED_FAMILY: FamilyMember[] = [
     avatarInitials: "AJ",
     accentColor: "#C2522D",
     lastCalledDaysAgo: 6,
+    voiceGender: "female",
     bio: "Loves old Dr. Rajkumar songs, temple jasmine, and checking if everyone ate properly.",
   },
   {
@@ -29,6 +30,7 @@ export const SEED_FAMILY: FamilyMember[] = [
     avatarInitials: "AM",
     accentColor: "#2F6B55",
     lastCalledDaysAgo: 2,
+    voiceGender: "female",
     bio: "Runs the house on filter kaapi, voice notes while cutting vegetables, and mild worry.",
   },
   {
@@ -41,6 +43,7 @@ export const SEED_FAMILY: FamilyMember[] = [
     avatarInitials: "PA",
     accentColor: "#8C5E2A",
     lastCalledDaysAgo: 4,
+    voiceGender: "male",
     bio: "On site visit in Jaipur this week; speaks rapid Hindi mixed with cricket analogies.",
   },
   {
@@ -53,6 +56,7 @@ export const SEED_FAMILY: FamilyMember[] = [
     avatarInitials: "DY",
     accentColor: "#5C4D7D",
     lastCalledDaysAgo: 3,
+    voiceGender: "female",
     bio: "Design student surviving on vada pav, late deadlines, and Hinglish rants.",
   },
 ];

@@ -115,13 +115,23 @@ export function MemoriesTab({
     };
   }, [displayLang, memories]);
 
-  async function speakStory(id: string, text: string, lang: SupportedLang) {
+  async function speakStory(
+    id: string,
+    text: string,
+    lang: SupportedLang,
+    gender: "female" | "male" = "female"
+  ) {
     setSpeakingId(id);
     try {
       const res = await fetch("/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, language: lang, pace: seniorMode ? 0.88 : 0.95 }),
+        body: JSON.stringify({
+          text,
+          language: lang,
+          pace: seniorMode ? 0.88 : 0.95,
+          gender,
+        }),
       });
       const data = await res.json();
       if (data.audioUrl) {
@@ -383,7 +393,9 @@ export function MemoriesTab({
                       </span>
                       <button
                         type="button"
-                        onClick={() => speakStory(mem.id, storyShown, displayLang)}
+                        onClick={() =>
+                          speakStory(mem.id, storyShown, displayLang, member?.voiceGender || "female")
+                        }
                         className="inline-flex items-center gap-1 rounded-full bg-[#2F6B55] px-2.5 py-1 text-[10px] font-semibold text-white"
                       >
                         {speakingId === mem.id ? (

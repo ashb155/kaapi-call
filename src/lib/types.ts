@@ -26,6 +26,7 @@ export interface FamilyMember {
   accentColor: string;
   lastCalledDaysAgo: number;
   targetEveryDays?: number; // e.g., 3 = every 3 days, 7 = weekly
+  voiceGender?: "female" | "male";
   bio: string;
 }
 

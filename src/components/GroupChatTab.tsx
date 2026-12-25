@@ -266,6 +266,7 @@ export function GroupChatTab({
       : note.originalTranscript;
 
     try {
+      const member = memberMap.get(note.memberId);
       const res = await fetch("/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -273,6 +274,8 @@ export function GroupChatTab({
           text: spokenText,
           language: targetLang,
           pace: seniorMode ? 0.88 : 0.96,
+          memberId: note.memberId,
+          gender: member?.voiceGender || "female",
         }),
       });
       const d = await res.json();

@@ -168,6 +168,13 @@ function initSchema(db: DatabaseSync): void {
   } catch {
     // Column already exists
   }
+  try {
+    db.exec("ALTER TABLE members ADD COLUMN voice_gender TEXT NOT NULL DEFAULT 'female';");
+    // Ensure seeded Papa immediately gets a warm male voice on existing DBs
+    db.prepare("UPDATE members SET voice_gender = 'male' WHERE id = 'papa'").run();
+  } catch {
+    // Column already exists
+  }
 }
 
 function getCurrentWeekKey(date = new Date()): string {
@@ -196,8 +203,8 @@ function seedIfEmpty(db: DatabaseSync): void {
   ).run(DEFAULT_FAMILY_ID, "KAAPI-2026", "Our Family Circle", now);
 
   const insertMember = db.prepare(`
-    INSERT INTO members (id, family_id, name, relation, city, phone, preferred_lang, avatar_initials, accent_color, bio, last_called_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO members (id, family_id, name, relation, city, phone, preferred_lang, avatar_initials, accent_color, bio, last_called_at, voice_gender)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   for (const m of SEED_FAMILY) {
     const lastCalledAt = new Date(Date.now() - m.lastCalledDaysAgo * 86400000).toISOString();
@@ -212,7 +219,8 @@ function seedIfEmpty(db: DatabaseSync): void {
       m.avatarInitials,
       m.accentColor,
       m.bio,
-      lastCalledAt
+      lastCalledAt,
+      m.voiceGender || "female"
     );
   }
 
@@ -410,6 +418,7 @@ export function getFullState(): {
     bio: String(r.bio),
     lastCalledDaysAgo: daysSinceIso(String(r.last_called_at)),
     targetEveryDays: Number(r.target_every_days || 4),
+    voiceGender: String(r.voice_gender) === "male" ? "male" : "female",
   }));
 
   const noteRows = db
@@ -607,6 +616,7 @@ export function insertMember(input: {
   phone: string;
   preferredLang: SupportedLang;
   targetEveryDays?: number;
+  voiceGender?: "female" | "male";
   bio?: string;
 }): FamilyMember {
   const db = getDb();
@@ -621,10 +631,11 @@ export function insertMember(input: {
   const accentColor = palette[Math.floor(Math.random() * palette.length)];
   const now = new Date().toISOString();
   const targetEveryDays = Math.max(1, Math.min(30, Number(input.targetEveryDays || 4)));
+  const voiceGender: "female" | "male" = input.voiceGender === "male" ? "male" : "female";
 
   db.prepare(`
-    INSERT INTO members (id, family_id, name, relation, city, phone, preferred_lang, avatar_initials, accent_color, bio, last_called_at, target_every_days)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO members (id, family_id, name, relation, city, phone, preferred_lang, avatar_initials, accent_color, bio, last_called_at, target_every_days, voice_gender)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     DEFAULT_FAMILY_ID,
@@ -637,7 +648,8 @@ export function insertMember(input: {
     accentColor,
     input.bio?.trim() || "Part of the Kaapi & Call circle.",
     now,
-    targetEveryDays
+    targetEveryDays,
+    voiceGender
   );
   emitLiveUpdate("members");
 
@@ -653,6 +665,7 @@ export function insertMember(input: {
     bio: input.bio?.trim() || "Part of the Kaapi & Call circle.",
     lastCalledDaysAgo: 0,
     targetEveryDays,
+    voiceGender,
   };
 }
 
@@ -674,6 +687,7 @@ export function getMemberById(memberId: string): FamilyMember | null {
     bio: String(r.bio),
     lastCalledDaysAgo: daysSinceIso(String(r.last_called_at)),
     targetEveryDays: Number(r.target_every_days || 4),
+    voiceGender: String(r.voice_gender) === "male" ? "male" : "female",
   };
 }
 
@@ -895,6 +909,7 @@ export function updateMember(
     phone?: string;
     preferredLang?: SupportedLang;
     targetEveryDays?: number;
+    voiceGender?: "female" | "male";
     bio?: string;
   }
 ): FamilyMember | null {
@@ -911,6 +926,10 @@ export function updateMember(
     input.targetEveryDays !== undefined
       ? Math.max(1, Math.min(30, Number(input.targetEveryDays)))
       : existing.targetEveryDays || 4;
+  const voiceGender: "female" | "male" =
+    input.voiceGender === "male" || input.voiceGender === "female"
+      ? input.voiceGender
+      : existing.voiceGender || "female";
   const bio = input.bio !== undefined ? input.bio.trim() : existing.bio;
   const avatarInitials =
     name
@@ -922,7 +941,7 @@ export function updateMember(
 
   db.prepare(`
     UPDATE members
-    SET name = ?, relation = ?, city = ?, phone = ?, preferred_lang = ?, target_every_days = ?, avatar_initials = ?, bio = ?
+    SET name = ?, relation = ?, city = ?, phone = ?, preferred_lang = ?, target_every_days = ?, voice_gender = ?, avatar_initials = ?, bio = ?
     WHERE family_id = ? AND id = ?
   `).run(
     name,
@@ -931,6 +950,7 @@ export function updateMember(
     phone,
     preferredLang,
     targetEveryDays,
+    voiceGender,
     avatarInitials,
     bio,
     DEFAULT_FAMILY_ID,

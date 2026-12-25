@@ -11,6 +11,7 @@ export async function POST(req: NextRequest) {
       phone?: string;
       preferredLang?: SupportedLang;
       targetEveryDays?: number;
+      voiceGender?: "female" | "male";
       bio?: string;
     };
 
@@ -25,6 +26,7 @@ export async function POST(req: NextRequest) {
       phone: body.phone || "+91",
       preferredLang: body.preferredLang || "en-IN",
       targetEveryDays: body.targetEveryDays,
+      voiceGender: body.voiceGender,
       bio: body.bio,
     });
 

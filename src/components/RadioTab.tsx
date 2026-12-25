@@ -234,6 +234,7 @@ export function RadioTab({
     } else if (seg.audioBase64) {
       playHtmlAudioWithVisualizer(`data:audio/wav;base64,${seg.audioBase64}`, advance);
     } else if (appMode === "live") {
+      const segMember = seg.memberId ? _members.find((m) => m.id === seg.memberId) : undefined;
       fetch("/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -241,6 +242,7 @@ export function RadioTab({
           text: seg.text,
           language: ep.language,
           pace: seniorMode ? 0.88 : 0.96,
+          gender: segMember?.voiceGender || "female",
         }),
       })
         .then((r) => r.json())

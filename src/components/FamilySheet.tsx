@@ -35,6 +35,7 @@ export function FamilySheet({
   const [phone, setPhone] = useState("");
   const [preferredLang, setPreferredLang] = useState<SupportedLang>("en-IN");
   const [targetEveryDays, setTargetEveryDays] = useState<number>(4);
+  const [voiceGender, setVoiceGender] = useState<"female" | "male">("female");
   const [bio, setBio] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -54,6 +55,7 @@ export function FamilySheet({
     setPhone("");
     setPreferredLang("en-IN");
     setTargetEveryDays(4);
+    setVoiceGender("female");
     setBio("");
     setError(null);
   }
@@ -67,6 +69,7 @@ export function FamilySheet({
     setPhone(m.phone);
     setPreferredLang(m.preferredLang);
     setTargetEveryDays(m.targetEveryDays || 4);
+    setVoiceGender(m.voiceGender || "female");
     setBio(m.bio);
     setError(null);
   }
@@ -102,6 +105,7 @@ export function FamilySheet({
         phone: phone.trim() || "+91",
         preferredLang,
         targetEveryDays,
+        voiceGender,
         bio: bio.trim(),
       };
 
@@ -215,7 +219,8 @@ export function FamilySheet({
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold text-[#231A14]">{m.name}</p>
                   <p className="truncate text-[11px] text-[#6E5B4B]">
-                    {m.relation} · {m.city} · {LANGUAGES[m.preferredLang].nativeLabel} · every {m.targetEveryDays || 4}d
+                    {m.relation} · {m.city} · {LANGUAGES[m.preferredLang].nativeLabel} ·{" "}
+                    {m.voiceGender === "male" ? "Male" : "Female"} voice · {m.targetEveryDays || 4}d
                   </p>
                 </div>
               </div>
@@ -303,12 +308,23 @@ export function FamilySheet({
                 <option value={14}>Call every 2 weeks</option>
               </select>
             </div>
-            <input
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="Phone (+91 98...)"
-              className="w-full rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
-            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="Phone (+91 98...)"
+                className="rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
+              />
+              <select
+                value={voiceGender}
+                onChange={(e) => setVoiceGender(e.target.value as "female" | "male")}
+                aria-label="Voice gender"
+                className="rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
+              >
+                <option value="female">Female voice</option>
+                <option value="male">Male voice</option>
+              </select>
+            </div>
             <input
               value={bio}
               onChange={(e) => setBio(e.target.value)}

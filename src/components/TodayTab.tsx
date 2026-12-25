@@ -156,13 +156,23 @@ export function TodayTab({
     };
   }, [displayLang, nudges]);
 
-  async function speakText(id: string, text: string, lang: SupportedLang) {
+  async function speakText(
+    id: string,
+    text: string,
+    lang: SupportedLang,
+    gender: "female" | "male" = "female"
+  ) {
     setSpeakingId(id);
     try {
       const res = await fetch("/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, language: lang, pace: seniorMode ? 0.88 : 0.96 }),
+        body: JSON.stringify({
+          text,
+          language: lang,
+          pace: seniorMode ? 0.88 : 0.96,
+          gender,
+        }),
       });
       const data = await res.json();
       if (data.audioUrl) {
@@ -711,7 +721,9 @@ export function TodayTab({
                           </span>
                           <button
                             type="button"
-                            onClick={() => speakText(speakKey, line, displayLang)}
+                            onClick={() =>
+                              speakText(speakKey, line, displayLang, member.voiceGender || "female")
+                            }
                             title="Hear starter spoken aloud"
                             className="mt-0.5 shrink-0 rounded-lg p-1.5 text-[#C2522D] hover:bg-[#C2522D]/10"
                           >

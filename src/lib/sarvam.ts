@@ -188,15 +188,18 @@ export async function chatCompletionJson<T>(
 export async function synthesizeSpeech(
   text: string,
   targetLang: SupportedLang,
-  pace = 0.96
+  pace = 0.96,
+  gender: "female" | "male" = "female"
 ): Promise<string> {
   const meta = LANGUAGES[targetLang];
   const clipped = text.trim().slice(0, 1800);
   if (!clipped) throw new Error("Empty text for TTS");
 
   const primaryModel = process.env.SARVAM_TTS_MODEL || "bulbul:v4-flash";
+  const v4Speaker = gender === "male" ? meta.v4MaleSpeaker : meta.v4Speaker;
+  const v3Speaker = gender === "male" ? meta.v3MaleSpeaker : meta.v3Speaker;
 
-  // Try Bulbul v4 Flash first
+  // Try Bulbul v4 Flash with native regional gender-matched speaker
   const primaryRes = await fetch(`${SARVAM_BASE}/text-to-speech`, {
     method: "POST",
     headers: getHeaders(true),
@@ -204,7 +207,7 @@ export async function synthesizeSpeech(
       text: clipped,
       target_language_code: targetLang,
       model: primaryModel,
-      speaker: primaryModel.includes("v3") ? meta.v3Speaker : meta.v4Speaker,
+      speaker: primaryModel.includes("v3") ? v3Speaker : v4Speaker,
       pace,
       speech_sample_rate: 24000,
     }),
@@ -216,7 +219,7 @@ export async function synthesizeSpeech(
     if (data.audios?.[0]) return data.audios[0];
   }
 
-  // Graceful fallback to Bulbul v3 with verified classic speaker names
+  // Graceful fallback to Bulbul v3 with verified classic gender-matched speaker
   const fallbackRes = await fetch(`${SARVAM_BASE}/text-to-speech`, {
     method: "POST",
     headers: getHeaders(true),
@@ -224,7 +227,7 @@ export async function synthesizeSpeech(
       text: clipped,
       target_language_code: targetLang,
       model: "bulbul:v3",
-      speaker: meta.v3Speaker,
+      speaker: v3Speaker,
       pace,
       speech_sample_rate: 24000,
     }),

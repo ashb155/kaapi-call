@@ -81,10 +81,15 @@ export async function saveUploadedMedia(
   };
 }
 
-export function hashTtsKey(text: string, language: string, pace: number): string {
+export function hashTtsKey(
+  text: string,
+  language: string,
+  pace: number,
+  gender: "female" | "male" = "female"
+): string {
   return crypto
     .createHash("sha256")
-    .update(`${language}|${pace.toFixed(2)}|${text.trim()}`)
+    .update(`${language}|${gender}|${pace.toFixed(2)}|${text.trim()}`)
     .digest("hex")
     .slice(0, 24);
 }
