@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: kaapi-and-call
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/status
+    envVars:
+      - key: SARVAM_API_KEY
+        sync: false
+    disk:
+      name: kaapi-data
+      mountPath: /app/data
+      sizeGB: 1

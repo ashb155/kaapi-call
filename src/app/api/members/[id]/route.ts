@@ -14,6 +14,7 @@ export async function PATCH(
       city?: string;
       phone?: string;
       preferredLang?: SupportedLang;
+      targetEveryDays?: number;
       bio?: string;
     };
 

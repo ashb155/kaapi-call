@@ -384,7 +384,6 @@ export function getFullState(): {
   stats: BackendStats;
 } {
   const db = getDb();
-  seedDefaultReminders(db);
 
   const famRow = db
     .prepare("SELECT * FROM families WHERE id = ?")
@@ -607,6 +606,7 @@ export function insertMember(input: {
   city: string;
   phone: string;
   preferredLang: SupportedLang;
+  targetEveryDays?: number;
   bio?: string;
 }): FamilyMember {
   const db = getDb();
@@ -620,10 +620,11 @@ export function insertMember(input: {
   const palette = ["#C2522D", "#2F6B55", "#8C5E2A", "#5C4D7D", "#3E6B89"];
   const accentColor = palette[Math.floor(Math.random() * palette.length)];
   const now = new Date().toISOString();
+  const targetEveryDays = Math.max(1, Math.min(30, Number(input.targetEveryDays || 4)));
 
   db.prepare(`
-    INSERT INTO members (id, family_id, name, relation, city, phone, preferred_lang, avatar_initials, accent_color, bio, last_called_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO members (id, family_id, name, relation, city, phone, preferred_lang, avatar_initials, accent_color, bio, last_called_at, target_every_days)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     DEFAULT_FAMILY_ID,
@@ -635,8 +636,10 @@ export function insertMember(input: {
     initials || "FM",
     accentColor,
     input.bio?.trim() || "Part of the Kaapi & Call circle.",
-    now
+    now,
+    targetEveryDays
   );
+  emitLiveUpdate("members");
 
   return {
     id,
@@ -649,6 +652,7 @@ export function insertMember(input: {
     accentColor,
     bio: input.bio?.trim() || "Part of the Kaapi & Call circle.",
     lastCalledDaysAgo: 0,
+    targetEveryDays,
   };
 }
 
@@ -656,19 +660,20 @@ export function getMemberById(memberId: string): FamilyMember | null {
   const db = getDb();
   const r = db
     .prepare("SELECT * FROM members WHERE family_id = ? AND id = ?")
-    .get(DEFAULT_FAMILY_ID, memberId) as Record<string, string> | undefined;
+    .get(DEFAULT_FAMILY_ID, memberId) as Record<string, unknown> | undefined;
   if (!r) return null;
   return {
-    id: r.id,
-    name: r.name,
-    relation: r.relation,
-    city: r.city,
-    phone: r.phone,
-    preferredLang: r.preferred_lang as SupportedLang,
-    avatarInitials: r.avatar_initials,
-    accentColor: r.accent_color,
-    bio: r.bio,
-    lastCalledDaysAgo: daysSinceIso(r.last_called_at),
+    id: String(r.id),
+    name: String(r.name),
+    relation: String(r.relation),
+    city: String(r.city),
+    phone: String(r.phone),
+    preferredLang: String(r.preferred_lang) as SupportedLang,
+    avatarInitials: String(r.avatar_initials),
+    accentColor: String(r.accent_color),
+    bio: String(r.bio),
+    lastCalledDaysAgo: daysSinceIso(String(r.last_called_at)),
+    targetEveryDays: Number(r.target_every_days || 4),
   };
 }
 
@@ -889,6 +894,7 @@ export function updateMember(
     city?: string;
     phone?: string;
     preferredLang?: SupportedLang;
+    targetEveryDays?: number;
     bio?: string;
   }
 ): FamilyMember | null {
@@ -901,6 +907,10 @@ export function updateMember(
   const city = input.city?.trim() || existing.city;
   const phone = input.phone?.trim() || existing.phone;
   const preferredLang = input.preferredLang || existing.preferredLang;
+  const targetEveryDays =
+    input.targetEveryDays !== undefined
+      ? Math.max(1, Math.min(30, Number(input.targetEveryDays)))
+      : existing.targetEveryDays || 4;
   const bio = input.bio !== undefined ? input.bio.trim() : existing.bio;
   const avatarInitials =
     name
@@ -912,7 +922,7 @@ export function updateMember(
 
   db.prepare(`
     UPDATE members
-    SET name = ?, relation = ?, city = ?, phone = ?, preferred_lang = ?, avatar_initials = ?, bio = ?
+    SET name = ?, relation = ?, city = ?, phone = ?, preferred_lang = ?, target_every_days = ?, avatar_initials = ?, bio = ?
     WHERE family_id = ? AND id = ?
   `).run(
     name,
@@ -920,11 +930,13 @@ export function updateMember(
     city,
     phone,
     preferredLang,
+    targetEveryDays,
     avatarInitials,
     bio,
     DEFAULT_FAMILY_ID,
     memberId
   );
+  emitLiveUpdate("members");
 
   return getMemberById(memberId);
 }
@@ -1075,6 +1087,7 @@ export function updateReminder(
     DEFAULT_FAMILY_ID,
     id
   );
+  emitLiveUpdate("reminders");
 
   return {
     id: String(existing.id),
@@ -1093,7 +1106,11 @@ export function deleteReminder(id: string): boolean {
   const res = db
     .prepare("DELETE FROM call_reminders WHERE family_id = ? AND id = ?")
     .run(DEFAULT_FAMILY_ID, id);
-  return Number(res.changes) > 0;
+  if (Number(res.changes) > 0) {
+    emitLiveUpdate("reminders");
+    return true;
+  }
+  return false;
 }
 
 export function attachRecapFollowup(input: {

@@ -10,6 +10,7 @@ export async function POST(req: NextRequest) {
       city?: string;
       phone?: string;
       preferredLang?: SupportedLang;
+      targetEveryDays?: number;
       bio?: string;
     };
 
@@ -23,6 +24,7 @@ export async function POST(req: NextRequest) {
       city: body.city || "India",
       phone: body.phone || "+91",
       preferredLang: body.preferredLang || "en-IN",
+      targetEveryDays: body.targetEveryDays,
       bio: body.bio,
     });
 

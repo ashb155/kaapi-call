@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Camera,
   FileText,
@@ -26,6 +26,7 @@ interface MemoriesTabProps {
   appMode: "live" | "demo";
   onMemoriesUpdated: (memories: MemoryItem[], toastMsg: string) => void;
   onDeleteMemory: (memoryId: string) => void;
+  onError?: (msg: string) => void;
 }
 
 export function MemoriesTab({
@@ -36,12 +37,15 @@ export function MemoriesTab({
   appMode,
   onMemoriesUpdated,
   onDeleteMemory,
+  onError,
 }: MemoriesTabProps) {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [recordingMemoryId, setRecordingMemoryId] = useState<string | null>(null);
   const [savingStoryId, setSavingStoryId] = useState<string | null>(null);
   const [confirmMemId, setConfirmMemId] = useState<string | null>(null);
+  const [dynamicPrompts, setDynamicPrompts] = useState<Record<string, string>>({});
+  const [dynamicStories, setDynamicStories] = useState<Record<string, string>>({});
 
   // Upload photo form state
   const [title, setTitle] = useState("");
@@ -59,6 +63,57 @@ export function MemoriesTab({
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   const memberMap = new Map(members.map((m) => [m.id, m]));
+
+  // Live on-demand translation for all 10 Indian languages on Memory Wall
+  useEffect(() => {
+    if (displayLang === "en-IN" || displayLang === "hi-IN" || displayLang === "kn-IN") return;
+    let cancelled = false;
+    memories.slice(0, 6).forEach((mem) => {
+      const pKey = `${mem.id}:p:${displayLang}`;
+      if (!mem.interviewPrompt[displayLang] && !dynamicPrompts[pKey]) {
+        fetch("/api/translate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: mem.interviewPrompt["en-IN"],
+            sourceLang: "en-IN",
+            targetLang: displayLang,
+          }),
+        })
+          .then((r) => r.json())
+          .then((d) => {
+            if (!cancelled && d.translatedText) {
+              setDynamicPrompts((prev) => ({ ...prev, [pKey]: d.translatedText }));
+            }
+          })
+          .catch(() => {});
+      }
+
+      const sKey = `${mem.id}:s:${displayLang}`;
+      const baseStory = mem.storyTranslations?.["en-IN"] || mem.storyTranscript;
+      if (baseStory && !mem.storyTranslations?.[displayLang] && !dynamicStories[sKey]) {
+        fetch("/api/translate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: baseStory,
+            sourceLang: mem.storyTranslations?.["en-IN"] ? "en-IN" : mem.storyLanguage || "auto",
+            targetLang: displayLang,
+          }),
+        })
+          .then((r) => r.json())
+          .then((d) => {
+            if (!cancelled && d.translatedText) {
+              setDynamicStories((prev) => ({ ...prev, [sKey]: d.translatedText }));
+            }
+          })
+          .catch(() => {});
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [displayLang, memories]);
 
   async function speakStory(id: string, text: string, lang: SupportedLang) {
     setSpeakingId(id);
@@ -155,7 +210,11 @@ export function MemoriesTab({
           const data = await res.json();
           if (res.ok && Array.isArray(data.memories)) {
             onMemoriesUpdated(data.memories, "Voice story saved permanently onto Memory Wall!");
+          } else {
+            onError?.(data.error || "Could not save voice story.");
           }
+        } catch {
+          onError?.("Network error while saving voice story.");
         } finally {
           setSavingStoryId(null);
         }
@@ -210,9 +269,13 @@ export function MemoriesTab({
         {memories.map((mem) => {
           const member = memberMap.get(mem.memberId);
           const promptText =
-            mem.interviewPrompt[displayLang] || mem.interviewPrompt["en-IN"];
+            dynamicPrompts[`${mem.id}:p:${displayLang}`] ||
+            mem.interviewPrompt[displayLang] ||
+            mem.interviewPrompt["en-IN"];
           const storyShown =
-            mem.storyTranslations?.[displayLang] || mem.storyTranscript;
+            dynamicStories[`${mem.id}:s:${displayLang}`] ||
+            mem.storyTranslations?.[displayLang] ||
+            mem.storyTranscript;
           const isRecording = recordingMemoryId === mem.id;
           const isSaving = savingStoryId === mem.id;
 

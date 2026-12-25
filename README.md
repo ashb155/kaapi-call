@@ -1,6 +1,6 @@
 # Kaapi & Call
 
-**A multilingual family voice circle, daily call tracker, weekly Sunday radio show, and evergreen photo memory wall — built for Hindi, Kannada & English/Hinglish families.**
+**A multilingual family voice circle, daily call tracker, weekly Sunday radio show, and evergreen photo memory wall — built across 10 Indian languages & English/Hinglish.**
 
 Built for the **Sarvam AI Year-End Hackathon 2026** (*Resolution 06 · Call Family More*).
 

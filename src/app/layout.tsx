@@ -4,7 +4,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Kaapi & Call — Live Call Radar & Weekly Family Radio",
   description:
-    "Turn messy Hindi, Kannada & English voice notes into daily Call Radar nudges, a cozy weekly Sunday radio episode, and preserved family photo memories.",
+    "Turn messy voice notes across 10 Indian languages & English into daily Call Radar reminders, a shared family chat, a cozy weekly Sunday radio episode, and preserved photo memories.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,

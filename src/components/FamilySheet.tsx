@@ -34,6 +34,7 @@ export function FamilySheet({
   const [city, setCity] = useState("");
   const [phone, setPhone] = useState("");
   const [preferredLang, setPreferredLang] = useState<SupportedLang>("en-IN");
+  const [targetEveryDays, setTargetEveryDays] = useState<number>(4);
   const [bio, setBio] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,6 +53,7 @@ export function FamilySheet({
     setCity("");
     setPhone("");
     setPreferredLang("en-IN");
+    setTargetEveryDays(4);
     setBio("");
     setError(null);
   }
@@ -64,6 +66,7 @@ export function FamilySheet({
     setCity(m.city);
     setPhone(m.phone);
     setPreferredLang(m.preferredLang);
+    setTargetEveryDays(m.targetEveryDays || 4);
     setBio(m.bio);
     setError(null);
   }
@@ -98,6 +101,7 @@ export function FamilySheet({
         city: city.trim() || "India",
         phone: phone.trim() || "+91",
         preferredLang,
+        targetEveryDays,
         bio: bio.trim(),
       };
 
@@ -211,7 +215,7 @@ export function FamilySheet({
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold text-[#231A14]">{m.name}</p>
                   <p className="truncate text-[11px] text-[#6E5B4B]">
-                    {m.relation} · {m.city} · {LANGUAGES[m.preferredLang].nativeLabel}
+                    {m.relation} · {m.city} · {LANGUAGES[m.preferredLang].nativeLabel} · every {m.targetEveryDays || 4}d
                   </p>
                 </div>
               </div>
@@ -275,12 +279,6 @@ export function FamilySheet({
               />
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <input
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="+91 98..."
-                className="rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
-              />
               <select
                 value={preferredLang}
                 onChange={(e) => setPreferredLang(e.target.value as SupportedLang)}
@@ -292,7 +290,25 @@ export function FamilySheet({
                   </option>
                 ))}
               </select>
+              <select
+                value={targetEveryDays}
+                onChange={(e) => setTargetEveryDays(Number(e.target.value))}
+                aria-label="Target call frequency"
+                className="rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
+              >
+                <option value={2}>Call every 2 days</option>
+                <option value={3}>Call every 3 days</option>
+                <option value={4}>Call every 4 days</option>
+                <option value={7}>Call weekly (7d)</option>
+                <option value={14}>Call every 2 weeks</option>
+              </select>
             </div>
+            <input
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="Phone (+91 98...)"
+              className="w-full rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
+            />
             <input
               value={bio}
               onChange={(e) => setBio(e.target.value)}

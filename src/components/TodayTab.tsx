@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Bell,
   CalendarPlus,
@@ -50,6 +50,7 @@ interface TodayTabProps {
     stats: BackendStats;
     msg: string;
   }) => void;
+  onError?: (msg: string) => void;
 }
 
 const URGENCY_META = {
@@ -87,15 +88,18 @@ export function TodayTab({
   onDeleteNote,
   onRemindersChanged,
   onRecapSaved,
+  onError,
 }: TodayTabProps) {
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [confirmNoteId, setConfirmNoteId] = useState<string | null>(null);
+  const [dynamicStarters, setDynamicStarters] = useState<Record<string, string[]>>({});
 
   // Reminder creation form
   const [showAddRem, setShowAddRem] = useState(false);
   const [remMemberId, setRemMemberId] = useState(members[0]?.id || "ajji");
   const [remTitle, setRemTitle] = useState("");
-  const [remWhen, setRemWhen] = useState<"today" | "tomorrow" | "sunday">("today");
+  const [remWhen, setRemWhen] = useState<"today" | "tomorrow" | "sunday" | "custom">("today");
+  const [remCustomAt, setRemCustomAt] = useState("");
   const [remRecurrence, setRemRecurrence] = useState<CallReminder["recurrence"]>("once");
   const [savingRem, setSavingRem] = useState(false);
 
@@ -114,6 +118,43 @@ export function TodayTab({
   const totalMembers = stats?.totalMembers ?? members.length;
   const rhythmPct = Math.round((reached / Math.max(1, totalMembers)) * 100);
   const pendingReminders = reminders.filter((r) => r.status !== "done");
+  // Real-data overdue suggestions directly from members' lastCalledDaysAgo vs targetEveryDays
+  const overdueMembers = members.filter(
+    (m) =>
+      m.lastCalledDaysAgo >= (m.targetEveryDays || 4) &&
+      !pendingReminders.some((r) => r.memberId === m.id)
+  );
+
+  // Live on-demand translation of Call Radar starters across all 10 Indian languages
+  useEffect(() => {
+    if (displayLang === "en-IN" || displayLang === "hi-IN" || displayLang === "kn-IN") return;
+    let cancelled = false;
+    nudges.slice(0, 6).forEach((nudge) => {
+      const key = `${nudge.id}:${displayLang}`;
+      if ((nudge.starters[displayLang] ?? []).length > 0 || dynamicStarters[key]) return;
+      const base = nudge.starters["en-IN"] || [];
+      if (!base.length) return;
+      Promise.all(
+        base.map((line) =>
+          fetch("/api/translate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text: line, sourceLang: "en-IN", targetLang: displayLang }),
+          })
+            .then((r) => r.json())
+            .then((d) => d.translatedText || line)
+            .catch(() => line)
+        )
+      ).then((translated) => {
+        if (!cancelled) {
+          setDynamicStarters((prev) => ({ ...prev, [key]: translated }));
+        }
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [displayLang, nudges]);
 
   async function speakText(id: string, text: string, lang: SupportedLang) {
     setSpeakingId(id);
@@ -142,8 +183,11 @@ export function TodayTab({
     if (!remTitle.trim()) return;
     setSavingRem(true);
     try {
-      const due = new Date();
-      if (remWhen === "today") {
+      let due = new Date();
+      if (remWhen === "custom" && remCustomAt) {
+        const parsed = new Date(remCustomAt);
+        if (!Number.isNaN(parsed.getTime())) due = parsed;
+      } else if (remWhen === "today") {
         due.setHours(Math.max(due.getHours() + 1, 19), 0, 0, 0);
       } else if (remWhen === "tomorrow") {
         due.setDate(due.getDate() + 1);
@@ -167,10 +211,41 @@ export function TodayTab({
       if (res.ok && Array.isArray(d.reminders)) {
         onRemindersChanged(d.reminders, "Reminder scheduled!");
         setRemTitle("");
+        setRemCustomAt("");
         setShowAddRem(false);
+      } else {
+        onError?.(d.error || "Could not save reminder.");
       }
+    } catch {
+      onError?.("Network error while saving reminder.");
     } finally {
       setSavingRem(false);
+    }
+  }
+
+  async function quickScheduleOverdue(member: FamilyMember) {
+    try {
+      const due = new Date();
+      due.setHours(Math.max(due.getHours() + 1, 19), 0, 0, 0);
+      const firstName = member.name.split(" ")[0];
+      const res = await fetch("/api/reminders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          memberId: member.id,
+          title: `Catch up with ${firstName} (${member.lastCalledDaysAgo}d since last call)`,
+          dueAt: due.toISOString(),
+          recurrence: "weekly",
+        }),
+      });
+      const d = await res.json();
+      if (res.ok && Array.isArray(d.reminders)) {
+        onRemindersChanged(d.reminders, `Added weekly reminder for ${firstName}!`);
+      } else {
+        onError?.(d.error || "Could not schedule reminder.");
+      }
+    } catch {
+      onError?.("Network error while scheduling reminder.");
     }
   }
 
@@ -178,28 +253,36 @@ export function TodayTab({
     id: string,
     action: "done" | "snooze" | "delete"
   ) {
-    if (action === "delete") {
-      const res = await fetch(`/api/reminders/${id}`, { method: "DELETE" });
+    try {
+      if (action === "delete") {
+        const res = await fetch(`/api/reminders/${id}`, { method: "DELETE" });
+        const d = await res.json();
+        if (res.ok && Array.isArray(d.reminders)) {
+          onRemindersChanged(d.reminders, "Reminder removed");
+        } else {
+          onError?.(d.error || "Could not delete reminder.");
+        }
+        return;
+      }
+
+      const res = await fetch(`/api/reminders/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          action === "snooze" ? { status: "pending", snoozeHours: 3 } : { status: "done" }
+        ),
+      });
       const d = await res.json();
       if (res.ok && Array.isArray(d.reminders)) {
-        onRemindersChanged(d.reminders, "Reminder removed");
+        onRemindersChanged(
+          d.reminders,
+          action === "snooze" ? "Snoozed for 3 hours" : "Reminder checked off!"
+        );
+      } else {
+        onError?.(d.error || "Could not update reminder.");
       }
-      return;
-    }
-
-    const res = await fetch(`/api/reminders/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(
-        action === "snooze" ? { status: "pending", snoozeHours: 3 } : { status: "done" }
-      ),
-    });
-    const d = await res.json();
-    if (res.ok && Array.isArray(d.reminders)) {
-      onRemindersChanged(
-        d.reminders,
-        action === "snooze" ? "Snoozed for 3 hours" : "Reminder checked off!"
-      );
+    } catch {
+      onError?.("Network error while updating reminder.");
     }
   }
 
@@ -388,12 +471,15 @@ export function TodayTab({
               </select>
               <select
                 value={remWhen}
-                onChange={(e) => setRemWhen(e.target.value as "today" | "tomorrow" | "sunday")}
+                onChange={(e) =>
+                  setRemWhen(e.target.value as "today" | "tomorrow" | "sunday" | "custom")
+                }
                 className="rounded-lg border border-[#E8DCCA] bg-[#FAF5EC] px-2 py-1.5 text-[11px]"
               >
                 <option value="today">Today evening</option>
                 <option value="tomorrow">Tomorrow 9:30</option>
                 <option value="sunday">This Sunday</option>
+                <option value="custom">Custom date/time</option>
               </select>
               <select
                 value={remRecurrence}
@@ -405,6 +491,14 @@ export function TodayTab({
                 <option value="weekly">Weekly</option>
               </select>
             </div>
+            {remWhen === "custom" && (
+              <input
+                type="datetime-local"
+                value={remCustomAt}
+                onChange={(e) => setRemCustomAt(e.target.value)}
+                className="w-full rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-1.5 text-xs focus:border-[#2F6B55] focus:outline-none"
+              />
+            )}
             <button
               type="button"
               onClick={handleAddReminder}
@@ -413,6 +507,30 @@ export function TodayTab({
             >
               {savingRem ? "Saving..." : "Save Reminder"}
             </button>
+          </div>
+        )}
+
+        {/* Real-data overdue suggestions from members' call history */}
+        {overdueMembers.length > 0 && (
+          <div className="space-y-1.5">
+            {overdueMembers.map((om) => (
+              <div
+                key={om.id}
+                className="flex items-center justify-between gap-2 rounded-2xl border border-dashed border-[#D99429]/55 bg-[#D99429]/[0.07] px-3 py-2 text-xs"
+              >
+                <span className="text-[#6B4212]">
+                  <strong>{om.name.split(" ")[0]}</strong> is overdue ({om.lastCalledDaysAgo}d / goal{" "}
+                  {om.targetEveryDays || 4}d)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => quickScheduleOverdue(om)}
+                  className="shrink-0 rounded-full bg-[#D99429] px-2.5 py-1 text-[10px] font-bold text-white"
+                >
+                  + Remind
+                </button>
+              </div>
+            ))}
           </div>
         )}
 
@@ -520,9 +638,10 @@ export function TodayTab({
             if (!member) return null;
             const badge = URGENCY_META[nudge.urgency] || URGENCY_META.soon;
             const starters =
-              (nudge.starters[displayLang] ?? []).length > 0
+              dynamicStarters[`${nudge.id}:${displayLang}`] ||
+              ((nudge.starters[displayLang] ?? []).length > 0
                 ? nudge.starters[displayLang]
-                : nudge.starters["en-IN"];
+                : nudge.starters["en-IN"]);
             const showRecap = recapMemberId === member.id;
 
             return (
@@ -705,6 +824,30 @@ export function TodayTab({
             {notes.length} clips
           </span>
         </div>
+
+        {/* Real-data overdue suggestions from members' call history */}
+        {overdueMembers.length > 0 && (
+          <div className="space-y-1.5">
+            {overdueMembers.map((om) => (
+              <div
+                key={om.id}
+                className="flex items-center justify-between gap-2 rounded-2xl border border-dashed border-[#D99429]/55 bg-[#D99429]/[0.07] px-3 py-2 text-xs"
+              >
+                <span className="text-[#6B4212]">
+                  <strong>{om.name.split(" ")[0]}</strong> is overdue ({om.lastCalledDaysAgo}d / goal{" "}
+                  {om.targetEveryDays || 4}d)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => quickScheduleOverdue(om)}
+                  className="shrink-0 rounded-full bg-[#D99429] px-2.5 py-1 text-[10px] font-bold text-white"
+                >
+                  + Remind
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className="space-y-2">
           {notes.slice(0, 5).map((note) => {
