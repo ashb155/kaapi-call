@@ -17,3 +17,7 @@ next-env.d.ts
 
 # local backend database & uploaded media
 /data
+
+# agent worktrees and scratch
+/.worktrees
+/.superpowers
