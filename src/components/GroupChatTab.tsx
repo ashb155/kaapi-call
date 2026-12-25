@@ -1,0 +1,536 @@
+"use client";
+
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Loader2,
+  Mic,
+  Paperclip,
+  Radio,
+  Send,
+  Square,
+  Trash2,
+  Volume2,
+} from "lucide-react";
+import { LANGUAGES } from "@/lib/languages";
+import { playAudioUrl, speakFallback } from "@/lib/audio";
+import type {
+  CallNudge,
+  FamilyMember,
+  SupportedLang,
+  VoiceNote,
+} from "@/lib/types";
+
+interface GroupChatTabProps {
+  members: FamilyMember[];
+  notes: VoiceNote[];
+  displayLang: SupportedLang;
+  seniorMode: boolean;
+  onMessageCreated: (notes: VoiceNote[], nudges: CallNudge[], toastMsg: string) => void;
+  onDeleteNote: (noteId: string) => void;
+  onJumpToRadio: () => void;
+}
+
+const MOOD_STYLE: Record<string, string> = {
+  tired: "bg-[#C2522D]/12 text-[#9F3E1E]",
+  worried: "bg-[#C2522D]/12 text-[#9F3E1E]",
+  celebrating: "bg-[#D99429]/18 text-[#8A5A10]",
+  nostalgic: "bg-[#5C4D7D]/12 text-[#4B3D6B]",
+  warm: "bg-[#2F6B55]/12 text-[#225241]",
+};
+
+function formatTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+function getDayBucket(iso: string): string {
+  const d = new Date(iso);
+  const now = new Date();
+  const diffDays = Math.floor(
+    (new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() -
+      new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) /
+      86400000
+  );
+  if (diffDays === 0) return "Today";
+  if (diffDays === 1) return "Yesterday";
+  return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+}
+
+export function GroupChatTab({
+  members,
+  notes,
+  displayLang,
+  seniorMode,
+  onMessageCreated,
+  onDeleteNote,
+  onJumpToRadio,
+}: GroupChatTabProps) {
+  const [senderId, setSenderId] = useState(members[members.length - 1]?.id || members[0]?.id || "diya");
+  const [text, setText] = useState("");
+  const [recording, setRecording] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+  const [sending, setSending] = useState(false);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [confirmNoteId, setConfirmNoteId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const timerRef = useRef<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+
+  const memberMap = useMemo(() => new Map(members.map((m) => [m.id, m])), [members]);
+  // Show chat oldest -> newest
+  const chronological = useMemo(() => [...notes].reverse(), [notes]);
+  const sender = memberMap.get(senderId) || members[0];
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [chronological.length]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) window.clearInterval(timerRef.current);
+      if (audioElRef.current) audioElRef.current.pause();
+    };
+  }, []);
+
+  async function sendPayload(opts: {
+    audioBlob?: Blob;
+    filename?: string;
+    sourceLabel?: "mic" | "whatsapp";
+    textOverride?: string;
+    durationSec?: number;
+  }) {
+    const cleanText = (opts.textOverride ?? text).trim();
+    if (!opts.audioBlob && !cleanText) return;
+
+    setSending(true);
+    setError(null);
+    try {
+      const fd = new FormData();
+      if (opts.audioBlob) {
+        fd.append("file", opts.audioBlob, opts.filename || "voice-note.webm");
+      }
+      fd.append("memberId", sender.id);
+      fd.append("language", opts.audioBlob ? "unknown" : sender.preferredLang);
+      fd.append("durationSec", String(Math.max(5, opts.durationSec || Math.max(6, Math.round(cleanText.split(/\s+/).length * 0.6)))));
+      fd.append("sourceLabel", opts.sourceLabel || "mic");
+      if (cleanText) fd.append("demoText", cleanText);
+
+      const res = await fetch("/api/voice-note", { method: "POST", body: fd });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || "Could not send message");
+
+      setText("");
+      setSeconds(0);
+      onMessageCreated(
+        d.notes || [d.note, ...notes],
+        d.nudges || [],
+        opts.audioBlob
+          ? `Voice note from ${sender.name.split(" ")[0]} translated & synced!`
+          : `Sent as ${sender.name.split(" ")[0]} — Call Radar updated!`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to send");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function toggleRecord() {
+    if (recording) {
+      recorderRef.current?.stop();
+      if (timerRef.current) {
+        window.clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+      setRecording(false);
+      return;
+    }
+
+    setError(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      chunksRef.current = [];
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunksRef.current, { type: rec.mimeType || "audio/webm" });
+        const dur = Math.max(4, seconds || 6);
+        sendPayload({
+          audioBlob: blob,
+          filename: "group-voice.webm",
+          sourceLabel: "mic",
+          durationSec: dur,
+        });
+      };
+      recorderRef.current = rec;
+      rec.start();
+      setRecording(true);
+      setSeconds(0);
+      timerRef.current = window.setInterval(() => {
+        setSeconds((s) => {
+          if (s >= 29) {
+            recorderRef.current?.stop();
+            setRecording(false);
+            if (timerRef.current) window.clearInterval(timerRef.current);
+            return 30;
+          }
+          return s + 1;
+        });
+      }, 1000);
+    } catch {
+      setError("Mic access blocked — attach a WhatsApp audio clip or type below.");
+    }
+  }
+
+  function handleFileAttach(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    sendPayload({
+      audioBlob: file,
+      filename: file.name,
+      sourceLabel: "whatsapp",
+      durationSec: 18,
+    });
+    e.target.value = "";
+  }
+
+  async function playBubble(note: VoiceNote, useTranslated: boolean) {
+    if (audioElRef.current) {
+      audioElRef.current.pause();
+      audioElRef.current = null;
+    }
+
+    const key = `${note.id}-${useTranslated ? "tr" : "orig"}`;
+    if (speakingId === key) {
+      setSpeakingId(null);
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      return;
+    }
+
+    setSpeakingId(key);
+    // If playing original and real recorded audio exists, play it directly!
+    if (!useTranslated && note.audioUrl) {
+      audioElRef.current = playAudioUrl(note.audioUrl, () => setSpeakingId(null));
+      return;
+    }
+
+    const targetLang = useTranslated ? displayLang : note.language;
+    const spokenText = useTranslated
+      ? note.translations[displayLang] || note.englishSummary || note.originalTranscript
+      : note.originalTranscript;
+
+    try {
+      const res = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: spokenText,
+          language: targetLang,
+          pace: seniorMode ? 0.88 : 0.96,
+        }),
+      });
+      const d = await res.json();
+      if (d.audioUrl) {
+        audioElRef.current = playAudioUrl(d.audioUrl, () => setSpeakingId(null));
+        return;
+      }
+      speakFallback(spokenText, targetLang, seniorMode ? 0.86 : 0.96, () => setSpeakingId(null));
+    } catch {
+      speakFallback(spokenText, targetLang, 0.95, () => setSpeakingId(null));
+    }
+  }
+
+  let lastDay = "";
+
+  return (
+    <div className="flex h-full flex-col">
+      {/* Pinned top link tying chat back to the WEEKLY Sunday Radio ritual */}
+      <button
+        type="button"
+        onClick={onJumpToRadio}
+        className="mb-3 flex shrink-0 items-center justify-between rounded-2xl border border-[#DFC9A6] bg-[#231A14] px-3.5 py-2.5 text-left text-[#FAF5EC] shadow-sm transition hover:brightness-110"
+      >
+        <div className="flex items-center gap-2.5">
+          <Radio className="h-4 w-4 text-[#F4C465]" />
+          <div>
+            <p className="text-[11px] font-semibold leading-tight">
+              {notes.length} voice notes queued for Sunday Radio
+            </p>
+            <p className="text-[10px] text-[#D9C7B2]">
+              Every message auto-translates across EN · HI · KN
+            </p>
+          </div>
+        </div>
+        <span className="text-[11px] font-semibold text-[#F4C465]">Radio →</span>
+      </button>
+
+      {/* Scrollable Chat Thread */}
+      <div className="no-scrollbar flex-1 space-y-3 overflow-y-auto pb-4 pr-0.5">
+        {chronological.map((note) => {
+          const member = memberMap.get(note.memberId);
+          const isMine = note.memberId === senderId;
+          const day = getDayBucket(note.createdAt);
+          const showDay = day !== lastDay;
+          lastDay = day;
+
+          const translated =
+            note.translations[displayLang] ||
+            note.englishSummary ||
+            note.originalTranscript;
+          const showTranslation = displayLang !== note.language && translated !== note.originalTranscript;
+          const isPlayingOrig = speakingId === `${note.id}-orig`;
+          const isPlayingTr = speakingId === `${note.id}-tr`;
+
+          return (
+            <React.Fragment key={note.id}>
+              {showDay && (
+                <div className="flex justify-center py-1">
+                  <span className="rounded-full bg-[#E8DCCA]/75 px-3 py-0.5 text-[10px] font-semibold text-[#6E5B4B]">
+                    {day}
+                  </span>
+                </div>
+              )}
+
+              <div className={`flex gap-2 ${isMine ? "flex-row-reverse" : "flex-row"}`}>
+                {!isMine && (
+                  <span
+                    className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[10px] font-bold text-white shadow-sm"
+                    style={{ backgroundColor: member?.accentColor || "#6E5B4B" }}
+                  >
+                    {member?.avatarInitials || "FM"}
+                  </span>
+                )}
+
+                <div
+                  className={`max-w-[82%] rounded-2xl border p-3 shadow-sm ${
+                    isMine
+                      ? "rounded-tr-sm border-[#C2522D]/25 bg-[#F8E7DF]"
+                      : "rounded-tl-sm border-[#E8DCCA] bg-[#FFFBF4]"
+                  }`}
+                >
+                  {/* Sender Header */}
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-[#231A14]">
+                        {member?.name.split(" ")[0] || "Family"}
+                      </span>
+                      <span className="text-[10px] text-[#8E7A68]">{member?.city || ""}</span>
+                      <span className="rounded bg-[#FAF5EC] px-1.5 py-0.5 text-[9px] font-semibold text-[#6E5B4B]">
+                        {LANGUAGES[note.language]?.nativeLabel || note.language}
+                      </span>
+                    </div>
+
+                    {confirmNoteId === note.id ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmNoteId(null);
+                          onDeleteNote(note.id);
+                        }}
+                        className="rounded bg-[#C2522D] px-1.5 py-0.5 text-[9px] font-bold text-white"
+                      >
+                        Delete?
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmNoteId(note.id)}
+                        aria-label="Delete message"
+                        className="rounded p-0.5 text-[#A99582] hover:text-[#C2522D]"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Audio Strip (Original clip or Bulbul TTS) */}
+                  <div className="mb-2 flex items-center gap-2 rounded-xl bg-white/75 px-2.5 py-1.5">
+                    <button
+                      type="button"
+                      onClick={() => playBubble(note, false)}
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#C2522D] text-white"
+                      title="Play original voice"
+                    >
+                      {isPlayingOrig ? (
+                        <Square className="h-2.5 w-2.5 fill-current" />
+                      ) : (
+                        <Volume2 className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                    <div className="flex flex-1 items-center gap-0.5">
+                      {[32, 60, 44, 85, 52, 92, 40, 74, 36, 62, 48, 80, 38, 56].map((h, i) => (
+                        <span
+                          key={i}
+                          className={`flex-1 rounded-full transition-all ${
+                            isPlayingOrig ? "bg-[#C2522D]" : "bg-[#C2522D]/35"
+                          }`}
+                          style={{ height: `${Math.max(5, Math.round(h / 4.2))}px` }}
+                        />
+                      ))}
+                    </div>
+                    <span className="text-[10px] font-semibold text-[#6E5B4B]">
+                      {note.durationSec}s
+                    </span>
+                  </div>
+
+                  {/* Transcript + Auto-Translated Subtitle */}
+                  <p className={`leading-relaxed text-[#231A14] ${seniorMode ? "text-sm" : "text-xs"}`}>
+                    {note.originalTranscript}
+                  </p>
+
+                  {showTranslation && (
+                    <div className="mt-2 rounded-xl border border-[#2F6B55]/20 bg-[#2F6B55]/[0.06] px-2.5 py-1.5">
+                      <div className="mb-0.5 flex items-center justify-between gap-2">
+                        <span className="text-[9px] font-bold uppercase tracking-[0.12em] text-[#2F6B55]">
+                          {LANGUAGES[displayLang].nativeLabel} translation
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => playBubble(note, true)}
+                          className="inline-flex items-center gap-0.5 text-[9px] font-bold text-[#2F6B55] hover:underline"
+                        >
+                          <Volume2 className="h-2.5 w-2.5" />
+                          {isPlayingTr ? "Stop" : "Hear"}
+                        </button>
+                      </div>
+                      <p className="text-[11px] leading-relaxed text-[#225241]">{translated}</p>
+                    </div>
+                  )}
+
+                  {/* Footer meta */}
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold capitalize ${
+                          MOOD_STYLE[note.mood] || MOOD_STYLE.warm
+                        }`}
+                      >
+                        {note.mood}
+                      </span>
+                      {note.urgency === "today" && (
+                        <span className="rounded-full bg-[#C2522D]/12 px-1.5 py-0.5 text-[9px] font-bold text-[#9F3E1E]">
+                          In Call Radar
+                        </span>
+                      )}
+                      {note.sourceLabel === "whatsapp" && (
+                        <span className="rounded-full bg-[#E8DCCA]/80 px-1.5 py-0.5 text-[9px] font-semibold text-[#6E5B4B]">
+                          WhatsApp
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[9px] text-[#8E7A68]">{formatTime(note.createdAt)}</span>
+                  </div>
+                </div>
+              </div>
+            </React.Fragment>
+          );
+        })}
+        <div ref={bottomRef} />
+      </div>
+
+      {/* Warm Bottom Composer */}
+      <div className="shrink-0 border-t border-[#E8DCCA] bg-[#FAF5EC] pt-2.5 pb-2">
+        {/* Roleplay / Sender picker */}
+        <div className="no-scrollbar mb-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <span className="shrink-0 text-[10px] font-semibold text-[#8E7A68]">As:</span>
+          {members.map((m) => {
+            const active = m.id === senderId;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setSenderId(m.id)}
+                className={`flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition ${
+                  active
+                    ? "border-[#231A14] bg-[#231A14] text-[#FAF5EC]"
+                    : "border-[#E8DCCA] bg-[#FFFBF4] text-[#6E5B4B]"
+                }`}
+              >
+                <span
+                  className="inline-block h-2 w-2 rounded-full"
+                  style={{ backgroundColor: m.accentColor }}
+                />
+                {m.name.split(" ")[0]}
+              </button>
+            );
+          })}
+        </div>
+
+        {error && (
+          <p className="mb-2 rounded-xl bg-[#C2522D]/10 px-2.5 py-1.5 text-[11px] text-[#9F3E1E]">
+            {error}
+          </p>
+        )}
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            sendPayload({});
+          }}
+          className="flex items-center gap-1.5 rounded-2xl border border-[#DFC9A6] bg-[#FFFBF4] p-1.5 shadow-sm"
+        >
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={sending}
+            title="Attach WhatsApp .ogg / audio file"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#2F6B55] hover:bg-[#2F6B55]/10"
+          >
+            <Paperclip className="h-4 w-4" />
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="audio/*,.ogg,.opus,.m4a,.wav,.mp3"
+            className="hidden"
+            onChange={handleFileAttach}
+          />
+
+          <input
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            disabled={recording || sending}
+            placeholder={
+              recording
+                ? `Recording ${sender?.name.split(" ")[0]}... 0:${String(seconds).padStart(2, "0")}`
+                : `Message in Hindi, Kannada or Hinglish...`
+            }
+            className="min-w-0 flex-1 bg-transparent px-1.5 text-xs text-[#231A14] placeholder:text-[#9A8572] focus:outline-none"
+          />
+
+          <button
+            type="button"
+            onClick={toggleRecord}
+            disabled={sending}
+            title={recording ? "Stop & send voice note" : "Record voice note"}
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white transition ${
+              recording ? "bg-[#9F3E1E] ring-2 ring-[#C2522D]/40" : "bg-[#C2522D]"
+            }`}
+          >
+            {recording ? (
+              <Square className="h-3.5 w-3.5 fill-current" />
+            ) : (
+              <Mic className="h-4 w-4" />
+            )}
+          </button>
+
+          <button
+            type="submit"
+            disabled={sending || recording || !text.trim()}
+            aria-label="Send message"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#231A14] text-[#FAF5EC] disabled:opacity-35"
+          >
+            {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}

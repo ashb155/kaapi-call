@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Accessibility, Database, Images, Loader2, PhoneCall, Radio, Users } from "lucide-react";
+import { Accessibility, Database, Images, Loader2, MessageCircleHeart, PhoneCall, Radio, Users } from "lucide-react";
 import {
   SEED_EPISODE,
   SEED_FAMILY,
@@ -26,8 +26,9 @@ import { RadioTab } from "./RadioTab";
 import { MemoriesTab } from "./MemoriesTab";
 import { VoiceDropSheet } from "./VoiceDropSheet";
 import { FamilySheet } from "./FamilySheet";
+import { GroupChatTab } from "./GroupChatTab";
 
-type TabKey = "today" | "radio" | "memories";
+type TabKey = "today" | "group" | "radio" | "memories";
 
 export function KaapiCallApp() {
   const [tab, setTab] = useState<TabKey>("today");
@@ -116,7 +117,7 @@ export function KaapiCallApp() {
     const t = params.get("tab");
     const l = params.get("lang");
     const s = params.get("senior");
-    if (t === "today" || t === "radio" || t === "memories") setTab(t);
+    if (t === "today" || t === "group" || t === "radio" || t === "memories") setTab(t);
     if (l === "en-IN" || l === "hi-IN" || l === "kn-IN") setDisplayLang(l);
     if (s === "1" || s === "true") setSeniorMode(true);
 
@@ -359,8 +360,12 @@ export function KaapiCallApp() {
         </header>
 
         {/* Scrollable Content */}
-        <div className="no-scrollbar flex-1 overflow-y-auto px-4 pt-3">
-          <div className="mb-3 flex items-center justify-between px-0.5 text-[11px] font-medium text-[#6E5B4B]">
+        <div
+          className={`no-scrollbar flex-1 px-4 pt-3 ${
+            tab === "group" ? "flex flex-col overflow-hidden" : "overflow-y-auto"
+          }`}
+        >
+          <div className="mb-3 flex shrink-0 items-center justify-between px-0.5 text-[11px] font-medium text-[#6E5B4B]">
             <span>{greeting}</span>
             {liveConnected && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[#2F6B55]/10 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.12em] text-[#2F6B55]">
@@ -401,6 +406,23 @@ export function KaapiCallApp() {
                     setStats(payload.stats);
                     showToast(payload.msg);
                   }}
+                />
+              )}
+
+              {tab === "group" && (
+                <GroupChatTab
+                  members={members}
+                  notes={notes}
+                  displayLang={displayLang}
+                  seniorMode={seniorMode}
+                  onMessageCreated={(updatedNotes, updatedNudges, msg) => {
+                    setNotes(updatedNotes);
+                    if (updatedNudges.length) setNudges(updatedNudges);
+                    hydrateFromBackend();
+                    showToast(msg);
+                  }}
+                  onDeleteNote={handleDeleteNote}
+                  onJumpToRadio={() => setTab("radio")}
                 />
               )}
 
@@ -454,8 +476,8 @@ export function KaapiCallApp() {
           </div>
         )}
 
-        {/* Bottom Mobile Navigation */}
-        <nav className="sticky bottom-0 z-20 grid grid-cols-3 border-t border-[#E8DCCA] bg-[#FFFBF4]/95 px-2 pb-2 pt-2 backdrop-blur-md">
+        {/* Bottom Mobile Navigation (4 cohesive tabs) */}
+        <nav className="sticky bottom-0 z-20 grid grid-cols-4 border-t border-[#E8DCCA] bg-[#FFFBF4]/95 px-1.5 pb-2 pt-2 backdrop-blur-md">
           <button
             type="button"
             onClick={() => setTab("today")}
@@ -464,7 +486,23 @@ export function KaapiCallApp() {
             }`}
           >
             <PhoneCall className="h-5 w-5" />
-            <span className="text-[10px] font-bold">Call Radar</span>
+            <span className="text-[10px] font-bold">Radar</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTab("group")}
+            className={`relative flex flex-col items-center gap-1 rounded-2xl py-1.5 transition ${
+              tab === "group" ? "text-[#C2522D]" : "text-[#8E7A68]"
+            }`}
+          >
+            <MessageCircleHeart className="h-5 w-5" />
+            <span className="text-[10px] font-bold">Group</span>
+            {notes.length > 0 && (
+              <span className="absolute right-3 top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#2F6B55] px-1 text-[9px] font-bold text-white">
+                {notes.length}
+              </span>
+            )}
           </button>
 
           <button
@@ -475,7 +513,7 @@ export function KaapiCallApp() {
             }`}
           >
             <Radio className="h-5 w-5" />
-            <span className="text-[10px] font-bold">Sunday Radio</span>
+            <span className="text-[10px] font-bold">Radio</span>
           </button>
 
           <button
