@@ -12,13 +12,21 @@ import {
   Volume2,
 } from "lucide-react";
 import { LANGUAGES } from "@/lib/languages";
-import { playAudioUrl, speakFallback } from "@/lib/audio";
+import { playAudioUrl, readAudioDuration, speakFallback } from "@/lib/audio";
 import type {
   CallNudge,
   FamilyMember,
   SupportedLang,
   VoiceNote,
 } from "@/lib/types";
+
+export interface UnsentRecording {
+  audioBlob: Blob;
+  filename: string;
+  sourceLabel: "mic" | "whatsapp";
+  durationSec: number;
+  memberId: string;
+}
 
 interface GroupChatTabProps {
   members: FamilyMember[];
@@ -27,6 +35,9 @@ interface GroupChatTabProps {
   seniorMode: boolean;
   onMessageCreated: (notes: VoiceNote[], nudges: CallNudge[], toastMsg: string) => void;
   onDeleteNote: (noteId: string) => void;
+  onRetryNote: (noteId: string) => void;
+  unsent: UnsentRecording[];
+  setUnsent: React.Dispatch<React.SetStateAction<UnsentRecording[]>>;
   onJumpToRadio: () => void;
 }
 
@@ -62,6 +73,9 @@ export function GroupChatTab({
   seniorMode,
   onMessageCreated,
   onDeleteNote,
+  onRetryNote,
+  unsent,
+  setUnsent,
   onJumpToRadio,
 }: GroupChatTabProps) {
   const [senderId, setSenderId] = useState(members[members.length - 1]?.id || members[0]?.id || "diya");
@@ -95,6 +109,7 @@ export function GroupChatTab({
     let cancelled = false;
     const missing = notes.filter(
       (n) =>
+        n.status === "ready" &&
         displayLang !== n.language &&
         !n.translations[displayLang] &&
         !dynamicTranslations[`${n.id}:${displayLang}`]
@@ -108,7 +123,7 @@ export function GroupChatTab({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text: note.originalTranscript,
-          sourceLang: note.language,
+          sourceLang: String(note.language) === "unknown" ? "auto" : note.language,
           targetLang: displayLang,
         }),
       })
@@ -132,43 +147,37 @@ export function GroupChatTab({
     };
   }, []);
 
-  async function sendPayload(opts: {
-    audioBlob?: Blob;
-    filename?: string;
-    sourceLabel?: "mic" | "whatsapp";
-    textOverride?: string;
-    durationSec?: number;
-  }) {
-    const cleanText = (opts.textOverride ?? text).trim();
-    if (!opts.audioBlob && !cleanText) return;
+  // Sends one recording, or the typed text when there is none
+  async function sendPayload(recording?: UnsentRecording) {
+    const cleanText = text.trim();
+    if (!recording && !cleanText) return;
+    const from = memberMap.get(recording?.memberId ?? "") || sender;
 
     setSending(true);
     setError(null);
     try {
       const fd = new FormData();
-      if (opts.audioBlob) {
-        fd.append("file", opts.audioBlob, opts.filename || "voice-note.webm");
-      }
-      fd.append("memberId", sender.id);
-      fd.append("language", opts.audioBlob ? "unknown" : sender.preferredLang);
-      fd.append("durationSec", String(Math.max(5, opts.durationSec || Math.max(6, Math.round(cleanText.split(/\s+/).length * 0.6)))));
-      fd.append("sourceLabel", opts.sourceLabel || "mic");
-      if (cleanText) fd.append("demoText", cleanText);
+      if (recording) fd.append("file", recording.audioBlob, recording.filename);
+      else fd.append("demoText", cleanText);
+      fd.append("memberId", from.id);
+      fd.append("language", recording ? "unknown" : from.preferredLang);
+      fd.append("durationSec", String(recording?.durationSec ?? 0));
+      fd.append("sourceLabel", recording?.sourceLabel ?? "mic");
 
       const res = await fetch("/api/voice-note", { method: "POST", body: fd });
       const d = await res.json();
       if (!res.ok) throw new Error(d.error || "Could not send message");
 
-      setText("");
+      if (recording) setUnsent((list) => list.filter((r) => r !== recording));
+      else setText("");
       setSeconds(0);
       onMessageCreated(
         d.notes || [d.note, ...notes],
         d.nudges || [],
-        opts.audioBlob
-          ? `Voice note from ${sender.name.split(" ")[0]} translated & synced!`
-          : `Sent as ${sender.name.split(" ")[0]} — Call Radar updated!`
+        recording ? "Saved. Listening to it now." : `Sent as ${from.name.split(" ")[0]}`
       );
     } catch (err) {
+      if (recording) setUnsent((list) => (list.includes(recording) ? list : [...list, recording]));
       setError(err instanceof Error ? err.message : "Failed to send");
     } finally {
       setSending(false);
@@ -194,19 +203,26 @@ export function GroupChatTab({
       rec.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
       };
+      let startedAt = Date.now();
       rec.onstop = () => {
+        const durationSec = Math.round((Date.now() - startedAt) / 1000);
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(chunksRef.current, { type: rec.mimeType || "audio/webm" });
-        const dur = Math.max(4, seconds || 6);
+        if (blob.size === 0) {
+          setError("Nothing was recorded. Please try again.");
+          return;
+        }
         sendPayload({
           audioBlob: blob,
           filename: "group-voice.webm",
           sourceLabel: "mic",
-          durationSec: dur,
+          durationSec,
+          memberId: sender.id,
         });
       };
       recorderRef.current = rec;
       rec.start();
+      startedAt = Date.now();
       setRecording(true);
       setSeconds(0);
       timerRef.current = window.setInterval(() => {
@@ -225,16 +241,17 @@ export function GroupChatTab({
     }
   }
 
-  function handleFileAttach(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleFileAttach(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
     sendPayload({
       audioBlob: file,
       filename: file.name,
       sourceLabel: "whatsapp",
-      durationSec: 18,
+      durationSec: await readAudioDuration(file),
+      memberId: sender.id,
     });
-    e.target.value = "";
   }
 
   async function playBubble(note: VoiceNote, useTranslated: boolean) {
@@ -261,7 +278,6 @@ export function GroupChatTab({
     const spokenText = useTranslated
       ? dynamicTranslations[`${note.id}:${displayLang}`] ||
         note.translations[displayLang] ||
-        note.englishSummary ||
         note.originalTranscript
       : note.originalTranscript;
 
@@ -325,7 +341,6 @@ export function GroupChatTab({
           const translated =
             dynamicTranslations[`${note.id}:${displayLang}`] ||
             note.translations[displayLang] ||
-            note.englishSummary ||
             note.originalTranscript;
           const showTranslation = displayLang !== note.language && translated !== note.originalTranscript;
           const isPlayingOrig = speakingId === `${note.id}-orig`;
@@ -365,9 +380,11 @@ export function GroupChatTab({
                         {member?.name.split(" ")[0] || "Family"}
                       </span>
                       <span className="text-[10px] text-[#8E7A68]">{member?.city || ""}</span>
-                      <span className="rounded bg-[#FAF5EC] px-1.5 py-0.5 text-[9px] font-semibold text-[#6E5B4B]">
-                        {LANGUAGES[note.language]?.nativeLabel || note.language}
-                      </span>
+                      {String(note.language) !== "unknown" && (
+                        <span className="rounded bg-[#FAF5EC] px-1.5 py-0.5 text-[9px] font-semibold text-[#6E5B4B]">
+                          {LANGUAGES[note.language]?.nativeLabel || note.language}
+                        </span>
+                      )}
                     </div>
 
                     {confirmNoteId === note.id ? (
@@ -393,40 +410,59 @@ export function GroupChatTab({
                     )}
                   </div>
 
-                  {/* Audio Strip (Original clip or Bulbul TTS) */}
-                  <div className="mb-2 flex items-center gap-2 rounded-xl bg-white/75 px-2.5 py-1.5">
-                    <button
-                      type="button"
-                      onClick={() => playBubble(note, false)}
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#C2522D] text-white"
-                      title="Play original voice"
-                    >
-                      {isPlayingOrig ? (
-                        <Square className="h-2.5 w-2.5 fill-current" />
-                      ) : (
-                        <Volume2 className="h-3.5 w-3.5" />
+                  {/* Audio Strip (Original clip or Bulbul TTS, which only speaks our languages) */}
+                  {(note.audioUrl || LANGUAGES[note.language]) && (
+                    <div className="mb-2 flex items-center gap-2 rounded-xl bg-white/75 px-2.5 py-1.5">
+                      <button
+                        type="button"
+                        onClick={() => playBubble(note, false)}
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#C2522D] text-white"
+                        title="Play original voice"
+                      >
+                        {isPlayingOrig ? (
+                          <Square className="h-2.5 w-2.5 fill-current" />
+                        ) : (
+                          <Volume2 className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                      <div className="flex flex-1 items-center gap-0.5">
+                        {[32, 60, 44, 85, 52, 92, 40, 74, 36, 62, 48, 80, 38, 56].map((h, i) => (
+                          <span
+                            key={i}
+                            className={`flex-1 rounded-full transition-all ${
+                              isPlayingOrig ? "bg-[#C2522D]" : "bg-[#C2522D]/35"
+                            }`}
+                            style={{ height: `${Math.max(5, Math.round(h / 4.2))}px` }}
+                          />
+                        ))}
+                      </div>
+                      {note.durationSec > 0 && (
+                        <span className="text-[10px] font-semibold text-[#6E5B4B]">
+                          {note.durationSec}s
+                        </span>
                       )}
-                    </button>
-                    <div className="flex flex-1 items-center gap-0.5">
-                      {[32, 60, 44, 85, 52, 92, 40, 74, 36, 62, 48, 80, 38, 56].map((h, i) => (
-                        <span
-                          key={i}
-                          className={`flex-1 rounded-full transition-all ${
-                            isPlayingOrig ? "bg-[#C2522D]" : "bg-[#C2522D]/35"
-                          }`}
-                          style={{ height: `${Math.max(5, Math.round(h / 4.2))}px` }}
-                        />
-                      ))}
                     </div>
-                    <span className="text-[10px] font-semibold text-[#6E5B4B]">
-                      {note.durationSec}s
-                    </span>
-                  </div>
+                  )}
 
                   {/* Transcript + Auto-Translated Subtitle */}
                   <p className={`leading-relaxed text-[#231A14] ${seniorMode ? "text-sm" : "text-xs"}`}>
                     {note.originalTranscript}
                   </p>
+                  {note.status === "processing" && (
+                    <p className="text-xs text-[#6E5B4B]">Listening to it now</p>
+                  )}
+                  {note.status === "failed" && (
+                    <div className="flex items-center justify-between gap-2 text-xs text-[#9F3E1E]">
+                      <span>We couldn&apos;t read this one.{note.audioUrl && " Tap to listen."}</span>
+                      <button
+                        type="button"
+                        onClick={() => onRetryNote(note.id)}
+                        className="shrink-0 rounded-lg bg-[#C2522D] px-2.5 py-1.5 text-[11px] font-semibold text-white"
+                      >
+                        Try again
+                      </button>
+                    </div>
+                  )}
 
                   {showTranslation && (
                     <div className="mt-2 rounded-xl border border-[#2F6B55]/20 bg-[#2F6B55]/[0.06] px-2.5 py-1.5">
@@ -450,13 +486,15 @@ export function GroupChatTab({
                   {/* Footer meta */}
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
                     <div className="flex flex-wrap items-center gap-1">
-                      <span
-                        className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold capitalize ${
-                          MOOD_STYLE[note.mood] || MOOD_STYLE.warm
-                        }`}
-                      >
-                        {note.mood}
-                      </span>
+                      {note.mood && (
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold capitalize ${
+                            MOOD_STYLE[note.mood] || MOOD_STYLE.warm
+                          }`}
+                        >
+                          {note.mood}
+                        </span>
+                      )}
                       {note.urgency === "today" && (
                         <span className="rounded-full bg-[#C2522D]/12 px-1.5 py-0.5 text-[9px] font-bold text-[#9F3E1E]">
                           In Call Radar
@@ -512,10 +550,30 @@ export function GroupChatTab({
           </p>
         )}
 
+        {unsent.map((r, i) => (
+          <div
+            key={i}
+            className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[#C2522D]/30 bg-[#FFFBF4] px-2.5 py-1.5 text-[11px] text-[#231A14]"
+          >
+            <span>
+              Not sent yet: {memberMap.get(r.memberId)?.name.split(" ")[0] || "your"} recording
+              {r.durationSec > 0 && ` (${r.durationSec}s)`}
+            </span>
+            <button
+              type="button"
+              onClick={() => sendPayload(r)}
+              disabled={sending || recording}
+              className="shrink-0 rounded-lg bg-[#C2522D] px-2.5 py-1.5 font-semibold text-white disabled:opacity-50"
+            >
+              Send again
+            </button>
+          </div>
+        ))}
+
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            sendPayload({});
+            sendPayload();
           }}
           className="flex items-center gap-1.5 rounded-2xl border border-[#DFC9A6] bg-[#FFFBF4] p-1.5 shadow-sm"
         >

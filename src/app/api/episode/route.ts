@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
     const language: SupportedLang = body.language || "en-IN";
     const meta = LANGUAGES[language];
     const membersMap = new Map(dbState.members.map((m) => [m.id, m]));
-    const notes = dbState.notes;
+    const notes = dbState.notes.filter((n) => n.status === "ready");
     const nudges = dbState.nudges;
     const memories = dbState.memories;
 
@@ -139,6 +139,7 @@ export async function POST(req: NextRequest) {
     }
 
     const digestLines = notes
+      .filter((n) => n.englishSummary)
       .slice(0, 5)
       .map((n) => {
         const m = membersMap.get(n.memberId);

@@ -42,6 +42,7 @@ interface TodayTabProps {
   onJumpToRadio: () => void;
   onToggleCalled: (memberId: string, nudgeId: string, called: boolean) => void;
   onDeleteNote: (noteId: string) => void;
+  onRetryNote: (noteId: string) => void;
   onRemindersChanged: (reminders: CallReminder[], msg: string) => void;
   onRecapSaved: (data: {
     members: FamilyMember[];
@@ -86,6 +87,7 @@ export function TodayTab({
   onJumpToRadio,
   onToggleCalled,
   onDeleteNote,
+  onRetryNote,
   onRemindersChanged,
   onRecapSaved,
   onError,
@@ -127,7 +129,7 @@ export function TodayTab({
 
   // Live on-demand translation of Call Radar starters across all 10 Indian languages
   useEffect(() => {
-    if (displayLang === "en-IN" || displayLang === "hi-IN" || displayLang === "kn-IN") return;
+    if (displayLang === "en-IN") return;
     let cancelled = false;
     nudges.slice(0, 6).forEach((nudge) => {
       const key = `${nudge.id}:${displayLang}`;
@@ -653,6 +655,7 @@ export function TodayTab({
                 ? nudge.starters[displayLang]
                 : nudge.starters["en-IN"]);
             const showRecap = recapMemberId === member.id;
+            const linkedNote = notes.find((n) => n.id === nudge.linkedNoteId);
 
             return (
               <article
@@ -693,14 +696,37 @@ export function TodayTab({
                 <p className={`font-display font-medium leading-snug text-[#231A14] ${seniorMode ? "text-xl" : "text-[17px]"}`}>
                   {nudge.headline}
                 </p>
-                <p className={`mt-1 leading-relaxed text-[#6E5B4B] ${seniorMode ? "text-sm" : "text-xs"}`}>
-                  {nudge.reason}
-                </p>
+                {nudge.reason && (
+                  <p className={`mt-1 leading-relaxed text-[#6E5B4B] ${seniorMode ? "text-sm" : "text-xs"}`}>
+                    {linkedNote?.status === "processing" ? "Listening to it now" : nudge.reason}
+                  </p>
+                )}
+                {linkedNote?.status === "failed" && (
+                  <>
+                    {linkedNote.audioUrl && (
+                      <audio
+                        src={linkedNote.audioUrl}
+                        controls
+                        preload="metadata"
+                        className="mt-2 h-8 w-full"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onRetryNote(linkedNote.id)}
+                      className="mt-2 rounded-lg bg-[#C2522D] px-2.5 py-1.5 text-[11px] font-semibold text-white"
+                    >
+                      Try again
+                    </button>
+                  </>
+                )}
 
-                <div className="mt-2.5 flex items-center gap-1.5 text-[11px] font-medium text-[#2F6B55]">
-                  <Clock className="h-3.5 w-3.5" />
-                  <span>{nudge.bestWindow}</span>
-                </div>
+                {nudge.bestWindow && (
+                  <div className="mt-2.5 flex items-center gap-1.5 text-[11px] font-medium text-[#2F6B55]">
+                    <Clock className="h-3.5 w-3.5" />
+                    <span>{nudge.bestWindow}</span>
+                  </div>
+                )}
 
                 {(starters ?? []).length > 0 && (
                   <div className="mt-3 space-y-1.5 rounded-2xl bg-[#FAF5EC] p-3">
@@ -864,10 +890,8 @@ export function TodayTab({
         <div className="space-y-2">
           {notes.slice(0, 5).map((note) => {
             const member = memberMap.get(note.memberId);
-            const shownText =
-              note.translations[displayLang] ||
-              note.englishSummary ||
-              note.originalTranscript;
+            const translated =
+              displayLang !== note.language ? note.translations[displayLang] : undefined;
 
             return (
               <div
@@ -885,9 +909,11 @@ export function TodayTab({
                     <span className="text-xs font-semibold text-[#231A14]">
                       {member?.name.split(" ")[0] || "Family"}
                     </span>
-                    <span className="rounded-md bg-[#FAF5EC] px-1.5 py-0.5 text-[10px] font-medium text-[#6E5B4B]">
-                      {LANGUAGES[note.language]?.nativeLabel || note.language}
-                    </span>
+                    {String(note.language) !== "unknown" && (
+                      <span className="rounded-md bg-[#FAF5EC] px-1.5 py-0.5 text-[10px] font-medium text-[#6E5B4B]">
+                        {LANGUAGES[note.language]?.nativeLabel || note.language}
+                      </span>
+                    )}
                     {note.sourceLabel === "whatsapp" && (
                       <span className="rounded-md bg-[#2F6B55]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#2F6B55]">
                         WhatsApp
@@ -895,7 +921,9 @@ export function TodayTab({
                     )}
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[10px] text-[#8E7A68]">{note.durationSec}s</span>
+                    {note.durationSec > 0 && (
+                      <span className="text-[10px] text-[#8E7A68]">{note.durationSec}s</span>
+                    )}
                     {confirmNoteId === note.id ? (
                       <button
                         type="button"
@@ -920,9 +948,24 @@ export function TodayTab({
                   </div>
                 </div>
                 <p className={`leading-relaxed text-[#3A281A] ${seniorMode ? "text-sm" : "text-xs"}`}>
-                  {shownText}
+                  {translated || note.originalTranscript}
                 </p>
-                {displayLang !== note.language && (
+                {note.status === "processing" && (
+                  <p className="text-xs text-[#6E5B4B]">Listening to it now</p>
+                )}
+                {note.status === "failed" && (
+                  <div className="flex items-center justify-between gap-2 text-xs text-[#9F3E1E]">
+                    <span>We couldn&apos;t read this one.{note.audioUrl && " Tap to listen."}</span>
+                    <button
+                      type="button"
+                      onClick={() => onRetryNote(note.id)}
+                      className="shrink-0 rounded-lg bg-[#C2522D] px-2.5 py-1.5 text-[11px] font-semibold text-white"
+                    >
+                      Try again
+                    </button>
+                  </div>
+                )}
+                {translated && (
                   <p className="mt-1 line-clamp-1 text-[11px] italic text-[#8E7A68]">
                     Original: {note.originalTranscript}
                   </p>

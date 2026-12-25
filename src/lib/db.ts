@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { SEED_EPISODE, SEED_FAMILY, SEED_MEMORIES, SEED_NOTES, SEED_NUDGES } from "./seed";
@@ -32,7 +33,20 @@ function getDb(): DatabaseSync {
   initSchema(db);
   seedIfEmpty(db);
   _db = db;
+  failInterruptedNotes(db);
   return db;
+}
+
+// Once per server process, not per module: the dev server reloads this file while notes are running.
+const globalForDb = globalThis as unknown as { __kaapiCheckedInterrupted?: boolean };
+
+function failInterruptedNotes(db: DatabaseSync): void {
+  if (globalForDb.__kaapiCheckedInterrupted) return;
+  const rows = db
+    .prepare("SELECT id FROM voice_notes WHERE status = 'processing' ORDER BY created_at ASC")
+    .all() as Array<{ id: string }>;
+  for (const { id } of rows) failVoiceNote(id, "interrupted");
+  globalForDb.__kaapiCheckedInterrupted = true;
 }
 
 function initSchema(db: DatabaseSync): void {
@@ -172,6 +186,16 @@ function initSchema(db: DatabaseSync): void {
     db.exec("ALTER TABLE members ADD COLUMN voice_gender TEXT NOT NULL DEFAULT 'female';");
     // Ensure seeded Papa immediately gets a warm male voice on existing DBs
     db.prepare("UPDATE members SET voice_gender = 'male' WHERE id = 'papa'").run();
+  } catch {
+    // Column already exists
+  }
+  try {
+    db.exec("ALTER TABLE voice_notes ADD COLUMN status TEXT NOT NULL DEFAULT 'ready';");
+  } catch {
+    // Column already exists
+  }
+  try {
+    db.exec("ALTER TABLE voice_notes ADD COLUMN fail_reason TEXT;");
   } catch {
     // Column already exists
   }
@@ -379,6 +403,26 @@ function seedDefaultReminders(db: DatabaseSync): void {
   );
 }
 
+function rowToNote(r: Record<string, unknown>): VoiceNote {
+  return {
+    id: String(r.id),
+    memberId: String(r.member_id),
+    createdAt: String(r.created_at),
+    durationSec: Number(r.duration_sec),
+    language: String(r.language) as SupportedLang,
+    originalTranscript: String(r.original_transcript),
+    englishSummary: String(r.english_summary),
+    translations: JSON.parse(String(r.translations_json || "{}")),
+    mood: String(r.mood) as MoodTag | "",
+    urgency: String(r.urgency) as UrgencyLevel,
+    sourceLabel: String(r.source_label) === "whatsapp" ? "whatsapp" : "mic",
+    audioUrl: r.audio_url ? String(r.audio_url) : undefined,
+    sourceMode: String(r.source_mode) === "live" ? "live" : "demo",
+    status: String(r.status) as VoiceNote["status"],
+    failReason: r.fail_reason ? (String(r.fail_reason) as VoiceNote["failReason"]) : undefined,
+  };
+}
+
 export function getFullState(): {
   family: FamilyProfile;
   members: FamilyMember[];
@@ -424,21 +468,7 @@ export function getFullState(): {
   const noteRows = db
     .prepare("SELECT * FROM voice_notes WHERE family_id = ? ORDER BY created_at DESC LIMIT 50")
     .all(DEFAULT_FAMILY_ID) as Array<Record<string, unknown>>;
-  const notes: VoiceNote[] = noteRows.map((r) => ({
-    id: String(r.id),
-    memberId: String(r.member_id),
-    createdAt: String(r.created_at),
-    durationSec: Number(r.duration_sec),
-    language: String(r.language) as SupportedLang,
-    originalTranscript: String(r.original_transcript),
-    englishSummary: String(r.english_summary),
-    translations: JSON.parse(String(r.translations_json || "{}")),
-    mood: String(r.mood) as MoodTag,
-    urgency: String(r.urgency) as UrgencyLevel,
-    sourceLabel: String(r.source_label) === "whatsapp" ? "whatsapp" : "mic",
-    audioUrl: r.audio_url ? String(r.audio_url) : undefined,
-    sourceMode: String(r.source_mode) === "live" ? "live" : "demo",
-  }));
+  const notes: VoiceNote[] = noteRows.map(rowToNote);
 
   const todayPrefix = new Date().toISOString().slice(0, 10);
   const nudgeRows = db
@@ -691,11 +721,11 @@ export function getMemberById(memberId: string): FamilyMember | null {
   };
 }
 
-export function saveVoiceNoteAndNudge(note: VoiceNote, nudge: CallNudge): void {
+export function insertPendingNote(note: VoiceNote): void {
   const db = getDb();
   db.prepare(`
-    INSERT INTO voice_notes (id, family_id, member_id, created_at, duration_sec, language, original_transcript, english_summary, translations_json, mood, urgency, source_label, audio_url, source_mode)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO voice_notes (id, family_id, member_id, created_at, duration_sec, language, original_transcript, english_summary, translations_json, mood, urgency, source_label, audio_url, source_mode, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'processing')
   `).run(
     note.id,
     DEFAULT_FAMILY_ID,
@@ -712,31 +742,121 @@ export function saveVoiceNoteAndNudge(note: VoiceNote, nudge: CallNudge): void {
     note.audioUrl ?? null,
     note.sourceMode
   );
-
-  // Replace older nudge for the same family member so Call Radar stays crisp and de-duplicated
-  db.prepare("DELETE FROM call_nudges WHERE family_id = ? AND member_id = ?").run(
-    DEFAULT_FAMILY_ID,
-    nudge.memberId
-  );
-
-  db.prepare(`
-    INSERT INTO call_nudges (id, family_id, member_id, urgency, headline, reason, best_window, starters_json, linked_note_id, called_at, created_at, source_mode)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    nudge.id,
-    DEFAULT_FAMILY_ID,
-    nudge.memberId,
-    nudge.urgency,
-    nudge.headline,
-    nudge.reason,
-    nudge.bestWindow,
-    JSON.stringify(nudge.starters),
-    nudge.linkedNoteId ?? note.id,
-    null,
-    new Date().toISOString(),
-    nudge.sourceMode
-  );
   emitLiveUpdate("notes");
+}
+
+export function getVoiceNote(id: string): VoiceNote | null {
+  const r = getDb()
+    .prepare("SELECT * FROM voice_notes WHERE family_id = ? AND id = ?")
+    .get(DEFAULT_FAMILY_ID, id) as Record<string, unknown> | undefined;
+  return r ? rowToNote(r) : null;
+}
+
+// Ends a note's processing and writes its card together, or does neither.
+// A note deleted in the meantime matches no row, so it gets no card either.
+function settleNote(updateNote: (db: DatabaseSync) => number | bigint, nudge: CallNudge): void {
+  const db = getDb();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    if (Number(updateNote(db)) > 0) {
+      // Replace older nudge for the same family member so Call Radar stays crisp and de-duplicated
+      db.prepare("DELETE FROM call_nudges WHERE family_id = ? AND member_id = ?").run(
+        DEFAULT_FAMILY_ID,
+        nudge.memberId
+      );
+      db.prepare(`
+        INSERT INTO call_nudges (id, family_id, member_id, urgency, headline, reason, best_window, starters_json, linked_note_id, called_at, created_at, source_mode)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        nudge.id,
+        DEFAULT_FAMILY_ID,
+        nudge.memberId,
+        nudge.urgency,
+        nudge.headline,
+        nudge.reason,
+        nudge.bestWindow,
+        JSON.stringify(nudge.starters),
+        nudge.linkedNoteId ?? null,
+        null,
+        new Date().toISOString(),
+        nudge.sourceMode
+      );
+    }
+    db.exec("COMMIT");
+  } catch (err) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // SQLite already rolled back by itself
+    }
+    throw err;
+  }
+  emitLiveUpdate("notes");
+}
+
+export function finishVoiceNote(note: VoiceNote, nudge: CallNudge): void {
+  settleNote(
+    (db) =>
+      db
+        .prepare(
+          `UPDATE voice_notes
+           SET status = 'ready', fail_reason = NULL, language = ?, original_transcript = ?, english_summary = ?, translations_json = ?, mood = ?, urgency = ?
+           WHERE family_id = ? AND id = ? AND status = 'processing'`
+        )
+        .run(
+          note.language,
+          note.originalTranscript,
+          note.englishSummary,
+          JSON.stringify(note.translations),
+          note.mood,
+          note.urgency,
+          DEFAULT_FAMILY_ID,
+          note.id
+        ).changes,
+    { ...nudge, linkedNoteId: note.id }
+  );
+}
+
+export function failVoiceNote(id: string, reason: NonNullable<VoiceNote["failReason"]>): void {
+  const note = getVoiceNote(id);
+  if (!note) return;
+  settleNote(
+    (db) =>
+      db
+        .prepare(
+          `UPDATE voice_notes SET status = 'failed', fail_reason = ?, urgency = 'today'
+           WHERE family_id = ? AND id = ? AND status = 'processing'`
+        )
+        .run(reason, DEFAULT_FAMILY_ID, id).changes,
+    {
+      id: crypto.randomUUID(),
+      memberId: note.memberId,
+      urgency: "today",
+      headline: newNoteHeadline(note.memberId),
+      reason: "We couldn't read it. Tap to listen.",
+      bestWindow: "",
+      starters: { "en-IN": [], "hi-IN": [], "kn-IN": [] },
+      linkedNoteId: id,
+      sourceMode: note.sourceMode,
+    }
+  );
+}
+
+export function newNoteHeadline(memberId: string): string {
+  return `New note from ${getMemberById(memberId)?.name.split(" ")[0] || "your family"}`;
+}
+
+// Only a failed note can restart, so a double tap starts it once.
+export function restartVoiceNote(id: string): boolean {
+  const res = getDb()
+    .prepare(
+      `UPDATE voice_notes SET status = 'processing', fail_reason = NULL
+       WHERE family_id = ? AND id = ? AND status = 'failed'`
+    )
+    .run(DEFAULT_FAMILY_ID, id);
+  if (Number(res.changes) === 0) return false;
+  emitLiveUpdate("notes");
+  return true;
 }
 
 export function logFamilyCall(input: {
@@ -983,6 +1103,11 @@ export function deleteVoiceNote(noteId: string): { deleted: boolean; audioUrl?: 
     .get(DEFAULT_FAMILY_ID, noteId) as { audio_url?: string | null } | undefined;
   if (!row) return { deleted: false };
 
+  // "Tap to listen" is untrue once the recording is gone, so that card goes with it
+  db.prepare(
+    `DELETE FROM call_nudges WHERE family_id = ? AND linked_note_id IN
+       (SELECT id FROM voice_notes WHERE id = ? AND status = 'failed')`
+  ).run(DEFAULT_FAMILY_ID, noteId);
   db.prepare("DELETE FROM voice_notes WHERE family_id = ? AND id = ?").run(
     DEFAULT_FAMILY_ID,
     noteId

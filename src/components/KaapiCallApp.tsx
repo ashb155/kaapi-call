@@ -26,7 +26,7 @@ import { RadioTab } from "./RadioTab";
 import { MemoriesTab } from "./MemoriesTab";
 import { VoiceDropSheet } from "./VoiceDropSheet";
 import { FamilySheet } from "./FamilySheet";
-import { GroupChatTab } from "./GroupChatTab";
+import { GroupChatTab, type UnsentRecording } from "./GroupChatTab";
 
 type TabKey = "today" | "group" | "radio" | "memories";
 
@@ -48,6 +48,8 @@ export function KaapiCallApp() {
   const [episodes, setEpisodes] = useState<WeeklyEpisode[]>([SEED_EPISODE]);
   const [memories, setMemories] = useState<MemoryItem[]>(SEED_MEMORIES);
   const [stats, setStats] = useState<BackendStats | null>(null);
+  // Kept here, not in the Group tab, so switching tabs doesn't lose a recording that failed to send
+  const [unsent, setUnsent] = useState<UnsentRecording[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const [liveConnected, setLiveConnected] = useState(false);
   const [greeting, setGreeting] = useState("Welcome back");
@@ -170,7 +172,10 @@ export function KaapiCallApp() {
 
     // Real-time Server-Sent Events sync across tabs / phones
     const es = new EventSource("/api/events");
-    es.onopen = () => setLiveConnected(true);
+    es.onopen = () => {
+      setLiveConnected(true);
+      hydrateFromBackend(); // catch up on anything missed while the phone was asleep
+    };
     es.onerror = () => setLiveConnected(false);
     es.onmessage = (ev) => {
       try {
@@ -197,7 +202,7 @@ export function KaapiCallApp() {
     setNudges(updatedNudges);
     setTab("today");
     hydrateFromBackend();
-    showToast("Saved & Call Radar updated live!");
+    showToast("Saved. Listening to it now.");
   }
 
   async function handleToggleCalled(memberId: string, nudgeId: string, called: boolean) {
@@ -215,6 +220,19 @@ export function KaapiCallApp() {
       showToast(called ? "Call logged & streak updated!" : "Unmarked call");
     } catch {
       showToast("Could not update call log");
+    }
+  }
+
+  async function handleRetryNote(noteId: string) {
+    try {
+      const res = await fetch(`/api/voice-note/${noteId}/retry`, { method: "POST" });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error);
+      if (Array.isArray(d.notes)) setNotes(d.notes);
+      if (Array.isArray(d.nudges)) setNudges(d.nudges);
+      if (d.stats) setStats(d.stats);
+    } catch {
+      showToast("Could not try again. Please check your connection.");
     }
   }
 
@@ -509,6 +527,7 @@ export function KaapiCallApp() {
                   onJumpToRadio={() => setTab("radio")}
                   onToggleCalled={handleToggleCalled}
                   onDeleteNote={handleDeleteNote}
+                  onRetryNote={handleRetryNote}
                   onRemindersChanged={(updated, msg) => {
                     setReminders(updated);
                     hydrateFromBackend();
@@ -531,6 +550,8 @@ export function KaapiCallApp() {
                   notes={notes}
                   displayLang={displayLang}
                   seniorMode={seniorMode}
+                  unsent={unsent}
+                  setUnsent={setUnsent}
                   onMessageCreated={(updatedNotes, updatedNudges, msg) => {
                     setNotes(updatedNotes);
                     if (updatedNudges.length) setNudges(updatedNudges);
@@ -538,6 +559,7 @@ export function KaapiCallApp() {
                     showToast(msg);
                   }}
                   onDeleteNote={handleDeleteNote}
+                  onRetryNote={handleRetryNote}
                   onJumpToRadio={() => setTab("radio")}
                 />
               )}
