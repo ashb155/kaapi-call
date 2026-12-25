@@ -1,26 +1,135 @@
 # Kaapi & Call
 
-**Live Call Radar · Weekly Sunday Family Radio · Evergreen Photo Memory Wall**
+**A multilingual family voice circle, daily call tracker, weekly Sunday radio show, and evergreen photo memory wall — built for Hindi, Kannada & English/Hinglish families.**
 
-Built for the **Sarvam AI Year-End Hackathon 2026** (*Resolution 06: Call Family More*).
+Built for the **Sarvam AI Year-End Hackathon 2026** (*Resolution 06 · Call Family More*).
 
-## What it does
-1. **Call Radar (Regular / Live):** Drop a messy voice note (or WhatsApp `.ogg`) in **Hindi, Kannada, or English/Hinglish**. Kaapi & Call extracts mood & urgency and immediately surfaces *who needs a call today*, *best time to call*, and *2 non-awkward starters* (no more "had food?").
-2. **Sunday Radio (Weekly Edition):** Once a week (or on-demand via **Generate Fresh Sunday Preview**), Kaapi & Call weaves all collected family updates, Call Radar nudges, and Memory Wall highlights into a warm radio show narrated in your preferred language.
-3. **Memory Wall (Evergreen):** Upload an old family photo, wedding invite, or handwritten recipe card. **Sarvam Vision Document AI** extracts printed/handwritten text when present, crafts a warm interview question for your elder, and pins their translated voice story permanently onto the photo.
+---
 
-## Sarvam AI Stack
-- **Speech-to-Text:** `saaras:v4` (`POST /speech-to-text`, `mode=codemix`)
-- **Reasoning & Scripts:** `sarvam-105b` (`POST /v2/chat/completions`)
-- **Translation:** `mayura:v1` with `sarvam-translate:v1` fallback (`POST /translate`)
-- **Text-to-Speech:** `bulbul:v4-flash` with `bulbul:v3` fallback (`POST /text-to-speech`)
-- **Document AI / OCR:** Sarvam Vision (`POST /doc-ai/v1/job/parse`)
+## Why Kaapi & Call?
 
-## Run locally
+Most people don't stop calling family because they don't care — they stop because of **language gaps**, **awkward *"had food?"* small talk**, **missed timing**, and **chaotic voice notes buried in group chats**.
+
+**Kaapi & Call** turns that chaos into a calm, realistic rhythm:
+
+| Tab | Cadence | What it does |
+|---|---|---|
+| **Group** *(default)* | Real-time | Warm family voice-note chat room where every clip/message shows its **original script + audio** alongside auto-translated subtitles in **EN / HI / KN** and mood/urgency tags. Includes a **`As:`** sender picker to switch personas or attach WhatsApp `.ogg` clips. |
+| **Radar** | Daily / Regular | **Call Rhythm** weekly progress bar (`X of Y reached`), persistent **Daily Reminders** (Once / Daily / Weekly rollover, `+3h` snooze, `.ics` calendar download), **Live Call Radar** nudges with non-awkward starters (and Bulbul voice playback), a **10s Post-Call Voice Recap** that auto-creates follow-up reminders, and **"Ask Your Family"** voice/text search. |
+| **Radio** | **Weekly** (Sunday) | Compiles the week's scattered notes, Call Radar picks, and Memory Wall highlights into a cozy host-narrated Sunday episode in **English/Hinglish, Hindi, or Kannada**. Features a live **Web Audio `AnalyserNode` waveform**, interactive scrubber, **cached Bulbul WAV playback**, past Sunday archive, **Share Link** (WhatsApp), and one-tap **Reply by Voice**. |
+| **Memories** | Evergreen | Polaroid-style archive for old family photos, wedding invites, and handwritten recipe cards. **Sarvam Vision OCR** extracts printed/handwritten text when present, generates a warm interview question for elders, and pins their translated voice story permanently onto the card. |
+
+> **Zero app install for grandparents:** Tap **Share Link** (or **Try Ajji View · ಕನ್ನಡ** on desktop) to open `/?tab=radio&lang=kn-IN&senior=1` — launches straight into **Sunday Radio** in Kannada with larger elder-friendly **Senior Mode**.
+
+---
+
+## Sarvam AI Stack (All 5 Core APIs)
+
+| Capability | Sarvam Model / Endpoint | Role in Kaapi & Call |
+|---|---|---|
+| **Speech-to-Text** | `saaras:v4` (`POST /speech-to-text`, `mode=codemix`) | Transcribes Hindi, Kannada, English & code-mixed WhatsApp `.ogg`/`.mp3`/`.wav`/`.webm` voice notes and recaps |
+| **Reasoning & Scripts** | `sarvam-105b` (`reasoning_effort: "low"`) with `sarvam-105b-conversations` fallback (`POST /v2/chat/completions`) | Mood/urgency extraction, non-awkward starters, post-call follow-up plans, weekly Sunday Radio scripts, photo interview prompts, and **"Ask Your Family"** grounded answers |
+| **Translation** | `mayura:v1` with `sarvam-translate:v1` fallback (`POST /translate`) | Bridges every voice note, starter, prompt, and memory story across `en-IN`, `hi-IN`, and `kn-IN` |
+| **Text-to-Speech** | `bulbul:v4-flash` with `bulbul:v3` fallback (`POST /text-to-speech`) | Warm Indian narration for Sunday Radio episodes, starters, group translations, and memory stories |
+| **Document AI / OCR** | Sarvam Vision (`POST /doc-ai/v1/job/parse`) | Extracts dates, names, and handwritten Indic/English notes from uploaded letters, invites & photo backs |
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+  UI["Mobile-First Next.js PWA<br/>(Group · Radar · Radio · Memories)"]
+  SSE["Live SSE Stream<br/>GET /api/events"]
+  API["Next.js App Router APIs<br/>(/api/voice-note · /api/calls · /api/reminders<br/>/api/episode · /api/ask · /api/memory · /api/tts)"]
+  DB["SQLite (node:sqlite)<br/>data/kaapi-and-call.db"]
+  MEDIA["Local Media & WAV Cache<br/>data/media/ (HTTP 206 Ranges)"]
+  SARVAM["Sarvam AI APIs<br/>(Saaras v4 · 105B · Mayura · Bulbul · Vision)"]
+
+  UI -->|"Record / Upload / Ask / Log"| API
+  API --> SARVAM
+  API --> DB
+  API --> MEDIA
+  API -->|"emitLiveUpdate()"| SSE
+  SSE -->|"Instant multi-tab sync"| UI
+  MEDIA -->|"Zero-credit cached playback"| UI
+```
+
+### Key Engineering Details
+- **Zero native dependency database:** Uses Node 24's built-in `node:sqlite` (`DatabaseSync`) with normalized tables (`families`, `members`, `voice_notes`, `call_nudges`, `call_logs`, `call_reminders`, `episodes`, `memories`, `tts_cache`).
+- **0-credit TTS replay cache:** Every synthesized Bulbul `.wav` clip is SHA-256 hashed and stored under `data/media/tts/`, so replaying episodes or starters costs **0 Sarvam credits**.
+- **Smooth audio scrubbing:** `/api/media/[category]/[filename]` supports HTTP `206 Partial Content` byte ranges with strict path-traversal guards.
+- **Full Family Circle CRUD:** Add, edit, remove members, rename your family circle, and delete voice notes or memories (cleans up disk media automatically).
+- **Real-time sync:** Server-Sent Events (`/api/events`) keep multiple tabs/devices synced without refreshes.
+- **Graceful Demo Mode:** Runs cleanly out of the box without `SARVAM_API_KEY` (clearly labeled **Demo Mode**); flips automatically to **Sarvam Live** the moment a key is set in `.env.local`.
+
+---
+
+## Local Quickstart
+
+**Prerequisites:** Node.js `>= 22.13` (recommended `v24+` for `node:sqlite`), npm.
+
 ```bash
+git clone https://github.com/ashb155/kaapi-call.git
+cd kaapi-call
 npm install
 cp .env.example .env.local
-# Paste your SARVAM_API_KEY from https://dashboard.sarvam.ai into .env.local
+```
+
+Paste your Sarvam API key from [dashboard.sarvam.ai](https://dashboard.sarvam.ai) into `.env.local`:
+
+```env
+SARVAM_API_KEY=sk_your_key_here
+```
+
+Run the app:
+
+```bash
 npm run dev
 ```
-Without `SARVAM_API_KEY`, Kaapi & Call automatically runs in transparent **Demo Mode** using seeded Hindi, Kannada, and English family data.
+
+Open:
+- **App:** `http://localhost:3000` (lands on **Group**)
+- **Call Radar deep link:** `http://localhost:3000/?tab=radar`
+- **Ajji View (Elder Kannada Sunday Radio):** `http://localhost:3000/?tab=radio&lang=kn-IN&senior=1`
+
+### Scripts
+- `npm run dev` — Start development server
+- `npm run build` — Production build
+- `npm run start` — Serve production build
+- `npm run typecheck` — Run `tsc --noEmit`
+
+---
+
+## Deployment Note
+
+SQLite (`data/kaapi-and-call.db`) and uploaded media (`data/media/`) require a **persistent filesystem**. Deploy on a persistent host (such as **Railway**, **Render**, or **Fly.io** with a volume mounted at `/data`), rather than ephemeral serverless hosts like Vercel without swapping `src/lib/db.ts` and `src/lib/storage.ts` to Postgres/object storage.
+
+---
+
+## API Routes Overview
+
+| Method & Route | Purpose |
+|---|---|
+| `GET /api/status` | Live vs. Demo mode and active model config |
+| `GET /api/state` | Full hydrated circle state, auto-overdue nudges & stats |
+| `GET /api/events` | Real-time SSE update stream |
+| `PATCH /api/family` | Rename family circle |
+| `POST /api/members` · `PATCH/DELETE /api/members/[id]` | Family Circle CRUD |
+| `POST /api/voice-note` · `DELETE /api/voice-note/[id]` | STT + analysis + EN/HI/KN translation + Call Radar update |
+| `POST /api/calls` · `POST /api/calls/recap` | Log call + 10s post-call voice recap → auto follow-up reminder |
+| `GET/POST /api/reminders` · `PATCH/DELETE /api/reminders/[id]` | Daily/weekly recurring reminders with rollover & snooze |
+| `POST /api/episode` | Build weekly Sunday Radio script + cached Bulbul `.wav` segments |
+| `POST /api/ask` | Grounded voice/text search across notes, recaps, reminders & memories |
+| `POST /api/memory` · `DELETE /api/memory/[id]` | Photo/letter upload + Sarvam Vision OCR + interview prompt |
+| `POST /api/memory-story` | Record & translate elder's voice story onto a memory card |
+| `POST /api/tts` · `POST /api/translate` | Cached TTS synthesis & on-demand translation |
+| `GET /api/media/[category]/[filename]` | Safe media streaming with HTTP `206` byte ranges |
+
+---
+
+## Suggested 90-Second Demo Flow
+1. **Group:** Play a Kannada voice note and show its live Hindi/English translation, then post a quick voice note as **Diya** and watch **Call Radar** update across tabs via SSE.
+2. **Radar:** Highlight the Call Rhythm bar, check off a daily reminder (`.ics` export), log a call + **10s Post-Call Recap**, and ask **"Ask Your Family"**: *"What is Ajji's dosa trick and what did Papa ask?"*
+3. **Radio:** Hit **Play Sunday Edition** to show the dancing **Web Audio** waveform on real **Bulbul v4** audio, then click **Try Ajji View · ಕನ್ನಡ**.
+4. **Memories:** Show a scanned handwritten note with **Vision OCR** + pinned translated voice story.
