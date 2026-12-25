@@ -25,6 +25,7 @@ interface Call {
 type Handler = (call: Call) => Response | Promise<Response>;
 
 let calls: Call[] = [];
+let warnings: string[] = [];
 const realFetch = globalThis.fetch;
 
 function fake(handler: Handler) {
@@ -44,6 +45,8 @@ function fake(handler: Handler) {
 
 beforeEach(() => {
   calls = [];
+  warnings = [];
+  mock.method(console, "warn", (...args: unknown[]) => warnings.push(args.join(" ")));
   process.env.SARVAM_API_KEY = KEY;
   delete process.env.SARVAM_STT_MODEL;
   delete process.env.SARVAM_TRANSLATE_MODEL;
@@ -54,6 +57,7 @@ beforeEach(() => {
 afterEach(() => {
   globalThis.fetch = realFetch;
   mock.timers.reset();
+  mock.restoreAll();
 });
 
 const tooLong = () =>
@@ -169,13 +173,40 @@ test("batch job completes but the file failed: throws", async () => {
   await assert.rejects(longNote(), /bad codec/);
 });
 
-test("batch job gives up after 3 minutes 30 seconds", async () => {
-  batch((c) =>
-    c.url === `${JOBS}/j1/status` ? Response.json({ job_state: "Running" }) : undefined
-  );
+test("a long note gives up after 3 minutes, counting the first request", async () => {
+  batch((c) => {
+    if (c.url === `${API}/speech-to-text`) mock.timers.tick(25_000);
+    return c.url === `${JOBS}/j1/status` ? Response.json({ job_state: "Running" }) : undefined;
+  });
   await assert.rejects(longNote(), /took too long/);
-  const polls = calls.filter((c) => c.url.endsWith("/status")).length;
-  assert.ok(polls >= 38 && polls <= 42, `polled ${polls} times`);
+  assert.ok(Date.now() >= 180_000 && Date.now() <= 182_000, `gave up after ${Date.now()} ms`);
+});
+
+test("a partly completed job is finished", async () => {
+  batch((c) =>
+    c.url === `${JOBS}/j1/status`
+      ? Response.json({
+          job_state: "PartiallyCompleted",
+          job_details: [{ state: "Success", outputs: [{ file_name: "0.json" }] }],
+        })
+      : undefined
+  );
+  assert.equal((await longNote()).languageCode, "kn-IN");
+});
+
+test("a 4xx on the status check fails at once", async () => {
+  batch((c) =>
+    c.url === `${JOBS}/j1/status` ? new Response("no", { status: 403 }) : undefined
+  );
+  await assert.rejects(longNote(), /status failed \(403\)/);
+  assert.equal(calls.filter((c) => c.url.endsWith("/status")).length, 1);
+});
+
+test("a batch result with no language uses the caller's language", async () => {
+  batch((c) =>
+    c.url === DOWNLOAD ? Response.json({ transcript: "words", language_code: null }) : undefined
+  );
+  assert.equal((await longNote()).languageCode, "kn-IN");
 });
 
 test("a passing status error is polled again", async () => {
@@ -268,4 +299,88 @@ test("a timeout, a network error or broken JSON on the first model uses the back
     fake((c) => (c.body.model === "sarvam-105b" ? failure() : answer('{"ok":true}')));
     assert.deepEqual(await chatCompletionJson("s", "u"), { ok: true });
   }
+});
+
+/** Every piece comes back as it was sent, so the joined result shows what was covered. */
+const echo = () => fake((c) => Response.json({ translated_text: c.body.input }));
+const sent = () => calls.map((c) => c.body.input as string);
+const squash = (value: string) => value.replace(/\s+/g, "");
+
+test("a short text makes one request", async () => {
+  echo();
+  await translateText("a".repeat(1000), "en-IN", "hi-IN");
+  assert.equal(calls.length, 1);
+});
+
+test("a long note is translated in full and in order", async () => {
+  echo();
+  const lines = Array.from({ length: 80 }, (_, i) => `यह वाक्य संख्या ${i} है और ठीक है।`);
+  const note = `${lines.join(" ")}\nAnd one more thing. Ajji fell yesterday.`;
+  assert.ok(note.length > 1900);
+  const out = await translateText(note, "hi-IN", "kn-IN");
+  assert.equal(out.replace(/\s+/g, " "), note.replace(/\s+/g, " "));
+  assert.ok(out.includes("\nAnd one more thing."));
+  assert.ok(sent().at(-1)!.endsWith("Ajji fell yesterday."));
+  for (const piece of sent()) assert.ok(piece.length <= 1000, `${piece.length} characters`);
+  for (const piece of sent().slice(0, -1)) assert.match(piece, /[।.]$/);
+});
+
+test("one failed piece throws", async () => {
+  fake((c) =>
+    c.body.input.includes("LAST")
+      ? new Response("no", { status: 500 })
+      : Response.json({ translated_text: "ok" })
+  );
+  await assert.rejects(
+    translateText(`${"word ".repeat(500)}LAST`, "en-IN", "hi-IN"),
+    /Translate failed \(500\)/
+  );
+});
+
+test("text with no spaces is covered without cutting a character", async () => {
+  for (const text of ["क्षि".repeat(700), `a${"😀".repeat(1200)}`, "x".repeat(2500)]) {
+    calls = [];
+    echo();
+    assert.equal(squash(await translateText(text, "hi-IN", "en-IN")), text);
+    for (const piece of sent()) {
+      assert.ok(piece.length <= 1000);
+      assert.doesNotMatch(piece, /\p{Surrogate}/u);
+      assert.doesNotMatch(piece, /^\p{M}|\u094D$/u);
+    }
+  }
+});
+
+test("a very slow long translation gives up instead of running on", async () => {
+  mock.timers.enable({ apis: ["Date"] });
+  fake((c) => {
+    mock.timers.tick(14_000);
+    return Response.json({ translated_text: c.body.input });
+  });
+  await assert.rejects(translateText("word ".repeat(2000), "en-IN", "hi-IN"), /took too long/);
+  assert.equal(calls.length, 4);
+});
+
+test("a failed first model is warned about without any words, key or link", async () => {
+  const body = () =>
+    new Response(
+      JSON.stringify({
+        error: { code: "invalid_request_error", message: `secret words ${KEY} ${UPLOAD}` },
+      }),
+      { status: 400 }
+    );
+  fake((c) => (c.body.model === "sarvam-105b" ? body() : answer('{"ok":true}')));
+  await chatCompletionJson("s", "secret words");
+  fake((c) => (c.body.model === "sarvam-105b" ? answer("secret words {") : answer('{"ok":true}')));
+  await chatCompletionJson("s", "u");
+  fake((c) => (c.body.model === "mayura:v1" ? body() : Response.json({ translated_text: "ok" })));
+  await translateText("secret words", "en-IN", "hi-IN");
+  fake((c) => (c.body.model === "bulbul:v3" ? Response.json({ audios: ["QQ=="] }) : body()));
+  await synthesizeSpeech("secret words", "hi-IN");
+
+  assert.equal(warnings.length, 4);
+  assert.match(warnings[0], /sarvam-105b.*400 invalid_request_error/);
+  assert.match(warnings[1], /sarvam-105b.*SyntaxError/);
+  assert.match(warnings[2], /mayura:v1.*400 invalid_request_error/);
+  assert.match(warnings[3], /bulbul:v4-flash.*400 invalid_request_error/);
+  assert.doesNotMatch(warnings.join(), /secret|test-key|https/i);
 });
