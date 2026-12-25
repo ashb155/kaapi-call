@@ -200,7 +200,7 @@ test("a follow-up shows when due, until it is done or they spoke after it", () =
 });
 
 test("a date we can't read never hides anyone", () => {
-  for (const bad of ["", "yesterday", "2026-12-25T10:00:00"]) {
+  for (const bad of ["", "yesterday", "2026-12-25T10:00:00", "12-26-2026"]) {
     const m = member("a");
     const [worry] = radar({ notes: [note("a", WORRY_NOW, { createdAt: bad })], calls: [spoke("a", daysAgo(0))] });
     // We can't tell how long they waited, so assume the longest: since they were added

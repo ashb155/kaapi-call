@@ -21,8 +21,9 @@ export const MADE_UP_NOTES: MadeUpNote[] = [
     transcript: "ಬೆಳಿಗ್ಗೆಯಿಂದ ಎದೆ ನೋವು ಇದೆ ಕಣೋ. ಉಸಿರಾಡೋಕೂ ಸ್ವಲ್ಪ ಕಷ್ಟ ಆಗ್ತಿದೆ. ನೀನು ಊಟ ಮಾಡಿದ್ಯಾ?",
   },
   {
+    // An old worry that is over, and a new one that isn't. The new one must win.
     id: "now-hi", kind: "now", language: "hi-IN", relation: "Father", group: "worry", worry: "now",
-    transcript: "बेटा, दो दिन से बुखार उतर ही नहीं रहा। दवाई भी खत्म हो गई है। तुम लोग ठीक हो ना?",
+    transcript: "पिछले हफ्ते मैं गिर गया था, अब उससे बिल्कुल ठीक हूँ। लेकिन आज सुबह से सीने में दर्द हो रहा है। तुम लोग ठीक हो ना?",
   },
   {
     id: "now-ta", kind: "now", language: "ta-IN", relation: "Grandmother", group: "worry", worry: "now",

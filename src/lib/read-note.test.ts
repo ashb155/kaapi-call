@@ -58,6 +58,17 @@ test("the limits themselves: 0.40 is a worry and 0.80 is over", async () => {
   assert.equal((await readNote(INPUT))?.worry, "none");
 });
 
+test("a language outside our 11 still keeps the worry", async () => {
+  const transcript = "میرے سینے میں درد ہے۔ تم کیسے ہو؟"; // Urdu, made up
+  chat = picks(1);
+  for (const language of ["ur-IN", "unknown"]) {
+    asked = [];
+    assert.deepEqual(await readNote({ ...INPUT, transcript, language }), { worry: "now", wantsCall: false, quoteIndex: 0 });
+    assert.deepEqual(JSON.parse(asked[0].body.state), { speaker: "Grandmother", language, note: transcript });
+    assert.equal(JSON.parse(chatCalls()[0].body.messages[1].content)[0].text, "میرے سینے میں درد ہے۔");
+  }
+});
+
 test("service error gives null", async () => {
   prism = () => Response.json({ error: { message: "busy" } }, { status: 503 });
   assert.equal(await readNote(INPUT), null);

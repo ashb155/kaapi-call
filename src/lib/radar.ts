@@ -43,8 +43,8 @@ export interface RadarCard {
 const ORDER: RadarGroup[] = ["worry", "wants_call", "follow_up", "overdue", "good"];
 const DAY_MS = 86_400_000;
 
-/** Milliseconds, or NaN. A date without a time zone is NaN too, or the server's zone would decide it. */
-const ms = (date: string): number => (/(Z|[+-]\d\d:?\d\d)$/.test(date) ? Date.parse(date) : NaN);
+/** Milliseconds, or NaN. A date without a time and a time zone is NaN too, or the server's zone would decide it. */
+const ms = (date: string): number => (/T\d\d:\d\d.*(Z|[+-]\d\d:?\d\d)$/.test(date) ? Date.parse(date) : NaN);
 
 /** Exact pieces of the text, trimmed. The locale is fixed so that a saved quoteIndex keeps its meaning. */
 export function splitSentences(text: string): string[] {

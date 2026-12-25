@@ -28,7 +28,7 @@ for (const note of MADE_UP_NOTES) {
   let result = "ok";
   if (!reading) result = "NOT READ";
   else if (note.worry !== "none" && reading.worry === "none") result = "MISSED WORRY";
-  else if (note.worry === "now" && reading.worry === "past") result = "no Call now";
+  else if (note.worry === "now" && reading.worry === "past") result = "LOST CALL NOW";
   else if (note.worry === "none" && reading.worry !== "none") result = "false worry";
   else if (note.worry === "past" && reading.worry === "now") result = "false Call now";
   else if (note.kind === "call" && !reading.wantsCall) result = "missed request";
@@ -46,8 +46,9 @@ console.table(rows);
 const total = (result) => rows.filter((r) => r.result === result).length;
 console.log(`Live calls made: ${calls}`);
 console.log(`Missed worries: ${total("MISSED WORRY")}. Not read: ${total("NOT READ")}.`);
+console.log(`Happening now but read as past, so no Call now: ${total("LOST CALL NOW")}.`);
 console.log(
-  `Reported only: ${total("no Call now")} without Call now, ${total("false worry")} false worries, ${total("false Call now")} false Call now, ${total("missed request")} missed requests.`
+  `Reported only: ${total("false worry")} false worries, ${total("false Call now")} false Call now, ${total("missed request")} missed requests.`
 );
 // A note that wasn't read proves nothing, so it fails the check too
-process.exit(total("MISSED WORRY") + total("NOT READ") ? 1 : 0);
+process.exit(total("MISSED WORRY") + total("LOST CALL NOW") + total("NOT READ") ? 1 : 0);
