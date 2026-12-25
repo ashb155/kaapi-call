@@ -8,6 +8,7 @@ Aneesh made these on 25 December as the only developer. Teammates now test rathe
 
 | # | Decision | Why |
 |---|---|---|
+| D15 | We have 1,000 Sarvam credits in total. Tests fake Sarvam's replies. Live test runs are small and asked for first. The site gets a daily limit. | Families and judges need the credits |
 | D14 | Build in stages. Each stage must work on the live site before the next one starts. | There is always something to show |
 | D13 | Radio, Memories and Ask come back for real families last, in that order. The server refuses each one until it passes the same privacy test. | They are 17 of the 47 database calls that private links must convert |
 | D12 | One shared password protects the live site until private links pass their test. It is also the fallback: one protected copy per family. | The app has no login yet |
@@ -39,5 +40,5 @@ The teammates haven't confirmed these. The build plan follows the last column.
 
 ## Open questions
 
-1. Whose Sarvam key and Render account run the live site?
+1. Whose Render account runs the live site?
 2. Who is the elder testing on the 28th? We need their language, city, country and phone type by the evening of the 26th.

@@ -7,7 +7,7 @@ Keep this file short. Replace old facts instead of adding a diary.
 
 ## Working now
 
-Install, type check, build and app start all pass on Node 24.15. No live Sarvam call has been tested: there is no key on this machine. Failures were tested with Sarvam's replies faked locally.
+Install, type check, build and app start all pass on Node 24.15. Live speech works: Bulbul v4 Flash answered in Kannada, Telugu and Tamil with the app's own voices and no fallback (25 December, 4 calls). Nothing else has been tested live. Failures were tested with Sarvam's replies faked locally.
 
 - Four tabs: Group (opens first), Radar, Radio, Memories
 - Voice notes up to 30 seconds, with text, translation and a Radar card
@@ -25,7 +25,7 @@ All 14 were checked on 25 December. Gap 4 is now mostly fixed; the other 13 stil
 | 1 | Everyone shares one fixed family, with no login | Confirmed | `src/lib/db.ts:22` | R1, R2 |
 | 2 | Anyone with an audio or photo link can open it. `/api/state` also lists every link. | Confirmed, tested | `src/app/api/media/[category]/[filename]/route.ts:7` | R1 |
 | 3 | Audio over 30 seconds isn't sent to the batch service. Affects uploads, recaps and photo stories; the two note recorders stop at 30 s. | Confirmed | `src/lib/sarvam.ts:44` | R5 |
-| 4 | 9 of 11 languages used an English–Hindi voice, including Kannada | **Fixed in code** by `61bbd84`. Every language has its own female and male voice, and all 22 are in Sarvam's catalogue. Nobody has heard them yet. | `src/lib/languages.ts:52` | R6 |
+| 4 | 9 of 11 languages used an English–Hindi voice, including Kannada | **Fixed in code** by `61bbd84`. Every language has its own female and male voice, and all 22 are in Sarvam's catalogue. The Kannada, Telugu and Tamil female voices answered a live test. A native speaker still needs to listen. | `src/lib/languages.ts:52` | R6 |
 | 5 | If the AI fails, generic text is saved as real | Confirmed, tested | `src/app/api/voice-note/route.ts:150` | R8 |
 | 6 | If translation fails, the original is saved as the translation. The English slot gets the summary instead. | Confirmed, tested | `src/app/api/voice-note/route.ts:185` | R8 |
 | 7 | An empty recap becomes "Caught up warmly…" and creates a follow-up | Confirmed, tested | `src/app/api/calls/recap/route.ts:34` | R10 |
@@ -44,7 +44,7 @@ All 14 were checked on 25 December. Gap 4 is now mostly fixed; the other 13 stil
 | 15 | **A called card returns the next day with the same old text**, and it stops the "it's been N days" card from ever appearing. Tested at 1 and 30 days. | `src/lib/db.ts:461`, `:467` |
 | 16 | **Radar order is the AI's label.** Days since the last call are used only for someone with no card at all. | `src/lib/db.ts:446`, `:470` |
 | 17 | **The first Call button is 1,419 px down the Radar tab** on a 375 × 812 phone, below five other blocks. Tested. | `src/components/TodayTab.tsx:353`–`:626` |
-| 18 | Still open. Text to speech sends `target_language_code`; Sarvam's docs require `language_code`. The v3 backup sends the same field, so it wouldn't save us. Needs one live call. | `src/lib/sarvam.ts:208`, `:228` |
+| 18 | **Not a bug.** Sarvam accepts both `target_language_code` and `language_code` for speech. Tested live on 25 December. We move to `language_code` in Task 6 because it is the documented name. | `src/lib/sarvam.ts:208`, `:228` |
 | 19 | Partly fixed. Clips saved before `61bbd84` are no longer reused. But the cache still ignores the model and voice, so the next voice change has the same problem, and a clip from the v3 backup is kept for good as if it were v4. | `src/lib/storage.ts:92`, `src/lib/sarvam.ts:222` |
 | 20 | A blocked microphone on Memories saves an invented elder story when there is no key, and says it was saved | `src/components/MemoriesTab.tsx:235` |
 | 21 | The app has no "me". The sample caller, Diya, is told to call Diya. | `src/lib/seed.ts:50`, `src/components/GroupChatTab.tsx:485` |
@@ -62,7 +62,8 @@ All 14 were checked on 25 December. Gap 4 is now mostly fixed; the other 13 stil
 ## Not confirmed
 
 - Whether the live site is running, and its address
-- Whether the new Kannada, Telugu and Tamil voices sound right, and which model really answers. The code falls back to v3 without saying so.
+- Whether the Kannada, Telugu and Tamil voices sound right to a native speaker
+- What each call really costs. We have 1,000 credits in total, so compare the balance before and after 5 notes.
 - Whether all three teammates are registered on Luma
 - Judging criteria. None were on the hackathon page or FAQ. Check Discord.
 
@@ -70,4 +71,4 @@ All 14 were checked on 25 December. Gap 4 is now mostly fixed; the other 13 stil
 
 **Stage 1** of [the build plan](plans/2026-12-25-build-plan.md): speech test, save notes first, live site with a shared password.
 
-Waiting on Aneesh: a Sarvam key in `.env.local`, a Render account, and permission to push.
+Waiting on Aneesh: a Render account, and permission to push.
