@@ -1,9 +1,17 @@
 const CACHE_NAME = "kaapi-and-call-v1";
-const SHELL_ASSETS = ["/", "/manifest.json", "/icon.svg"];
+const SHELL_ASSETS = ["/manifest.json", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).catch(() => {})
+    caches
+      .open(CACHE_NAME)
+      .then(async (cache) => {
+        await cache.addAll(SHELL_ASSETS);
+        // When the site is locked, "/" redirects to /unlock. Don't keep that as the home page.
+        const home = await fetch("/");
+        if (home.ok && !home.redirected) await cache.put("/", home);
+      })
+      .catch(() => {})
   );
   self.skipWaiting();
 });

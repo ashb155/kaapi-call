@@ -3,9 +3,13 @@ services:
     name: kaapi-and-call
     runtime: docker
     plan: starter
+    region: singapore
+    numInstances: 1
     healthCheckPath: /api/status
     envVars:
       - key: SARVAM_API_KEY
+        sync: false
+      - key: SITE_PASSWORD
         sync: false
     disk:
       name: kaapi-data

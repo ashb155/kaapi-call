@@ -37,7 +37,7 @@ export async function GET(
         "Content-Length": String(chunk.byteLength),
         "Content-Range": `bytes ${start}-${end}/${total}`,
         "Accept-Ranges": "bytes",
-        "Cache-Control": "public, max-age=31536000, immutable",
+        "Cache-Control": "private, no-store",
       },
     });
   }
@@ -49,7 +49,7 @@ export async function GET(
       "Content-Type": resolved.contentType,
       "Content-Length": String(total),
       "Accept-Ranges": "bytes",
-      "Cache-Control": "public, max-age=31536000, immutable",
+      "Cache-Control": "private, no-store",
     },
   });
 }
