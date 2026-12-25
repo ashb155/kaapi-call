@@ -19,6 +19,45 @@ export function canSend(recording: UnsentRecording, meId: string): boolean {
   return recording.meId === meId;
 }
 
+/**
+ * Holds the audio in a sheet that can close while it is being sent. If the sheet has gone and the audio
+ * wasn't sent, `keep` gets it once, whichever of the two happened last. This can't read React state: a
+ * refusal and another person's family can arrive together, before React has drawn either.
+ */
+export function holdAudio<T>(keep: (audio: T) => void) {
+  let held: T | null = null;
+  let sending = false;
+  let gone = false;
+  const settle = () => {
+    if (!gone || sending || held === null) return;
+    const audio = held;
+    held = null;
+    keep(audio);
+  };
+  return {
+    enter() {
+      gone = false;
+    },
+    leave() {
+      gone = true;
+      settle();
+    },
+    /** Also takes a recording that finishes after the sheet has gone. */
+    put(audio: T | null) {
+      held = audio;
+      settle();
+    },
+    sending() {
+      sending = true;
+    },
+    sent(ok: boolean) {
+      sending = false;
+      if (ok) held = null;
+      settle();
+    },
+  };
+}
+
 const drafts = new Map<string, string>();
 
 export function draftOf(meId: string, field: string): string {

@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Loader2, Mic, Square, Upload, X, Sparkles } from "lucide-react";
 import { readAudioDuration } from "@/lib/audio";
-import { draftOf, fetchAs, useDraft, useGone, type UnsentRecording } from "@/lib/drafts";
+import { draftOf, fetchAs, holdAudio, useDraft, useGone, type UnsentRecording } from "@/lib/drafts";
 import { LANGUAGE_LIST } from "@/lib/languages";
 import type { Session } from "@/lib/session";
 import type { CallNudge, FamilyMember, SupportedLang, VoiceNote } from "@/lib/types";
@@ -16,6 +16,12 @@ interface VoiceDropSheetProps {
   appMode: "live" | "demo";
   onCreated: (notes: VoiceNote[], nudges: CallNudge[]) => void;
   onNotSent: (recording: UnsentRecording) => void;
+}
+
+interface HeldAudio {
+  blob: Blob;
+  name: string;
+  from: "mic" | "whatsapp";
 }
 
 export function VoiceDropSheet({
@@ -49,29 +55,29 @@ export function VoiceDropSheet({
 
   // Someone else's link was opened, or mine stopped. Audio that wasn't sent goes to the list in Group,
   // still marked as mine. Typed words on their own wait in the draft.
-  function keepAudio(audio: Blob, filename: string, from: "mic" | "whatsapp") {
-    if (audio.size === 0) return;
+  const keepRef = useRef<(audio: HeldAudio) => void>(() => {});
+  keepRef.current = ({ blob, name, from }) => {
+    if (blob.size === 0) return;
     const mic = from === "mic";
     onNotSent({
       meId,
       memberId: mic && session.kind === "real" ? meId : memberId || (mic ? meId : ""),
-      audioBlob: audio,
-      filename,
+      audioBlob: blob,
+      filename: name,
       sourceLabel: from,
       durationSec: mic ? recordedSecRef.current : 0,
       text: draftOf(meId, "drop").trim(),
     });
     setDemoText("");
-  }
-  const onLeave = useRef(() => {});
-  onLeave.current = () => {
-    stopRecording(); // its onstop keeps the recording
-    // While it is being sent, handleSubmit keeps it if that fails
-    if (audioBlob && !recording && !submitting) keepAudio(audioBlob, audioName, sourceLabel);
   };
-  const keepRef = useRef(keepAudio);
-  keepRef.current = keepAudio;
-  useEffect(() => () => onLeave.current(), []);
+  const [hold] = useState(() => holdAudio<HeldAudio>((audio) => keepRef.current(audio)));
+  useEffect(() => {
+    hold.enter();
+    return () => {
+      hold.leave();
+      stopRecording(); // its onstop puts the recording in `hold`, which keeps it
+    };
+  }, [hold]);
 
   useEffect(() => {
     if (!open) {
@@ -112,10 +118,8 @@ export function VoiceDropSheet({
         recordedSecRef.current = Math.round((Date.now() - startedAt) / 1000);
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
-        if (goneRef.current) {
-          keepRef.current(blob, "voice-note.webm", "mic");
-          return;
-        }
+        hold.put({ blob, name: "voice-note.webm", from: "mic" });
+        if (goneRef.current) return;
         setAudioBlob(blob);
         setAudioName("voice-note.webm");
         setSourceLabel("mic");
@@ -157,6 +161,7 @@ export function VoiceDropSheet({
     const file = e.target.files?.[0];
     if (!file) return;
     setError(null);
+    hold.put({ blob: file, name: file.name, from: "whatsapp" });
     setAudioBlob(file);
     setAudioName(file.name);
     setSourceLabel("whatsapp");
@@ -173,6 +178,7 @@ export function VoiceDropSheet({
       setError("Choose who is speaking first.");
       return;
     }
+    hold.sending();
     setSubmitting(true);
     setError(null);
     try {
@@ -193,6 +199,7 @@ export function VoiceDropSheet({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not save the voice note");
 
+      hold.sent(true);
       onCreated(data.notes || [data.note], data.nudges || []);
 
       // Reset form state for next drop
@@ -203,7 +210,7 @@ export function VoiceDropSheet({
       setSeconds(0);
       onClose();
     } catch (err) {
-      if (goneRef.current && audioBlob) keepAudio(audioBlob, audioName, sourceLabel);
+      hold.sent(false);
       setError(err instanceof Error ? err.message : "Something went wrong");
     } finally {
       setSubmitting(false);
@@ -270,6 +277,7 @@ export function VoiceDropSheet({
           <button
             type="button"
             onClick={recording ? stopRecording : startRecording}
+            disabled={submitting}
             className={`relative flex flex-col items-center justify-center gap-1.5 rounded-2xl border px-3 py-4 text-center transition ${
               recording
                 ? "border-[#C2522D] bg-[#C2522D] text-white"
@@ -293,6 +301,7 @@ export function VoiceDropSheet({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
+            disabled={submitting || recording}
             className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[#CBB89D] bg-[#FFFBF4] px-3 py-4 text-center text-[#231A14] transition hover:border-[#2F6B55]"
           >
             <Upload className="h-5 w-5 text-[#2F6B55]" />
@@ -369,7 +378,7 @@ export function VoiceDropSheet({
         <button
           type="button"
           onClick={handleSubmit}
-          disabled={submitting}
+          disabled={submitting || recording}
           className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#C2522D] px-4 py-3.5 text-sm font-semibold text-white shadow-md shadow-[#C2522D]/20 transition hover:bg-[#9F3E1E] disabled:opacity-60"
         >
           {submitting ? (
