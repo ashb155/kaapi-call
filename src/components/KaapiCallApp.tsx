@@ -1,14 +1,9 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Accessibility, Images, Loader2, MessageCircleHeart, PhoneCall, Radio, Users } from "lucide-react";
-import {
-  SEED_EPISODE,
-  SEED_FAMILY,
-  SEED_MEMORIES,
-  SEED_NOTES,
-  SEED_NUDGES,
-} from "@/lib/seed";
+import { chooseEpisode } from "@/lib/choose-episode";
+import { SEED_EPISODE } from "@/lib/seed";
 import { isSupportedLang, LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
 import type {
   BackendStats,
@@ -26,7 +21,7 @@ import { RadioTab } from "./RadioTab";
 import { MemoriesTab } from "./MemoriesTab";
 import { VoiceDropSheet } from "./VoiceDropSheet";
 import { FamilySheet } from "./FamilySheet";
-import { GroupChatTab } from "./GroupChatTab";
+import { GroupChatTab, type UnsentRecording } from "./GroupChatTab";
 
 type TabKey = "today" | "group" | "radio" | "memories";
 
@@ -38,16 +33,23 @@ export function KaapiCallApp() {
   const [dropOpen, setDropOpen] = useState(false);
   const [familyOpen, setFamilyOpen] = useState(false);
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(true); // until the family's real data has arrived once
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [locked, setLocked] = useState(false); // the site password ran out
+  const loadCount = useRef(0);
+  const newestLoad = useRef(0);
   const [family, setFamily] = useState<FamilyProfile | null>(null);
-  const [members, setMembers] = useState<FamilyMember[]>(SEED_FAMILY);
-  const [notes, setNotes] = useState<VoiceNote[]>(SEED_NOTES);
-  const [nudges, setNudges] = useState<CallNudge[]>(SEED_NUDGES);
+  const [members, setMembers] = useState<FamilyMember[]>([]);
+  const [notes, setNotes] = useState<VoiceNote[]>([]);
+  const [nudges, setNudges] = useState<CallNudge[]>([]);
   const [reminders, setReminders] = useState<CallReminder[]>([]);
-  const [episode, setEpisode] = useState<WeeklyEpisode>(SEED_EPISODE);
   const [episodes, setEpisodes] = useState<WeeklyEpisode[]>([SEED_EPISODE]);
-  const [memories, setMemories] = useState<MemoryItem[]>(SEED_MEMORIES);
+  const [pickedEpisodeId, setPickedEpisodeId] = useState<string | null>(null);
+  const episode = chooseEpisode(episodes, pickedEpisodeId);
+  const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [stats, setStats] = useState<BackendStats | null>(null);
+  // Kept here, not in the Group tab, so switching tabs doesn't lose a recording that failed to send
+  const [unsent, setUnsent] = useState<UnsentRecording[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const [liveConnected, setLiveConnected] = useState(false);
   const [greeting, setGreeting] = useState("Welcome back");
@@ -131,26 +133,67 @@ export function KaapiCallApp() {
   }, [displayLang]);
 
   async function hydrateFromBackend() {
+    const thisLoad = ++loadCount.current;
     try {
       const res = await fetch("/api/state", { cache: "no-store" });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error(`State answered ${res.status}`);
       const d = await res.json();
+      // An older answer that arrives late must not undo a newer one
+      if (thisLoad < newestLoad.current) return;
+      newestLoad.current = thisLoad;
+      setLocked(false);
+      setLoadFailed(false);
       setAppMode(d.mode === "live" ? "live" : "demo");
       if (d.family) setFamily(d.family);
       if (Array.isArray(d.members) && d.members.length) setMembers(d.members);
       if (Array.isArray(d.notes)) setNotes(d.notes);
       if (Array.isArray(d.nudges)) setNudges(d.nudges);
       if (Array.isArray(d.reminders)) setReminders(d.reminders);
-      if (d.episode?.segments?.length) setEpisode(d.episode);
       if (Array.isArray(d.episodes) && d.episodes.length) setEpisodes(d.episodes);
       if (Array.isArray(d.memories)) setMemories(d.memories);
       if (d.stats) setStats(d.stats);
-    } catch {
-      // Keep seeded fallback visible if offline
-    } finally {
       setLoading(false);
+    } catch {
+      // What is on screen stays. Before the first load that is a message, never the sample family.
+      setLoadFailed(true);
     }
   }
+
+  // Any request on this page can find that the password ran out, so watch them all in one place.
+  // This only shows a notice: leaving the page by itself could throw away an unsent recording.
+  useEffect(() => {
+    const original = window.fetch;
+    window.fetch = async (...args) => {
+      const res = await original(...args);
+      if (res.status === 401) setLocked(true);
+      return res;
+    };
+    return () => {
+      window.fetch = original;
+    };
+  }, []);
+
+  // The password is entered in another tab, so look again on coming back to this one
+  useEffect(() => {
+    if (!locked) return;
+    const lookAgain = () => {
+      if (document.visibilityState === "visible") hydrateFromBackend();
+    };
+    window.addEventListener("focus", hydrateFromBackend);
+    document.addEventListener("visibilitychange", lookAgain);
+    return () => {
+      window.removeEventListener("focus", hydrateFromBackend);
+      document.removeEventListener("visibilitychange", lookAgain);
+    };
+  }, [locked]);
+
+  // Live updates can stop for good when the server restarts, so ask too while a note is being read
+  const listening = notes.some((n) => n.status === "processing");
+  useEffect(() => {
+    if (!listening) return;
+    const timer = window.setInterval(hydrateFromBackend, 5000);
+    return () => window.clearInterval(timer);
+  }, [listening]);
 
   useEffect(() => {
     if ("serviceWorker" in navigator) {
@@ -169,20 +212,34 @@ export function KaapiCallApp() {
     hydrateFromBackend();
 
     // Real-time Server-Sent Events sync across tabs / phones
-    const es = new EventSource("/api/events");
-    es.onopen = () => setLiveConnected(true);
-    es.onerror = () => setLiveConnected(false);
-    es.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data) as { topic?: string };
-        if (msg.topic && msg.topic !== "connected") {
-          hydrateFromBackend();
+    let es: EventSource;
+    let reopen: number | undefined;
+    const connect = () => {
+      es = new EventSource("/api/events");
+      es.onopen = () => {
+        setLiveConnected(true);
+        hydrateFromBackend(); // catch up on anything missed while the phone was asleep
+      };
+      es.onerror = () => {
+        setLiveConnected(false);
+        // The browser retries a dropped connection itself, but gives up after an error answer
+        // such as a 401 or a 502. Only then is this one closed, so two are never open.
+        if (es.readyState === EventSource.CLOSED) reopen = window.setTimeout(connect, 5000);
+      };
+      es.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data) as { topic?: string };
+          if (msg.topic && msg.topic !== "connected") {
+            hydrateFromBackend();
+          }
+        } catch {
+          // ignore keepalives
         }
-      } catch {
-        // ignore keepalives
-      }
+      };
     };
+    connect();
     return () => {
+      window.clearTimeout(reopen);
       es.close();
     };
   }, []);
@@ -192,12 +249,17 @@ export function KaapiCallApp() {
     window.setTimeout(() => setToast(null), 2800);
   }
 
+  function keepUnsent(recording: UnsentRecording) {
+    setUnsent((list) => (list.includes(recording) ? list : [...list, recording]));
+    showToast("Not sent. The recording is kept in Group.");
+  }
+
   function handleVoiceNoteCreated(updatedNotes: VoiceNote[], updatedNudges: CallNudge[]) {
     setNotes(updatedNotes);
     setNudges(updatedNudges);
     setTab("today");
     hydrateFromBackend();
-    showToast("Saved & Call Radar updated live!");
+    showToast("Saved. Listening to it now.");
   }
 
   async function handleToggleCalled(memberId: string, nudgeId: string, called: boolean) {
@@ -215,6 +277,18 @@ export function KaapiCallApp() {
       showToast(called ? "Call logged & streak updated!" : "Unmarked call");
     } catch {
       showToast("Could not update call log");
+    }
+  }
+
+  async function handleRetryNote(noteId: string) {
+    try {
+      const res = await fetch(`/api/voice-note/${noteId}/retry`, { method: "POST" });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error);
+      if (Array.isArray(d.notes)) setNotes(d.notes);
+      hydrateFromBackend();
+    } catch {
+      showToast("Could not try again. Please check your connection.");
     }
   }
 
@@ -489,7 +563,18 @@ export function KaapiCallApp() {
               </span>
             )}
           </div>
-          {loading ? (
+          {loading && loadFailed ? (
+            <div className="flex h-48 flex-col items-center justify-center gap-3 text-sm text-[#6E5B4B]">
+              <p>We couldn&apos;t load your family.</p>
+              <button
+                type="button"
+                onClick={hydrateFromBackend}
+                className="rounded-xl bg-[#C2522D] px-4 py-2 font-semibold text-white"
+              >
+                Try again
+              </button>
+            </div>
+          ) : loading ? (
             <div className="flex h-48 flex-col items-center justify-center gap-2 text-xs text-[#6E5B4B]">
               <Loader2 className="h-5 w-5 animate-spin text-[#C2522D]" />
               Loading family circle...
@@ -509,6 +594,7 @@ export function KaapiCallApp() {
                   onJumpToRadio={() => setTab("radio")}
                   onToggleCalled={handleToggleCalled}
                   onDeleteNote={handleDeleteNote}
+                  onRetryNote={handleRetryNote}
                   onRemindersChanged={(updated, msg) => {
                     setReminders(updated);
                     hydrateFromBackend();
@@ -531,6 +617,9 @@ export function KaapiCallApp() {
                   notes={notes}
                   displayLang={displayLang}
                   seniorMode={seniorMode}
+                  unsent={unsent}
+                  onNotSent={keepUnsent}
+                  onSentAgain={(recording) => setUnsent((list) => list.filter((r) => r !== recording))}
                   onMessageCreated={(updatedNotes, updatedNudges, msg) => {
                     setNotes(updatedNotes);
                     if (updatedNudges.length) setNudges(updatedNudges);
@@ -538,6 +627,7 @@ export function KaapiCallApp() {
                     showToast(msg);
                   }}
                   onDeleteNote={handleDeleteNote}
+                  onRetryNote={handleRetryNote}
                   onJumpToRadio={() => setTab("radio")}
                 />
               )}
@@ -552,13 +642,14 @@ export function KaapiCallApp() {
                   seniorMode={seniorMode}
                   appMode={appMode}
                   onChangeLang={setDisplayLang}
-                  onSelectEpisode={(ep) => setEpisode(ep)}
+                  onSelectEpisode={(ep) => setPickedEpisodeId(ep.id)}
                   onEpisodeGenerated={(ep, archive) => {
-                    setEpisode(ep);
+                    setPickedEpisodeId(ep.id);
                     setEpisodes(archive);
                     hydrateFromBackend();
                     showToast("Fresh Sunday edition saved to archive!");
                   }}
+                  onNotSent={keepUnsent}
                   onQuickReplySaved={(msg) => {
                     hydrateFromBackend();
                     showToast(msg);
@@ -661,6 +752,27 @@ export function KaapiCallApp() {
           </button>
         </nav>
       </main>
+
+      {/* Opens a new tab on purpose, so an unsent recording on this page survives. Above the sheets. */}
+      {locked && (
+        <div
+          role="alert"
+          className="fixed inset-x-4 top-4 z-[60] mx-auto flex max-w-[400px] items-center justify-between gap-3 rounded-2xl bg-[#231A14] px-4 py-3 text-sm text-[#FAF5EC] shadow-lg"
+        >
+          <span>
+            Enter the site password again.
+            {unsent.length > 0 && " Your recording is kept here. Come back to this tab to send it."}
+          </span>
+          <a
+            href={`/unlock?next=${encodeURIComponent(window.location.pathname + window.location.search)}`}
+            target="_blank"
+            rel="noopener"
+            className="shrink-0 rounded-xl bg-[#C2522D] px-3 py-2 font-semibold text-white"
+          >
+            Open
+          </a>
+        </div>
+      )}
 
       {/* Modals / Sheets */}
       <VoiceDropSheet

@@ -55,6 +55,24 @@ export function playAudioUrl(
   return audio;
 }
 
+/** Length of a clip in whole seconds, or 0 if the browser can't tell. */
+export function readAudioDuration(clip: Blob): Promise<number> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(clip);
+    const audio = new Audio();
+    const done = () => {
+      window.clearTimeout(timer);
+      URL.revokeObjectURL(url);
+      resolve(Number.isFinite(audio.duration) ? Math.round(audio.duration) : 0);
+    };
+    const timer = window.setTimeout(done, 3000);
+    audio.preload = "metadata";
+    audio.onloadedmetadata = done;
+    audio.onerror = done;
+    audio.src = url;
+  });
+}
+
 export function playBase64Audio(
   base64Wav: string,
   onEnd?: () => void

@@ -13,6 +13,8 @@ export type SupportedLang =
 
 export type MoodTag = "warm" | "tired" | "celebrating" | "worried" | "nostalgic";
 
+export type NoteStatus = "processing" | "ready" | "failed";
+
 export type UrgencyLevel = "today" | "soon" | "calm";
 
 export interface FamilyMember {
@@ -45,16 +47,19 @@ export interface VoiceNote {
   id: string;
   memberId: string;
   createdAt: string; // ISO string
-  durationSec: number;
-  language: SupportedLang;
+  durationSec: number; // 0 when unknown
+  language: SupportedLang; // or any other code Sarvam reports, or "unknown" until it does
   originalTranscript: string;
-  englishSummary: string;
+  englishSummary: string; // "" when the AI could not summarise it
   translations: Partial<Record<SupportedLang, string>>;
-  mood: MoodTag;
+  mood: MoodTag | "";
   urgency: UrgencyLevel;
   sourceLabel: "mic" | "whatsapp";
   audioUrl?: string; // local objectURL or base64 data url for session playback
   sourceMode: "live" | "demo";
+  status: NoteStatus;
+  failReason?: "no_key" | "no_speech" | "service" | "interrupted";
+  processingStartedAt?: string; // ISO string; also tells one try from the next
 }
 
 export interface CallNudge {

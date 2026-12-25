@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Loader2, Mic, Square, Upload, X, Sparkles } from "lucide-react";
+import { readAudioDuration } from "@/lib/audio";
 import { LANGUAGE_LIST } from "@/lib/languages";
 import type { CallNudge, FamilyMember, SupportedLang, VoiceNote } from "@/lib/types";
 
@@ -35,6 +36,7 @@ export function VoiceDropSheet({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
+  const recordedSecRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -63,7 +65,9 @@ export function VoiceDropSheet({
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
       };
+      let startedAt = Date.now();
       recorder.onstop = () => {
+        recordedSecRef.current = Math.round((Date.now() - startedAt) / 1000);
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
         setAudioBlob(blob);
         setAudioName("voice-note.webm");
@@ -75,6 +79,7 @@ export function VoiceDropSheet({
 
       recorderRef.current = recorder;
       recorder.start();
+      startedAt = Date.now();
       setRecording(true);
       setSeconds(0);
       timerRef.current = window.setInterval(() => {
@@ -111,7 +116,6 @@ export function VoiceDropSheet({
     setSourceLabel("whatsapp");
     if (audioPreviewUrl) URL.revokeObjectURL(audioPreviewUrl);
     setAudioPreviewUrl(URL.createObjectURL(file));
-    setSeconds(18);
   }
 
   async function handleSubmit() {
@@ -129,15 +133,20 @@ export function VoiceDropSheet({
       fd.append("relation", selectedMember.relation);
       fd.append("city", selectedMember.city);
       fd.append("language", language);
-      fd.append("durationSec", String(Math.max(5, seconds || 15)));
+      const durationSec = !audioBlob
+        ? 0
+        : sourceLabel === "whatsapp"
+          ? await readAudioDuration(audioBlob)
+          : recordedSecRef.current;
+      fd.append("durationSec", String(durationSec));
       fd.append("sourceLabel", sourceLabel);
       if (demoText.trim()) fd.append("demoText", demoText.trim());
 
       const res = await fetch("/api/voice-note", { method: "POST", body: fd });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Could not process voice note");
+      if (!res.ok) throw new Error(data.error || "Could not save the voice note");
 
-      onCreated(data.notes || [data.note], data.nudges || [data.nudge]);
+      onCreated(data.notes || [data.note], data.nudges || []);
 
       // Reset form state for next drop
       setAudioBlob(null);
@@ -313,7 +322,7 @@ export function VoiceDropSheet({
           {submitting ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
-              Transcribing &amp; updating Call Radar...
+              Saving...
             </>
           ) : (
             <>

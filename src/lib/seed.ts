@@ -84,6 +84,7 @@ export const SEED_NOTES: VoiceNote[] = [
     urgency: "today",
     sourceLabel: "whatsapp",
     sourceMode: "demo",
+    status: "ready",
   },
   {
     id: "note-papa-1",
@@ -107,6 +108,7 @@ export const SEED_NOTES: VoiceNote[] = [
     urgency: "soon",
     sourceLabel: "mic",
     sourceMode: "demo",
+    status: "ready",
   },
   {
     id: "note-diya-1",
@@ -130,6 +132,7 @@ export const SEED_NOTES: VoiceNote[] = [
     urgency: "today",
     sourceLabel: "whatsapp",
     sourceMode: "demo",
+    status: "ready",
   },
   {
     id: "note-amma-1",
@@ -153,6 +156,7 @@ export const SEED_NOTES: VoiceNote[] = [
     urgency: "calm",
     sourceLabel: "mic",
     sourceMode: "demo",
+    status: "ready",
   },
 ];
 

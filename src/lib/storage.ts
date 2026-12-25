@@ -11,7 +11,7 @@ export const ALLOWED_CATEGORIES: readonly MediaCategory[] = [
   "tts",
 ];
 
-const DATA_ROOT = path.join(process.cwd(), "data");
+const DATA_ROOT = path.resolve(process.env.DATA_DIR || "data");
 const MEDIA_ROOT = path.join(DATA_ROOT, "media");
 
 export function getDataRoot(): string {
@@ -35,6 +35,12 @@ const MIME_EXT_MAP: Record<string, string> = {
   "audio/x-m4a": ".m4a",
   "audio/wav": ".wav",
   "audio/x-wav": ".wav",
+  "audio/aac": ".aac",
+  "audio/amr": ".amr",
+  "audio/flac": ".flac",
+  "audio/x-flac": ".flac",
+  "audio/3gpp": ".3gp",
+  "video/3gpp": ".3gp",
   "image/jpeg": ".jpg",
   "image/jpg": ".jpg",
   "image/png": ".png",
@@ -42,15 +48,25 @@ const MIME_EXT_MAP: Record<string, string> = {
   "application/pdf": ".pdf",
 };
 
+const OTHER_AUDIO_TYPES: Record<string, string> = {
+  ".aac": "audio/aac",
+  ".amr": "audio/amr",
+  ".flac": "audio/flac",
+  ".3gp": "audio/3gpp",
+  ".mp4": "audio/mp4",
+};
+
 export function inferExtension(blob: Blob, filename?: string): string {
+  // The type wins over the name: iPhones record mp4, but our forms name every recording .webm
+  const baseType = (blob.type || "").split(";")[0].trim().toLowerCase();
+  if (MIME_EXT_MAP[baseType]) return MIME_EXT_MAP[baseType];
   if (filename) {
     const ext = path.extname(filename).toLowerCase();
-    if (/^\.(webm|ogg|opus|mp3|m4a|wav|jpg|jpeg|png|webp|pdf)$/.test(ext)) {
+    if (/^\.(webm|ogg|opus|mp3|m4a|wav|aac|amr|flac|3gp|mp4|jpg|jpeg|png|webp|pdf)$/.test(ext)) {
       return ext === ".opus" ? ".ogg" : ext === ".jpeg" ? ".jpg" : ext;
     }
   }
-  const baseType = (blob.type || "").split(";")[0].trim().toLowerCase();
-  return MIME_EXT_MAP[baseType] || ".bin";
+  return ".bin";
 }
 
 export async function saveUploadedMedia(
@@ -143,16 +159,20 @@ export function resolveSafeMediaPath(
                     ? "image/jpeg"
                     : ext === ".pdf"
                       ? "application/pdf"
-                      : "application/octet-stream";
+                      : OTHER_AUDIO_TYPES[ext] || "application/octet-stream";
 
   return { absPath, contentType };
 }
 
-export function deleteMediaByUrl(url?: string | null): void {
-  if (!url || !url.startsWith("/api/media/")) return;
+export function resolveMediaUrl(url?: string | null): ReturnType<typeof resolveSafeMediaPath> {
+  if (!url || !url.startsWith("/api/media/")) return null;
   const parts = url.replace("/api/media/", "").split("/");
-  if (parts.length !== 2) return;
-  const resolved = resolveSafeMediaPath(parts[0], parts[1]);
+  if (parts.length !== 2) return null;
+  return resolveSafeMediaPath(parts[0], parts[1]);
+}
+
+export function deleteMediaByUrl(url?: string | null): void {
+  const resolved = resolveMediaUrl(url);
   if (resolved) {
     try {
       fs.unlinkSync(resolved.absPath);

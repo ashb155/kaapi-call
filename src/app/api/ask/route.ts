@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
         `[MEMBER] ${m.name} (${m.relation}, ${m.city}, last called ${m.lastCalledDaysAgo} days ago, prefers ${m.preferredLang}): ${m.bio}`
       );
     }
-    for (const n of state.notes.slice(0, 15)) {
+    for (const n of state.notes.filter((n) => n.status === "ready").slice(0, 15)) {
       const m = memberMap.get(n.memberId);
       contextLines.push(
         `[VOICE NOTE · ${m?.name || "Family"} · ${n.language}] ${n.englishSummary} | Original: ${n.originalTranscript.slice(0, 140)}`

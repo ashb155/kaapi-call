@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { LANGUAGES } from "@/lib/languages";
 import { playAudioUrl, playBase64Audio, speakFallback } from "@/lib/audio";
+import { translateOnce } from "@/lib/translate-once";
 import { MemoryIllustration } from "./MemoryIllustrations";
 import type { FamilyMember, MemoryItem, SupportedLang } from "@/lib/types";
 
@@ -67,52 +68,26 @@ export function MemoriesTab({
   // Live on-demand translation for all 10 Indian languages on Memory Wall
   useEffect(() => {
     if (displayLang === "en-IN" || displayLang === "hi-IN" || displayLang === "kn-IN") return;
-    let cancelled = false;
     memories.slice(0, 6).forEach((mem) => {
       const pKey = `${mem.id}:p:${displayLang}`;
       if (!mem.interviewPrompt[displayLang] && !dynamicPrompts[pKey]) {
-        fetch("/api/translate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text: mem.interviewPrompt["en-IN"],
-            sourceLang: "en-IN",
-            targetLang: displayLang,
-          }),
-        })
-          .then((r) => r.json())
-          .then((d) => {
-            if (!cancelled && d.translatedText) {
-              setDynamicPrompts((prev) => ({ ...prev, [pKey]: d.translatedText }));
-            }
-          })
+        translateOnce(mem.interviewPrompt["en-IN"], "en-IN", displayLang)
+          .then((translated) => setDynamicPrompts((prev) => ({ ...prev, [pKey]: translated })))
           .catch(() => {});
       }
 
       const sKey = `${mem.id}:s:${displayLang}`;
       const baseStory = mem.storyTranslations?.["en-IN"] || mem.storyTranscript;
       if (baseStory && !mem.storyTranslations?.[displayLang] && !dynamicStories[sKey]) {
-        fetch("/api/translate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text: baseStory,
-            sourceLang: mem.storyTranslations?.["en-IN"] ? "en-IN" : mem.storyLanguage || "auto",
-            targetLang: displayLang,
-          }),
-        })
-          .then((r) => r.json())
-          .then((d) => {
-            if (!cancelled && d.translatedText) {
-              setDynamicStories((prev) => ({ ...prev, [sKey]: d.translatedText }));
-            }
-          })
+        translateOnce(
+          baseStory,
+          mem.storyTranslations?.["en-IN"] ? "en-IN" : mem.storyLanguage || "auto",
+          displayLang
+        )
+          .then((translated) => setDynamicStories((prev) => ({ ...prev, [sKey]: translated })))
           .catch(() => {});
       }
     });
-    return () => {
-      cancelled = true;
-    };
   }, [displayLang, memories]);
 
   async function speakStory(
