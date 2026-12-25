@@ -92,7 +92,7 @@ export async function translateText(
   });
 
   if (!res.ok) {
-    // Retry with sarvam-translate:v1 if mayura rejects an option
+    // Fallback to sarvam-translate:v1 (supports all 22 Indic languages including od-IN)
     const fallbackRes = await fetch(`${SARVAM_BASE}/translate`, {
       method: "POST",
       headers: getHeaders(true),

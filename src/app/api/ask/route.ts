@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getFullState } from "@/lib/db";
-import { LANGUAGES } from "@/lib/languages";
+import { isSupportedLang, LANGUAGES } from "@/lib/languages";
 import {
   chatCompletionJson,
   hasSarvamKey,
@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
       const fd = await req.formData();
       question = String(fd.get("question") || "").trim();
       const langParam = String(fd.get("language") || "en-IN");
-      if (langParam === "hi-IN" || langParam === "kn-IN" || langParam === "en-IN") {
+      if (isSupportedLang(langParam)) {
         language = langParam;
       }
       const file = fd.get("file");

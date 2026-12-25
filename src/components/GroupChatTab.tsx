@@ -72,6 +72,7 @@ export function GroupChatTab({
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [confirmNoteId, setConfirmNoteId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [dynamicTranslations, setDynamicTranslations] = useState<Record<string, string>>({});
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -88,6 +89,41 @@ export function GroupChatTab({
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chronological.length]);
+
+  // On-demand live translation when user picks any of the 10 Indian languages
+  useEffect(() => {
+    let cancelled = false;
+    const missing = notes.filter(
+      (n) =>
+        displayLang !== n.language &&
+        !n.translations[displayLang] &&
+        !dynamicTranslations[`${n.id}:${displayLang}`]
+    );
+    if (missing.length === 0) return;
+
+    missing.slice(0, 6).forEach((note) => {
+      const cacheKey = `${note.id}:${displayLang}`;
+      fetch("/api/translate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: note.originalTranscript,
+          sourceLang: note.language,
+          targetLang: displayLang,
+        }),
+      })
+        .then((r) => r.json())
+        .then((d) => {
+          if (cancelled || !d.translatedText) return;
+          setDynamicTranslations((prev) => ({ ...prev, [cacheKey]: d.translatedText }));
+        })
+        .catch(() => {});
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [displayLang, notes]);
 
   useEffect(() => {
     return () => {
@@ -223,7 +259,10 @@ export function GroupChatTab({
 
     const targetLang = useTranslated ? displayLang : note.language;
     const spokenText = useTranslated
-      ? note.translations[displayLang] || note.englishSummary || note.originalTranscript
+      ? dynamicTranslations[`${note.id}:${displayLang}`] ||
+        note.translations[displayLang] ||
+        note.englishSummary ||
+        note.originalTranscript
       : note.originalTranscript;
 
     try {
@@ -264,7 +303,7 @@ export function GroupChatTab({
               {notes.length} voice notes queued for Sunday Radio
             </p>
             <p className="text-[10px] text-[#D9C7B2]">
-              Every message auto-translates across EN · HI · KN
+              Auto-translates across 10 Indian languages &amp; English
             </p>
           </div>
         </div>
@@ -281,6 +320,7 @@ export function GroupChatTab({
           lastDay = day;
 
           const translated =
+            dynamicTranslations[`${note.id}:${displayLang}`] ||
             note.translations[displayLang] ||
             note.englishSummary ||
             note.originalTranscript;

@@ -495,17 +495,18 @@ export function RadioTab({
       {/* Language + Generate Fresh Preview */}
       <div className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-4">
         <p className="mb-2 text-xs font-semibold text-[#6E5B4B]">
-          Broadcast this Sunday edition in:
+          Broadcast this Sunday edition in (10 Indian languages + EN):
         </p>
-        <div className="mb-3 grid grid-cols-3 gap-2">
-          {LANGUAGE_LIST.map((l) => {
-            const active = displayLang === l.code;
+        <div className="mb-3 flex flex-wrap gap-1.5">
+          {(["en-IN", "hi-IN", "kn-IN"] as SupportedLang[]).map((code) => {
+            const l = LANGUAGES[code];
+            const active = displayLang === code;
             return (
               <button
-                key={l.code}
+                key={code}
                 type="button"
-                onClick={() => onChangeLang(l.code)}
-                className={`rounded-xl border py-2 text-xs font-semibold transition ${
+                onClick={() => onChangeLang(code)}
+                className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
                   active
                     ? "border-[#231A14] bg-[#231A14] text-[#FAF5EC]"
                     : "border-[#E8DCCA] bg-[#FAF5EC] text-[#6E5B4B] hover:border-[#231A14]/30"
@@ -515,6 +516,18 @@ export function RadioTab({
               </button>
             );
           })}
+          <select
+            value={displayLang}
+            onChange={(e) => onChangeLang(e.target.value as SupportedLang)}
+            aria-label="Select any supported Indian language"
+            className="flex-1 rounded-xl border border-[#DFC9A6] bg-[#FAF5EC] px-2.5 py-1.5 text-xs font-semibold text-[#231A14] focus:border-[#C2522D] focus:outline-none"
+          >
+            {LANGUAGE_LIST.map((l) => (
+              <option key={l.code} value={l.code}>
+                {l.nativeLabel} ({l.label})
+              </option>
+            ))}
+          </select>
         </div>
 
         <button

@@ -520,7 +520,7 @@ export function TodayTab({
             if (!member) return null;
             const badge = URGENCY_META[nudge.urgency] || URGENCY_META.soon;
             const starters =
-              nudge.starters[displayLang]?.length > 0
+              (nudge.starters[displayLang] ?? []).length > 0
                 ? nudge.starters[displayLang]
                 : nudge.starters["en-IN"];
             const showRecap = recapMemberId === member.id;
@@ -573,13 +573,13 @@ export function TodayTab({
                   <span>{nudge.bestWindow}</span>
                 </div>
 
-                {starters?.length > 0 && (
+                {(starters ?? []).length > 0 && (
                   <div className="mt-3 space-y-1.5 rounded-2xl bg-[#FAF5EC] p-3">
                     <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#6E5B4B]">
                       <MessageCircle className="h-3 w-3 text-[#C2522D]" />
                       Skip &ldquo;had food?&rdquo; — try saying:
                     </p>
-                    {starters.map((line, idx) => {
+                    {(starters ?? []).map((line, idx) => {
                       const speakKey = `${nudge.id}-${idx}`;
                       const isSpeaking = speakingId === speakKey;
                       return (

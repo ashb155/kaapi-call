@@ -46,13 +46,117 @@ export const LANGUAGES: Record<SupportedLang, LanguageMeta> = {
     browserLocale: "kn-IN",
     scriptNote: "Gentle conversational Kannada",
   },
+  "ta-IN": {
+    code: "ta-IN",
+    label: "Tamil",
+    nativeLabel: "தமிழ்",
+    shortLabel: "TA",
+    hostName: "Meera",
+    v4Speaker: "ishita_enhi_companion",
+    v3Speaker: "kavitha",
+    browserLocale: "ta-IN",
+    scriptNote: "Warm spoken Tamil",
+  },
+  "te-IN": {
+    code: "te-IN",
+    label: "Telugu",
+    nativeLabel: "తెలుగు",
+    shortLabel: "TE",
+    hostName: "Sravani",
+    v4Speaker: "ishita_enhi_companion",
+    v3Speaker: "roopa",
+    browserLocale: "te-IN",
+    scriptNote: "Affectionate Telugu phrasing",
+  },
+  "ml-IN": {
+    code: "ml-IN",
+    label: "Malayalam",
+    nativeLabel: "മലയാളം",
+    shortLabel: "ML",
+    hostName: "Lakshmi",
+    v4Speaker: "ishita_enhi_companion",
+    v3Speaker: "kavitha",
+    browserLocale: "ml-IN",
+    scriptNote: "Calm family Malayalam",
+  },
+  "bn-IN": {
+    code: "bn-IN",
+    label: "Bengali",
+    nativeLabel: "বাংলা",
+    shortLabel: "BN",
+    hostName: "Rima",
+    v4Speaker: "ishita_enhi_companion",
+    v3Speaker: "rupali",
+    browserLocale: "bn-IN",
+    scriptNote: "Warm Bengali storytelling tone",
+  },
+  "mr-IN": {
+    code: "mr-IN",
+    label: "Marathi",
+    nativeLabel: "मराठी",
+    shortLabel: "MR",
+    hostName: "Aditi",
+    v4Speaker: "ishita_enhi_companion",
+    v3Speaker: "priya",
+    browserLocale: "mr-IN",
+    scriptNote: "Respectful homely Marathi",
+  },
+  "gu-IN": {
+    code: "gu-IN",
+    label: "Gujarati",
+    nativeLabel: "ગુજરાતી",
+    shortLabel: "GU",
+    hostName: "Neha",
+    v4Speaker: "ishita_enhi_companion",
+    v3Speaker: "neha",
+    browserLocale: "gu-IN",
+    scriptNote: "Friendly Gujarati family tone",
+  },
+  "pa-IN": {
+    code: "pa-IN",
+    label: "Punjabi",
+    nativeLabel: "ਪੰਜਾਬੀ",
+    shortLabel: "PA",
+    hostName: "Simran",
+    v4Speaker: "ishita_enhi_companion",
+    v3Speaker: "simran",
+    browserLocale: "pa-IN",
+    scriptNote: "Lively warm Punjabi",
+  },
+  "od-IN": {
+    code: "od-IN",
+    label: "Odia",
+    nativeLabel: "ଓଡ଼ିଆ",
+    shortLabel: "OD",
+    hostName: "Shreya",
+    v4Speaker: "ishita_enhi_companion",
+    v3Speaker: "shreya",
+    browserLocale: "or-IN",
+    scriptNote: "Gentle conversational Odia",
+  },
 };
+
+export const QUICK_LANGUAGE_CODES: SupportedLang[] = ["en-IN", "hi-IN", "kn-IN"];
 
 export const LANGUAGE_LIST: LanguageMeta[] = [
   LANGUAGES["en-IN"],
   LANGUAGES["hi-IN"],
   LANGUAGES["kn-IN"],
+  LANGUAGES["ta-IN"],
+  LANGUAGES["te-IN"],
+  LANGUAGES["ml-IN"],
+  LANGUAGES["bn-IN"],
+  LANGUAGES["mr-IN"],
+  LANGUAGES["gu-IN"],
+  LANGUAGES["pa-IN"],
+  LANGUAGES["od-IN"],
 ];
+
+export const INDIAN_LANGUAGE_COUNT = LANGUAGE_LIST.filter((l) => l.code !== "en-IN").length;
+
+export function isSupportedLang(value: string | null | undefined): value is SupportedLang {
+  return Boolean(value && value in LANGUAGES);
+}
 
 export function formatLangLabel(code: SupportedLang): string {
   return LANGUAGES[code]?.nativeLabel ?? code;

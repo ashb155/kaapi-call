@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getFullState, getMemberById, saveVoiceNoteAndNudge } from "@/lib/db";
+import { isSupportedLang } from "@/lib/languages";
 import {
   chatCompletionJson,
   hasSarvamKey,
@@ -115,7 +116,7 @@ export async function POST(req: NextRequest) {
       const filename = file instanceof File ? file.name : "voice-note.webm";
       const stt = await transcribeAudio(file, filename, language, "codemix");
       transcript = stt.transcript || demoText;
-      if (stt.languageCode === "hi-IN" || stt.languageCode === "kn-IN" || stt.languageCode === "en-IN") {
+      if (isSupportedLang(stt.languageCode)) {
         detectedLang = stt.languageCode;
       }
     }
@@ -163,7 +164,11 @@ Voice note transcript: "${transcript}"`;
 
     const targetLangs: SupportedLang[] = ["en-IN", "hi-IN", "kn-IN"];
     const translations: Partial<Record<SupportedLang, string>> = {};
-    const starterTranslations: Record<SupportedLang, string[]> = {
+    const starterTranslations: Partial<Record<SupportedLang, string[]>> & {
+      "en-IN": string[];
+      "hi-IN": string[];
+      "kn-IN": string[];
+    } = {
       "en-IN": analysis.startersEn?.slice(0, 2) || [],
       "hi-IN": [],
       "kn-IN": [],

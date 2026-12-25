@@ -42,19 +42,22 @@ export async function POST(req: NextRequest) {
     const memories = dbState.memories;
 
     if (!hasSarvamKey()) {
+      const langMeta = LANGUAGES[language];
       const demoTitle =
         language === "hi-IN"
           ? "मैसूर की बारिश और मुंबई की चाय"
           : language === "kn-IN"
             ? "ಮೈಸೂರಿನ ಮಳೆ ಮತ್ತು ಮುಂಬೈ ಚಾಯ್"
-            : "Rain in Mysuru, Chai in Mumbai";
+            : language === "en-IN"
+              ? "Rain in Mysuru, Chai in Mumbai"
+              : `${langMeta.nativeLabel} · Sunday Edition`;
 
       const demoSubtitle =
         language === "hi-IN"
           ? `${notes.length} पारिवारिक संदेश · हिन्दी संस्करण`
           : language === "kn-IN"
             ? `${notes.length} ಕುಟುಂಬದ ವಾಯ್ಸ್ ನೋಟ್‌ಗಳು · ಕನ್ನಡ ಆವೃತ್ತಿ`
-            : `${notes.length} family updates woven in Indian English`;
+            : `${notes.length} family updates · ${langMeta.label}`;
 
       const demoSegments: EpisodeSegment[] = [
         {

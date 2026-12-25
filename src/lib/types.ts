@@ -1,4 +1,15 @@
-export type SupportedLang = "en-IN" | "hi-IN" | "kn-IN";
+export type SupportedLang =
+  | "en-IN"
+  | "hi-IN"
+  | "kn-IN"
+  | "ta-IN"
+  | "te-IN"
+  | "ml-IN"
+  | "bn-IN"
+  | "mr-IN"
+  | "gu-IN"
+  | "pa-IN"
+  | "od-IN";
 
 export type MoodTag = "warm" | "tired" | "celebrating" | "worried" | "nostalgic";
 
@@ -52,7 +63,7 @@ export interface CallNudge {
   headline: string;
   reason: string;
   bestWindow: string;
-  starters: {
+  starters: Partial<Record<SupportedLang, string[]>> & {
     "en-IN": string[];
     "hi-IN": string[];
     "kn-IN": string[];
@@ -124,7 +135,7 @@ export interface MemoryItem {
   illustrationKey?: "mysuru-wedding" | "recipe-card" | "delhi-winter";
   extractedText?: string; // from Sarvam Vision Document AI
   docAiStatus?: "parsed" | "no_text" | "demo" | "skipped";
-  interviewPrompt: {
+  interviewPrompt: Partial<Record<SupportedLang, string>> & {
     "en-IN": string;
     "hi-IN": string;
     "kn-IN": string;

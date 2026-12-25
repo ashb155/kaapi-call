@@ -16,7 +16,7 @@ interface AskFamilyBarProps {
   seniorMode: boolean;
 }
 
-const SUGGESTIONS: Record<SupportedLang, string[]> = {
+const SUGGESTIONS: Partial<Record<SupportedLang, string[]>> = {
   "en-IN": [
     "Ajji's dosa trick?",
     "What did Papa ask about?",
@@ -178,7 +178,7 @@ export function AskFamilyBar({ displayLang, seniorMode }: AskFamilyBarProps) {
       {/* Quick one-tap suggestion chips */}
       {!answer && !loading && (
         <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5">
-          {SUGGESTIONS[displayLang].map((s) => (
+          {(SUGGESTIONS[displayLang] ?? SUGGESTIONS["en-IN"] ?? []).map((s) => (
             <button
               key={s}
               type="button"

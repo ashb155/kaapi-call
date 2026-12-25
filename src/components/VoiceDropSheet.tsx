@@ -208,11 +208,11 @@ export function VoiceDropSheet({
         <label className="mb-1.5 block text-xs font-semibold text-[#6E5B4B]">
           Spoken language (Saaras v4 auto-detects Hinglish &amp; code-mix)
         </label>
-        <div className="mb-4 flex flex-wrap gap-1.5">
+        <div className="mb-4 flex items-center gap-2">
           <button
             type="button"
             onClick={() => setLanguage("unknown")}
-            className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+            className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
               language === "unknown"
                 ? "border-[#C2522D] bg-[#C2522D]/12 text-[#9F3E1E]"
                 : "border-[#E8DCCA] bg-[#FFFBF4] text-[#6E5B4B]"
@@ -220,20 +220,21 @@ export function VoiceDropSheet({
           >
             Auto Detect
           </button>
-          {LANGUAGE_LIST.map((l) => (
-            <button
-              key={l.code}
-              type="button"
-              onClick={() => setLanguage(l.code)}
-              className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
-                language === l.code
-                  ? "border-[#C2522D] bg-[#C2522D]/12 text-[#9F3E1E]"
-                  : "border-[#E8DCCA] bg-[#FFFBF4] text-[#6E5B4B]"
-              }`}
-            >
-              {l.nativeLabel}
-            </button>
-          ))}
+          <select
+            value={language === "unknown" ? "" : language}
+            onChange={(e) =>
+              setLanguage((e.target.value || "unknown") as SupportedLang | "unknown")
+            }
+            aria-label="Pick spoken language"
+            className="flex-1 rounded-full border border-[#E8DCCA] bg-[#FFFBF4] px-3 py-1.5 text-xs font-medium text-[#231A14] focus:border-[#C2522D] focus:outline-none"
+          >
+            <option value="">Or pick from 10 Indian languages...</option>
+            {LANGUAGE_LIST.map((l) => (
+              <option key={l.code} value={l.code}>
+                {l.nativeLabel} ({l.label})
+              </option>
+            ))}
+          </select>
         </div>
 
         {/* Record or Upload WhatsApp */}

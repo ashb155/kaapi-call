@@ -9,7 +9,7 @@ import {
   SEED_NOTES,
   SEED_NUDGES,
 } from "@/lib/seed";
-import { LANGUAGE_LIST } from "@/lib/languages";
+import { isSupportedLang, LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
 import type {
   BackendStats,
   CallNudge,
@@ -119,7 +119,7 @@ export function KaapiCallApp() {
     const s = params.get("senior");
     if (t === "radar") setTab("today");
     else if (t === "today" || t === "group" || t === "radio" || t === "memories") setTab(t);
-    if (l === "en-IN" || l === "hi-IN" || l === "kn-IN") setDisplayLang(l);
+    if (isSupportedLang(l)) setDisplayLang(l);
     if (s === "1" || s === "true") setSeniorMode(true);
 
     hydrateFromBackend();
@@ -228,8 +228,8 @@ export function KaapiCallApp() {
           </div>
 
           <p className="mt-4 text-[14px] leading-[1.6] text-[#5B493B]">
-            One warm circle for families across{" "}
-            <strong className="font-semibold text-[#231A14]">Hindi, Kannada &amp; English</strong>.
+            One warm circle across{" "}
+            <strong className="font-semibold text-[#231A14]">10 Indian languages &amp; English</strong>.
             Drop quick voice notes all week — get gentle daily call reminders, an
             auto-translated family chat, a cozy{" "}
             <strong className="font-semibold text-[#231A14]">Sunday Radio</strong> show, and
@@ -390,22 +390,18 @@ export function KaapiCallApp() {
             </div>
 
             <div className="flex items-center gap-1.5">
-              <div className="flex rounded-full border border-[#E8DCCA] bg-[#FFFBF4] p-0.5">
+              <select
+                value={displayLang}
+                onChange={(e) => setDisplayLang(e.target.value as SupportedLang)}
+                aria-label="Choose display language (10 Indian languages + English)"
+                className="h-8 rounded-full border border-[#E8DCCA] bg-[#FFFBF4] px-2.5 text-[11px] font-bold text-[#231A14] focus:border-[#C2522D] focus:outline-none"
+              >
                 {LANGUAGE_LIST.map((l) => (
-                  <button
-                    key={l.code}
-                    type="button"
-                    onClick={() => setDisplayLang(l.code)}
-                    className={`rounded-full px-2 py-1 text-[10px] font-bold transition ${
-                      displayLang === l.code
-                        ? "bg-[#231A14] text-[#FAF5EC]"
-                        : "text-[#6E5B4B] hover:text-[#231A14]"
-                    }`}
-                  >
-                    {l.shortLabel}
-                  </button>
+                  <option key={l.code} value={l.code}>
+                    {l.nativeLabel}
+                  </option>
                 ))}
-              </div>
+              </select>
 
               <button
                 type="button"

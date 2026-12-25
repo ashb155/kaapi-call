@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { attachMemoryStoryRecord, getFullState } from "@/lib/db";
+import { isSupportedLang } from "@/lib/languages";
 import { hasSarvamKey, transcribeAudio, translateText } from "@/lib/sarvam";
 import { saveUploadedMedia } from "@/lib/storage";
 import type { SupportedLang } from "@/lib/types";
@@ -67,7 +68,7 @@ export async function POST(req: NextRequest) {
       const filename = file instanceof File ? file.name : "story.webm";
       const stt = await transcribeAudio(file, filename, language, "codemix");
       transcript = stt.transcript || demoText;
-      if (stt.languageCode === "hi-IN" || stt.languageCode === "kn-IN" || stt.languageCode === "en-IN") {
+      if (isSupportedLang(stt.languageCode)) {
         detectedLang = stt.languageCode;
       }
     }
