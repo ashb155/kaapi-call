@@ -64,6 +64,7 @@ All 14 were checked on 25 December. **Fixed** rows were closed by stage 1, apart
 | 34 | On-screen translations outside the family's languages aren't saved, so each phone and each reload pays again. Task 9. | `src/app/api/translate/route.ts` |
 | 35 | The main AI model, `sarvam-105b`, used its whole 1,800-token limit and returned nothing. The backup model wrote the card. This added about 4 seconds and nobody is told. Seen in 1 live note of 1. Task 6, and Task 5 uses the same model. | `src/lib/sarvam.ts:130` |
 | 36 | Radar's reason and opening lines include things nobody said. The live note only said hello and "I'll call this evening", but the card mentioned an afternoon nap and evening tea. It also named the wrong caller, because the clip was filed under Ajji. Task 8. | `src/lib/process-note.ts:24` |
+| 37 | Limits of the temporary shared password. The sign-in cookie is a plain SHA-256 of the password, so a stolen cookie could be used to guess a weak one: use a long, random password. Someone sending 600 wrong passwords a minute can also block new sign-ins, though people already signed in are not affected. Accepted because the password goes away when private links pass the gate. If we fall back to separate copies, fix both first. | `src/lib/site-password.ts` |
 
 ## Not confirmed
 
