@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Loader2, Mic, Square, Upload, X, Sparkles } from "lucide-react";
+import { Loader2, Mic, Square, Trash2, Upload, X, Sparkles } from "lucide-react";
 import { readAudioDuration } from "@/lib/audio";
-import { draftOf, fetchAs, holdAudio, useDraft, type UnsentRecording } from "@/lib/drafts";
+import { draftOf, fetchAs, holdAudio, useDraft, whyFailed, type UnsentRecording } from "@/lib/drafts";
 import { LANGUAGE_LIST } from "@/lib/languages";
 import type { Session } from "@/lib/session";
 import type { CallNudge, FamilyMember, SupportedLang, VoiceNote } from "@/lib/types";
@@ -46,8 +46,11 @@ export function VoiceDropSheet({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [keptNote, setKeptNote] = useState(false); // the sheet was closed while recording
 
   const stopTapped = useRef(false);
+  const openNow = useRef(open);
+  openNow.current = open;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Someone else's link was opened, or mine stopped. Audio that wasn't sent goes to the list in Group,
@@ -84,6 +87,7 @@ export function VoiceDropSheet({
   }, [audio]);
 
   useEffect(() => {
+    setKeptNote(false);
     if (!open) {
       stopTapped.current = true;
       rec.stop();
@@ -93,7 +97,22 @@ export function VoiceDropSheet({
     }
   }, [open, rec]);
 
-  if (!open) return null;
+  useEffect(() => {
+    if (!keptNote) return;
+    const timer = window.setTimeout(() => setKeptNote(false), 8000);
+    return () => window.clearTimeout(timer);
+  }, [keptNote]);
+
+  if (!open) {
+    return keptNote ? (
+      <p
+        role="status"
+        className="pointer-events-none fixed inset-x-4 bottom-24 z-50 mx-auto max-w-[400px] rounded-2xl bg-[#231A14] px-4 py-3 text-center text-sm font-medium text-[#FAF5EC] shadow-lg"
+      >
+        Not sent. Your recording is kept. Open &quot;Drop a voice note&quot; to send it.
+      </p>
+    ) : null;
+  }
 
   // My own voice, unless it's a WhatsApp clip or the sample family. A clip's speaker is never guessed.
   const isClip = audio?.from === "whatsapp";
@@ -108,13 +127,13 @@ export function VoiceDropSheet({
 
   async function record() {
     setError(null);
-    setNotice(null);
     stopTapped.current = false;
     const clip = await recordClip(rec);
     if (!clip) return;
     // This also runs when the sheet has gone: `hold` then keeps the recording for whoever made it
     take({ blob: clip.blob, name: "Your recording", from: "mic", seconds: clip.seconds });
-    if (!stopTapped.current) setNotice(whyItStopped(clip.seconds));
+    if (!openNow.current) setKeptNote(true);
+    else if (!stopTapped.current || clip.seconds >= NOTE_SECONDS) setNotice(whyItStopped(clip.seconds));
   }
 
   function take(clip: HeldAudio | null) {
@@ -122,12 +141,21 @@ export function VoiceDropSheet({
     setAudio(clip);
   }
 
+  function remove() {
+    take(null);
+    setMemberId("");
+    setNotice(null);
+    setError(null);
+  }
+
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    e.target.value = ""; // or choosing the same file again would do nothing
     if (!file) return;
-    setError(null);
-    setNotice(null);
+    rec.stop(); // a microphone still waiting for permission
     rec.clear();
+    setError(null);
+    setMemberId(""); // whoever spoke in the last clip may not be in this one
     take({ blob: file, name: file.name, from: "whatsapp", seconds: 0 });
   }
 
@@ -168,7 +196,7 @@ export function VoiceDropSheet({
       onClose();
     } catch (err) {
       hold.sent(false);
-      setError(err instanceof Error ? err.message : "Something went wrong");
+      setError(whyFailed(err, "Couldn't send."));
     } finally {
       setSubmitting(false);
     }
@@ -229,64 +257,77 @@ export function VoiceDropSheet({
           </select>
         </div>
 
-        {/* Record or Upload WhatsApp */}
-        <div className="mb-3 grid grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              if (!recording) return record();
-              stopTapped.current = true;
-              rec.stop();
-            }}
-            disabled={submitting}
-            className={`relative flex flex-col items-center justify-center gap-1.5 rounded-2xl border px-3 py-4 text-center transition ${
-              recording
-                ? "border-[#C2522D] bg-[#C2522D] text-white"
-                : "border-[#E8DCCA] bg-[#FFFBF4] text-[#231A14] hover:border-[#C2522D]/50"
-            }`}
-          >
-            {recording ? (
-              <>
-                <span className="absolute inset-0 rounded-2xl border-2 border-[#C2522D] animate-pulse-ring" />
-                <Square className="h-5 w-5 fill-current" />
-                <span className="text-xs font-semibold">Stop · {clock(rec.seconds)}</span>
-              </>
-            ) : (
-              <>
-                <Mic className="h-5 w-5 text-[#C2522D]" />
-                <span className="text-xs font-semibold">{audio ? "Record again" : "Record"}</span>
-                <span className="text-[11px] text-[#6E5B4B]">Up to 2 minutes</span>
-              </>
-            )}
-          </button>
+        {/* A finished clip takes the place of both buttons, so a second tap on Stop can't record over it.
+            Remove is on the right because Stop was on the left. */}
+        {audio ? (
+          <div className="mb-3 rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-2.5">
+            <div className="mb-1 grid grid-cols-2 items-center gap-2.5">
+              <p className="min-w-0 truncate text-sm font-semibold text-[#2F6B55]">
+                {audio.name}
+                {audio.seconds > 0 && ` (${clock(audio.seconds)})`}
+              </p>
+              <button
+                type="button"
+                onClick={remove}
+                disabled={submitting}
+                className="inline-flex min-h-11 items-center gap-1.5 justify-self-end rounded-xl border border-[#C2522D]/40 px-4 text-sm font-semibold text-[#9F3E1E] disabled:opacity-60"
+              >
+                <Trash2 className="h-4 w-4" />
+                Remove
+              </button>
+            </div>
+            {audioPreviewUrl && <audio src={audioPreviewUrl} controls className="h-11 w-full" />}
+          </div>
+        ) : (
+          <div className="mb-3 grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                if (!recording) return record();
+                stopTapped.current = true;
+                rec.stop();
+              }}
+              disabled={submitting}
+              className={`relative flex flex-col items-center justify-center gap-1.5 rounded-2xl border px-3 py-4 text-center transition ${
+                recording
+                  ? "border-[#C2522D] bg-[#C2522D] text-white"
+                  : "border-[#E8DCCA] bg-[#FFFBF4] text-[#231A14] hover:border-[#C2522D]/50"
+              }`}
+            >
+              {recording ? (
+                <>
+                  <span className="absolute inset-0 rounded-2xl border-2 border-[#C2522D] animate-pulse-ring" />
+                  <Square className="h-5 w-5 fill-current" />
+                  <span className="text-xs font-semibold">Stop · {clock(rec.seconds)}</span>
+                </>
+              ) : (
+                <>
+                  <Mic className="h-5 w-5 text-[#C2522D]" />
+                  <span className="text-xs font-semibold">Record</span>
+                  <span className="text-[11px] text-[#6E5B4B]">Up to 2 minutes</span>
+                </>
+              )}
+            </button>
 
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={submitting || recording}
-            className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[#CBB89D] bg-[#FFFBF4] px-3 py-4 text-center text-[#231A14] transition hover:border-[#2F6B55]"
-          >
-            <Upload className="h-5 w-5 text-[#2F6B55]" />
-            <span className="text-xs font-semibold">Upload WhatsApp</span>
-            <span className="text-[10px] text-[#6E5B4B]">.ogg · .mp3 · .wav</span>
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="audio/*,.ogg,.opus,.m4a,.wav,.mp3"
-            className="hidden"
-            onChange={handleFileChange}
-          />
-        </div>
-
-        {audio && audioPreviewUrl && (
-          <div className="mb-3 rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] p-2.5">
-            <p className="mb-1 text-[11px] font-medium text-[#2F6B55]">
-              Ready: {audio.name} ({audio.from === "whatsapp" ? "WhatsApp clip" : clock(audio.seconds)})
-            </p>
-            <audio src={audioPreviewUrl} controls className="h-11 w-full" />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={submitting || recording}
+              className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[#CBB89D] bg-[#FFFBF4] px-3 py-4 text-center text-[#231A14] transition hover:border-[#2F6B55]"
+            >
+              <Upload className="h-5 w-5 text-[#2F6B55]" />
+              <span className="text-xs font-semibold">Upload WhatsApp</span>
+              <span className="text-[10px] text-[#6E5B4B]">.ogg · .mp3 · .wav</span>
+            </button>
           </div>
         )}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="audio/*,.ogg,.opus,.m4a,.wav,.mp3"
+          className="hidden"
+          onChange={handleFileChange}
+        />
 
         {/* After the clip, because only then do we know it's needed */}
         {canChoose && (

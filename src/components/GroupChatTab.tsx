@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { LANGUAGES } from "@/lib/languages";
 import { playAudioUrl, readAudioDuration, speakFallback } from "@/lib/audio";
-import { canSend, fetchAs, useDraft, useGone, type UnsentRecording } from "@/lib/drafts";
+import { canSend, fetchAs, useDraft, useGone, whyFailed, type UnsentRecording } from "@/lib/drafts";
 import { translateOnce } from "@/lib/translate-once";
 import type { Session } from "@/lib/session";
 import type {
@@ -183,17 +183,17 @@ export function GroupChatTab({
       );
     } catch (err) {
       if (recording) onNotSent(recording);
-      setError(err instanceof Error ? err.message : "Failed to send");
+      setError(whyFailed(err, "Couldn't send."));
     } finally {
       setSending(false);
     }
   }
 
   async function record() {
-    setError(null);
     stopTapped.current = false;
     const clip = await recordClip(rec);
     if (!clip) return;
+    setError(null);
     const recording: UnsentRecording = {
       audioBlob: clip.blob,
       filename: "group-voice.webm",
@@ -278,10 +278,12 @@ export function GroupChatTab({
   }
 
   let lastDay = "";
+  // An old message goes only once a new recording really starts, not with a stray tap on the button
   const problem =
-    error ||
-    (rec.error && RECORDER_ERRORS[rec.error]) ||
-    (rec.state === "stopped" && !rec.blob && "Nothing was recorded. Please try again.");
+    !recording &&
+    ((rec.error && RECORDER_ERRORS[rec.error]) ||
+      (rec.state === "stopped" && !rec.blob && "Nothing was recorded. Please try again.") ||
+      error);
 
   return (
     <div className="flex h-full flex-col">
@@ -602,10 +604,10 @@ export function GroupChatTab({
             type="button"
             // In a real family the sheet asks who is speaking, because a WhatsApp clip is rarely my own
             onClick={() => (session.kind === "sample" ? fileInputRef.current?.click() : onOpenDrop())}
-            disabled={sending}
+            disabled={sending || recording}
             title="Attach WhatsApp .ogg / audio file"
             aria-label="Attach a recording"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[#2F6B55] hover:bg-[#2F6B55]/10"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[#2F6B55] hover:bg-[#2F6B55]/10 disabled:opacity-35"
           >
             <Paperclip className="h-4 w-4" />
           </button>

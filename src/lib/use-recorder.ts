@@ -25,7 +25,10 @@ export interface Recorder {
   seconds: number;
   blob: Blob | null;
   error: "blocked" | "unsupported" | null;
-  /** Settles once the recording has ended and is in `blob`, or couldn't start. Does nothing if one is running or waiting. */
+  /**
+   * Settles once the recording has ended and is in `blob`, or couldn't start. Does nothing if one is running or
+   * waiting, or for a second after one ends: that tap was meant for Stop, on the same button.
+   */
   start(): Promise<void>;
   stop(): void;
   clear(): void;
@@ -34,11 +37,13 @@ export interface Recorder {
 interface Phone {
   openMicrophone: () => Promise<MediaStream>;
   newRecorder: (stream: MediaStream) => MediaRecorder;
+  hidden: () => boolean; // the person is in another app
 }
 
 export function createRecorder(maxSeconds: number, phone: Phone, changed: () => void): Recorder {
   let current: object | null = null; // the try that is opening the microphone or recording
   let stopCurrent: (() => void) | null = null; // set only while recording
+  let finishedAt = -Infinity;
 
   const set = (now: Partial<Recorder>) => {
     Object.assign(rec, now);
@@ -53,7 +58,7 @@ export function createRecorder(maxSeconds: number, phone: Phone, changed: () => 
     error: null,
 
     async start() {
-      if (current || rec.blob) return;
+      if (current || rec.blob || Math.abs(Date.now() - finishedAt) < 1000) return;
       const mine = (current = {});
       set({ state: "idle", seconds: 0, error: null });
 
@@ -61,26 +66,36 @@ export function createRecorder(maxSeconds: number, phone: Phone, changed: () => 
       try {
         stream = await phone.openMicrophone();
         if (current !== mine) return turnOff(stream); // stopped before it opened
+        // Checked only now, because some phones hide the page behind their own permission question
+        if (phone.hidden()) {
+          current = null;
+          return turnOff(stream);
+        }
         // No format is asked for: each phone picks one it can record, mp4 on an iPhone and webm on Android
         const recorder = phone.newRecorder(stream);
         await new Promise<void>((done) => {
           const chunks: Blob[] = [];
           const startedAt = Date.now();
           let endedAt = 0;
+          let finished = false;
+          let giveUp: ReturnType<typeof setTimeout>;
           const elapsed = () => ((endedAt || Date.now()) - startedAt) / 1000;
 
           const stop = () => {
-            endedAt ||= Date.now();
+            if (endedAt) return;
+            endedAt = Date.now();
             clearInterval(timer);
             if (recorder.state !== "inactive") recorder.stop();
-          };
-          recorder.ondataavailable = (ev) => {
-            if (ev.data.size > 0) chunks.push(ev.data);
-          };
-          // Also runs when the browser ends the recording itself, such as after an error
-          recorder.onstop = () => {
-            stop();
+            // The last audio still arrives: Safari's makers do the same, https://webkit.org/blog/11353/mediarecorder-api/
             turnOff(stream);
+            giveUp = setTimeout(finish, 3000);
+          };
+          const finish = () => {
+            if (finished) return;
+            finished = true;
+            stop(); // when the browser ended the recording itself, such as after an error
+            clearTimeout(giveUp);
+            finishedAt = Date.now();
             current = stopCurrent = null;
             set({
               state: "stopped",
@@ -89,8 +104,13 @@ export function createRecorder(maxSeconds: number, phone: Phone, changed: () => 
             });
             done();
           };
+          recorder.ondataavailable = (ev) => {
+            if (ev.data.size > 0) chunks.push(ev.data);
+          };
+          recorder.onstop = finish;
 
-          recorder.start();
+          // In pieces of a second: Safari gives no last piece when the microphone goes away by itself
+          recorder.start(1000);
           const timer = setInterval(() => {
             if (elapsed() >= maxSeconds) stop();
             else if (Math.floor(elapsed()) !== rec.seconds) set({ seconds: Math.floor(elapsed()) });
@@ -141,6 +161,7 @@ export function useRecorder({ maxSeconds }: { maxSeconds: number }): Recorder {
       {
         openMicrophone: () => navigator.mediaDevices.getUserMedia({ audio: true }),
         newRecorder: (stream) => new MediaRecorder(stream),
+        hidden: () => document.hidden,
       },
       () => redraw((n) => n + 1)
     )

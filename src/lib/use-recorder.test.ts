@@ -15,6 +15,8 @@ class FakeTrack extends EventTarget {
 let words = "hello"; // what the next recording holds
 let type = "audio/webm;codecs=opus";
 let started = 0;
+/** "cut": gives an empty last piece, as Safari does when the microphone goes away. "stuck": never says it stopped. */
+let ending: "normal" | "cut" | "stuck" = "normal";
 
 /** Like the real one, it hands over the audio a moment after it stops. */
 class FakeMediaRecorder extends EventTarget {
@@ -27,16 +29,20 @@ class FakeMediaRecorder extends EventTarget {
     // By the standard it also stops by itself when its microphone goes away
     for (const t of stream.getTracks()) t.addEventListener("ended", () => this.state === "recording" && this.stop());
   }
-  start() {
+  start(slice?: number) {
     started++;
+    if (slice && ending !== "normal") {
+      setInterval(() => this.state === "recording" && this.ondataavailable?.({ data: new Blob(["bit "]) }), slice);
+    }
     this.state = "recording";
     this.mimeType = type;
   }
   stop() {
     if (this.state === "inactive") throw new Error("InvalidStateError");
     this.state = "inactive";
+    if (ending === "stuck") return;
     setImmediate(() => {
-      this.ondataavailable?.({ data: new Blob([words]) });
+      this.ondataavailable?.({ data: new Blob([ending === "cut" ? "" : words]) });
       this.onstop?.();
     });
   }
@@ -46,6 +52,7 @@ class FakeMediaRecorder extends EventTarget {
 function phone(maxSeconds = 120, { ask = false } = {}) {
   const tracks: FakeTrack[] = [];
   const answers: (() => void)[] = [];
+  const page = { hidden: false };
   const rec = createRecorder(
     maxSeconds,
     {
@@ -56,18 +63,20 @@ function phone(maxSeconds = 120, { ask = false } = {}) {
         return { getTracks: () => [track] } as never;
       },
       newRecorder: (stream) => new FakeMediaRecorder(stream as never) as never,
+      hidden: () => page.hidden,
     },
     () => {}
   );
-  return { rec, tracks, answers, micOn: () => tracks.some((t) => t.readyState === "live") };
+  return { rec, tracks, answers, page, micOn: () => tracks.some((t) => t.readyState === "live") };
 }
 
 beforeEach(() => {
   words = "hello";
   type = "audio/webm;codecs=opus";
   started = 0;
+  ending = "normal";
   mock.timers.reset();
-  mock.timers.enable({ apis: ["setInterval", "Date"] });
+  mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"] });
 });
 
 test("a recording is kept with its true length until it is cleared", async () => {
@@ -160,7 +169,7 @@ test("a refused, missing or unusable microphone is said, and can be tried again"
   for (const [error, openMicrophone, Recorder] of rows) {
     const rec = createRecorder(
       120,
-      { openMicrophone, newRecorder: (stream) => new Recorder!(stream as never) as never },
+      { openMicrophone, newRecorder: (stream) => new Recorder!(stream as never) as never, hidden: () => false },
       () => {}
     );
     assert.equal(await recordClip(rec), null);
@@ -174,6 +183,7 @@ test("a refused, missing or unusable microphone is said, and can be tried again"
     {
       openMicrophone: () => (blocked ? refuse("NotAllowedError")() : open()),
       newRecorder: (stream) => new FakeMediaRecorder(stream as never) as never,
+      hidden: () => false,
     },
     () => {}
   );
@@ -210,6 +220,7 @@ test("an empty recording gives nothing to send", async () => {
   assert.equal(await clip, null);
   assert.deepEqual([rec.state, rec.blob, micOn()], ["stopped", null, false]);
   words = "hello";
+  mock.timers.tick(1000);
   rec.start(); // and it doesn't block the next try
   await settle();
   assert.equal(rec.state, "recording");
@@ -239,5 +250,69 @@ test("leaving while recording turns the microphone off and keeps the recording o
     await done;
     await settle();
     assert.deepEqual([kept, micOn()], [["hello"], false]);
+  }
+});
+
+test("a late second tap on Stop, or one just after the limit, doesn't start another recording", async () => {
+  for (const limitCameFirst of [false, true]) {
+    started = 0;
+    const { rec, micOn } = phone(4);
+    const clip = recordClip(rec);
+    await settle();
+    mock.timers.tick(limitCameFirst ? 4000 : 3000);
+    rec.stop(); // with the limit, this tap lands before the audio has arrived
+    assert.equal(await (await clip)?.blob.text(), "hello");
+    mock.timers.tick(250);
+    assert.equal(await recordClip(rec), null); // the button is Record again by now
+    assert.deepEqual([rec.state, started, micOn()], ["idle", 1, false]);
+    mock.timers.tick(1000);
+    rec.start(); // a tap that means it
+    await settle();
+    assert.equal(rec.state, "recording");
+    rec.stop();
+    await settle();
+  }
+});
+
+test("a microphone that opens after the person left the app is turned off, and Record works when they return", async () => {
+  const { rec, page, answers, micOn } = phone(120, { ask: true });
+  const clip = recordClip(rec);
+  page.hidden = true;
+  answers[0]();
+  assert.equal(await clip, null);
+  assert.deepEqual([rec.state, rec.error, started, micOn()], ["idle", null, 0, false]);
+
+  page.hidden = false;
+  rec.start();
+  page.hidden = true; // some phones hide the page behind their own permission question
+  page.hidden = false;
+  answers[1]();
+  await settle();
+  assert.deepEqual([rec.state, micOn()], ["recording", true]);
+  rec.stop();
+});
+
+test("the microphone goes off the moment it is stopped, and the last words still arrive", async () => {
+  const { rec, micOn } = phone();
+  const clip = recordClip(rec);
+  await settle();
+  rec.stop();
+  assert.equal(micOn(), false);
+  assert.equal(await (await clip)?.blob.text(), "hello");
+});
+
+test("what was said so far is kept when the phone gives no last piece, or never says it stopped", async () => {
+  for (const how of ["cut", "stuck"] as const) {
+    ending = how;
+    const { rec, tracks, micOn } = phone();
+    const clip = recordClip(rec);
+    await settle();
+    mock.timers.tick(3000);
+    tracks[0].dispatchEvent(new Event("ended"));
+    await settle();
+    assert.equal(micOn(), false);
+    mock.timers.tick(10_000);
+    const got = await clip;
+    assert.deepEqual([await got?.blob.text(), got?.seconds], ["bit bit bit ", 3], how);
   }
 });

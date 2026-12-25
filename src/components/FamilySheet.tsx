@@ -3,9 +3,9 @@
 import React, { useEffect, useState } from "react";
 import { Check, Link2, Loader2, Pencil, Plus, Trash2, Users, X } from "lucide-react";
 import { COUNTRIES } from "@/lib/countries";
-import { fetchAs } from "@/lib/drafts";
+import { fetchAs, whyFailed } from "@/lib/drafts";
 import { LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
-import { phoneCheck, zonesIn } from "@/lib/member-form";
+import { phoneField, zoneFits, zonesIn } from "@/lib/member-form";
 import type { Session } from "@/lib/session";
 import type { FamilyMember, FamilyProfile, SupportedLang } from "@/lib/types";
 import { LinkBox } from "./LinkBox";
@@ -21,7 +21,6 @@ const ROLE_LABELS: Record<Role, string> = {
 const LABEL = "block text-sm font-semibold text-[#231A14]";
 const FIELD =
   "mt-1 block min-h-12 w-full rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 text-base font-normal focus:border-[#2F6B55] focus:outline-none";
-const PHONE_HELP = "Start with + and the country code.";
 const zoneLabel = (zone: string) => zone.replaceAll("_", " ");
 
 interface FamilySheetProps {
@@ -56,6 +55,7 @@ export function FamilySheet({
   const [phone, setPhone] = useState("");
   const [country, setCountry] = useState("");
   const [timezone, setTimezone] = useState("");
+  const [zoneCleared, setZoneCleared] = useState(false); // because the country changed
   const [preferredLang, setPreferredLang] = useState<SupportedLang>("en-IN");
   const [targetEveryDays, setTargetEveryDays] = useState<number>(4);
   const [voiceGender, setVoiceGender] = useState<"female" | "male">("female");
@@ -77,12 +77,23 @@ export function FamilySheet({
   if (!open) return null;
 
   const formOpen = showAdd || editingId !== null;
-  // An old number that wouldn't pass must not stop someone changing another field
-  const phoneChanged = phone.trim() !== (members.find((m) => m.id === editingId)?.phone ?? "");
-  const checkedPhone = phoneCheck(phone, country);
-  const phoneRefused = phoneChanged && phone.trim() !== "" && !checkedPhone;
+  const phoneNow = phoneField(phone, country, members.find((m) => m.id === editingId));
   const nearZones = formOpen ? zonesIn(country) : [];
   const allZones = formOpen ? (Intl.supportedValuesOf?.("timeZone") ?? []) : [];
+
+  function chooseZone(zone: string) {
+    setTimezone(zone);
+    setZoneCleared(false);
+  }
+
+  function chooseCountry(code: string) {
+    setCountry(code);
+    setError(null);
+    if (!zoneFits(timezone, code)) {
+      setTimezone("");
+      setZoneCleared(true);
+    }
+  }
 
   function resetForm() {
     setEditingId(null);
@@ -92,7 +103,7 @@ export function FamilySheet({
     setCity("");
     setPhone("");
     setCountry("");
-    setTimezone("");
+    chooseZone("");
     setPreferredLang("en-IN");
     setTargetEveryDays(4);
     setVoiceGender("female");
@@ -109,7 +120,7 @@ export function FamilySheet({
     setCity(m.city);
     setPhone(m.phone);
     setCountry(m.country || "");
-    setTimezone(m.timezone || "");
+    chooseZone(m.timezone || "");
     setPreferredLang(m.preferredLang);
     setTargetEveryDays(m.targetEveryDays || 4);
     setVoiceGender(m.voiceGender || "female");
@@ -139,8 +150,8 @@ export function FamilySheet({
       setError("Please enter a name.");
       return;
     }
-    if (phoneRefused) {
-      setError(PHONE_HELP);
+    if (phoneNow.refused) {
+      setError(phoneNow.note);
       return;
     }
     setSaving(true);
@@ -150,7 +161,7 @@ export function FamilySheet({
         name: name.trim(),
         relation: relation.trim(),
         city: city.trim(),
-        phone: checkedPhone?.number ?? (phoneChanged ? "" : undefined),
+        phone: phoneNow.send,
         country,
         timezone,
         preferredLang,
@@ -180,7 +191,7 @@ export function FamilySheet({
       );
       resetForm();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Save failed");
+      setError(whyFailed(err, "Couldn't save."));
     } finally {
       setSaving(false);
     }
@@ -210,7 +221,7 @@ export function FamilySheet({
       setMadeLink({ memberId: m.id, url: window.location.origin + d.link });
       onMembersChanged(d.members, `New link for ${m.name}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not make the link");
+      setError(whyFailed(err, "Couldn't make the link."));
     } finally {
       setLinkBusy(false);
     }
@@ -225,7 +236,7 @@ export function FamilySheet({
       setConfirmDeleteId(null);
       onMembersChanged(d.members, `Removed ${memberName}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Delete failed");
+      setError(whyFailed(err, "Couldn't remove them."));
     }
   }
 
@@ -429,7 +440,7 @@ export function FamilySheet({
             </div>
             <label className={LABEL}>
               Country they live in
-              <select value={country} onChange={(e) => setCountry(e.target.value)} className={FIELD}>
+              <select value={country} onChange={(e) => chooseCountry(e.target.value)} className={FIELD}>
                 <option value="">Not chosen</option>
                 {COUNTRIES.map((c) => (
                   <option key={c.code} value={c.code}>
@@ -440,7 +451,7 @@ export function FamilySheet({
             </label>
             <label className={LABEL}>
               Time zone
-              <select value={timezone} onChange={(e) => setTimezone(e.target.value)} className={FIELD}>
+              <select value={timezone} onChange={(e) => chooseZone(e.target.value)} className={FIELD}>
                 <option value="">Not chosen</option>
                 {timezone && !nearZones.includes(timezone) && (
                   <option value={timezone}>{zoneLabel(timezone)}</option>
@@ -465,9 +476,14 @@ export function FamilySheet({
                 </optgroup>
               </select>
             </label>
+            {zoneCleared && (
+              <p role="status" className="text-sm text-[#9F3E1E]">
+                The country changed, so we cleared the time zone. Please choose again.
+              </p>
+            )}
             <button
               type="button"
-              onClick={() => setTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone)}
+              onClick={() => chooseZone(Intl.DateTimeFormat().resolvedOptions().timeZone)}
               className="min-h-11 w-full rounded-xl border border-[#2F6B55]/50 px-3 text-sm font-semibold text-[#2F6B55]"
             >
               My time zone is the same
@@ -477,7 +493,10 @@ export function FamilySheet({
               <input
                 type="tel"
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
+                onChange={(e) => {
+                  setPhone(e.target.value);
+                  setError(null);
+                }}
                 placeholder="+"
                 aria-describedby="phone-check"
                 className={FIELD}
@@ -486,9 +505,9 @@ export function FamilySheet({
             <p
               id="phone-check"
               aria-live="polite"
-              className={`text-sm ${checkedPhone ? "font-semibold text-[#2F6B55]" : "text-[#6E5B4B]"}`}
+              className={`text-sm ${phoneNow.ok ? "font-semibold text-[#2F6B55]" : "text-[#6E5B4B]"}`}
             >
-              {checkedPhone?.shown ?? (phoneRefused ? PHONE_HELP : "")}
+              {phoneNow.note}
             </p>
             <label className={LABEL}>
               Language
