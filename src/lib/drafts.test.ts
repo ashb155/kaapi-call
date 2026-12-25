@@ -2,7 +2,19 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { canSend, draftOf, fetchAs, holdAudio, oneAtATime, onlyWhile, saveDraft, sendId, sentOk, type UnsentRecording } from "./drafts";
+import {
+  canSend,
+  draftOf,
+  fetchAs,
+  holdAudio,
+  oneAtATime,
+  onlyWhile,
+  saveDraft,
+  sendId,
+  sentOk,
+  whyFailed,
+  type UnsentRecording,
+} from "./drafts";
 
 test("typed words stay with whoever typed them", () => {
   saveDraft("asha", "drop", "Amma fell yesterday");
@@ -71,6 +83,30 @@ test("audio in the note sheet is kept exactly once if it wasn't sent, whichever 
   assert.deepEqual(kept(leave, (h) => h.put("cut off")), ["clip", "cut off"], "a recording the switch cut off");
   // React runs this pair once more in development
   assert.deepEqual(kept((h) => h.put(null), leave, (h) => h.enter(), (h) => h.put("new")), []);
+});
+
+test("a recording in the note sheet is never replaced without being kept", () => {
+  const list: string[] = [];
+  const hold = holdAudio<string>((audio) => list.push(audio));
+  hold.enter();
+  hold.put("long story");
+  hold.put("long story"); // the same one is not a replacement
+  assert.deepEqual(list, []);
+  hold.put("one second"); // a stray recording, or a chosen file
+  assert.deepEqual(list, ["long story"]);
+  hold.put(null); // Remove was tapped
+  hold.put("next");
+  hold.leave();
+  assert.deepEqual(list, ["long story", "next"]);
+});
+
+test("a lost connection is said plainly, and the server's own words are kept", async () => {
+  const lost = new TypeError("Failed to fetch"); // what a phone says
+  const page = await new Response("<html>502</html>").json().catch((err) => err);
+  for (const err of [lost, page, "odd"]) {
+    assert.equal(whyFailed(err, "Couldn't send."), "Couldn't send. Check your connection.");
+  }
+  assert.equal(whyFailed(new Error("The recording was empty."), "Couldn't send."), "The recording was empty.");
 });
 
 test("no page or component sends anything without saying whose it is", () => {

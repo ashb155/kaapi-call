@@ -1,28 +1,24 @@
 import { NextResponse } from "next/server";
+import { isSupportedLang } from "@/lib/languages";
 import { hasSarvamKey, translateText } from "@/lib/sarvam";
 import { privateRoute } from "@/lib/session";
 import type { SupportedLang } from "@/lib/types";
 
+const refuse = (status: number, error: string) => NextResponse.json({ error }, { status });
+
+/** Gives a translation or an error, never the original words as if they were translated. */
 export const POST = privateRoute({ body: "json" }, async ({ body }) => {
-  try {
-    const { text, sourceLang = "auto", targetLang = "en-IN" } = body as {
-      text?: string;
-      sourceLang?: SupportedLang | "auto";
-      targetLang?: SupportedLang;
-    };
-
-    if (!text?.trim()) {
-      return NextResponse.json({ error: "Text is required" }, { status: 400 });
-    }
-
-    if (!hasSarvamKey()) {
-      return NextResponse.json({ mode: "demo", translatedText: text });
-    }
-
-    const translatedText = await translateText(text, sourceLang, targetLang);
-    return NextResponse.json({ mode: "live", translatedText });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Translation failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+  const { text, sourceLang = "auto", targetLang = "en-IN" } = body;
+  if (typeof text !== "string" || !text.trim()) return refuse(400, "There is nothing to translate.");
+  if (typeof sourceLang !== "string" || typeof targetLang !== "string" || !isSupportedLang(targetLang)) {
+    return refuse(400, "We can't translate into that language.");
   }
+  if (sourceLang === targetLang) return NextResponse.json({ translatedText: text });
+  if (!hasSarvamKey()) return refuse(503, "Translation isn't set up yet.");
+
+  const translatedText = await translateText(text, sourceLang as SupportedLang | "auto", targetLang).catch(() => "");
+  if (!translatedText || translatedText === text.trim()) {
+    return refuse(502, "We couldn't translate this. Please try again.");
+  }
+  return NextResponse.json({ translatedText });
 });
