@@ -103,7 +103,27 @@ Open:
 
 ## Deployment Note
 
-SQLite (`data/kaapi-and-call.db`) and uploaded media (`data/media/`) require a **persistent filesystem**. Deploy on a persistent host (such as **Railway**, **Render**, or **Fly.io** with a volume mounted at `/data`), rather than ephemeral serverless hosts like Vercel without swapping `src/lib/db.ts` and `src/lib/storage.ts` to Postgres/object storage.
+SQLite (`data/kaapi-and-call.db`) and uploaded media (`data/media/`) need a **persistent disk mounted at `/app/data`**. Without it, every recording is lost on the next deploy. Serverless hosts like Vercel won't work.
+
+### Put it on Render
+
+1. In the Render dashboard, choose **New > Blueprint** and pick this repo. `render.yaml` sets up one server in Singapore with a 1 GB disk at `/app/data`.
+2. Render asks for two values: `SARVAM_API_KEY` and `SITE_PASSWORD`. Paste them there and nowhere else.
+3. When the deploy finishes, open the `https://` address and enter the password.
+
+Render asks for these values only when the Blueprint is first created. If the service already exists, add `SITE_PASSWORD` yourself under **Environment**.
+
+### The shared password
+
+- `SITE_PASSWORD` protects every page, recording and API route. Only `/api/status`, the password page and the app's own static files stay open.
+- Use a long one, such as four random words. Each phone stays unlocked for 7 days.
+- To change it, edit it under **Environment** in Render and let the service redeploy. Every phone then has to enter the new one.
+- If it's missing on the live site, every page answers 503 instead of opening.
+- On your own computer you can leave it out.
+
+### Why phones need https
+
+Phone browsers only allow the microphone on `https://` pages. Render gives you https for free. `http://localhost:3000` works on your own computer, but opening that computer's address from a phone won't let you record.
 
 ---
 
