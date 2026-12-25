@@ -3,6 +3,9 @@ import { useEffect, useState } from "react";
 /** The longest note, in seconds. */
 export const NOTE_SECONDS = 120;
 
+/** How long Record rests after a recording ends. A late second tap on Stop lands on the same button. */
+const REST_MS = 1000;
+
 /** What to tell someone, for each `error`. */
 export const RECORDER_ERRORS = {
   blocked: "Allow the microphone in your browser settings, then tap record again.",
@@ -27,7 +30,7 @@ export interface Recorder {
   error: "blocked" | "unsupported" | null;
   /**
    * Settles once the recording has ended and is in `blob`, or couldn't start. Does nothing if one is running or
-   * waiting, or for a second after one ends: that tap was meant for Stop, on the same button.
+   * waiting, or in the second after one ends (see useRest).
    */
   start(): Promise<void>;
   stop(): void;
@@ -58,7 +61,7 @@ export function createRecorder(maxSeconds: number, phone: Phone, changed: () => 
     error: null,
 
     async start() {
-      if (current || rec.blob || Math.abs(Date.now() - finishedAt) < 1000) return;
+      if (current || rec.blob || Math.abs(Date.now() - finishedAt) < REST_MS) return;
       const mine = (current = {});
       set({ state: "idle", seconds: 0, error: null });
 
@@ -88,14 +91,14 @@ export function createRecorder(maxSeconds: number, phone: Phone, changed: () => 
             if (recorder.state !== "inactive") recorder.stop();
             // The last audio still arrives: Safari's makers do the same, https://webkit.org/blog/11353/mediarecorder-api/
             turnOff(stream);
-            giveUp = setTimeout(finish, 3000);
+            giveUp = setTimeout(finish, 10_000); // a slow phone may need a while for the last piece
           };
           const finish = () => {
             if (finished) return;
             finished = true;
             stop(); // when the browser ended the recording itself, such as after an error
             clearTimeout(giveUp);
-            finishedAt = Date.now();
+            if (chunks.length) finishedAt = Date.now(); // after an empty one they are asked to try again
             current = stopCurrent = null;
             set({
               state: "stopped",
@@ -150,6 +153,17 @@ export async function recordClip(rec: Recorder): Promise<{ blob: Blob; seconds: 
   if (!blob) return null;
   rec.clear(); // so nobody else can take it
   return { blob, seconds };
+}
+
+/** True for the second in which Record ignores taps, so the button can show it. Call `rest` when a recording ends. */
+export function useRest(): [boolean, () => void] {
+  const [resting, setResting] = useState(false);
+  useEffect(() => {
+    if (!resting) return;
+    const timer = setTimeout(() => setResting(false), REST_MS);
+    return () => clearTimeout(timer);
+  }, [resting]);
+  return [resting, () => setResting(true)];
 }
 
 /** One microphone for one screen. Leaving the screen, or the app, stops it. */

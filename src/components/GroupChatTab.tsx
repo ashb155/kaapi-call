@@ -22,7 +22,7 @@ import type {
   SupportedLang,
   VoiceNote,
 } from "@/lib/types";
-import { clock, NOTE_SECONDS, recordClip, RECORDER_ERRORS, useRecorder, whyItStopped } from "@/lib/use-recorder";
+import { clock, NOTE_SECONDS, recordClip, RECORDER_ERRORS, useRecorder, useRest, whyItStopped } from "@/lib/use-recorder";
 
 interface GroupChatTabProps {
   session: Session;
@@ -85,6 +85,7 @@ export function GroupChatTab({
   const [text, setText] = useDraft(meId, "group");
   const rec = useRecorder({ maxSeconds: NOTE_SECONDS });
   const recording = rec.state === "recording";
+  const [resting, rest] = useRest();
   const [sending, setSending] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [confirmNoteId, setConfirmNoteId] = useState<string | null>(null);
@@ -193,6 +194,7 @@ export function GroupChatTab({
     stopTapped.current = false;
     const clip = await recordClip(rec);
     if (!clip) return;
+    rest();
     setError(null);
     const recording: UnsentRecording = {
       audioBlob: clip.blob,
@@ -635,10 +637,10 @@ export function GroupChatTab({
               stopTapped.current = true;
               rec.stop();
             }}
-            disabled={sending}
+            disabled={sending || resting}
             title={recording ? "Stop & send voice note" : "Record voice note"}
             aria-label={recording ? "Stop and send" : "Record a voice note"}
-            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white transition ${
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white transition disabled:opacity-35 ${
               recording ? "bg-[#9F3E1E] ring-2 ring-[#C2522D]/40" : "bg-[#C2522D]"
             }`}
           >

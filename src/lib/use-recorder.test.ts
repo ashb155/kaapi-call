@@ -15,8 +15,9 @@ class FakeTrack extends EventTarget {
 let words = "hello"; // what the next recording holds
 let type = "audio/webm;codecs=opus";
 let started = 0;
-/** "cut": gives an empty last piece, as Safari does when the microphone goes away. "stuck": never says it stopped. */
-let ending: "normal" | "cut" | "stuck" = "normal";
+/** "cut": gives an empty last piece, as Safari does when the microphone goes away. "stuck": never says it stopped.
+ * "late": a slow phone takes 9 seconds over the last piece. */
+let ending: "normal" | "cut" | "stuck" | "late" = "normal";
 
 /** Like the real one, it hands over the audio a moment after it stops. */
 class FakeMediaRecorder extends EventTarget {
@@ -41,7 +42,7 @@ class FakeMediaRecorder extends EventTarget {
     if (this.state === "inactive") throw new Error("InvalidStateError");
     this.state = "inactive";
     if (ending === "stuck") return;
-    setImmediate(() => {
+    (ending === "late" ? (fn: () => void) => setTimeout(fn, 9000) : setImmediate)(() => {
       this.ondataavailable?.({ data: new Blob([ending === "cut" ? "" : words]) });
       this.onstop?.();
     });
@@ -220,8 +221,7 @@ test("an empty recording gives nothing to send", async () => {
   assert.equal(await clip, null);
   assert.deepEqual([rec.state, rec.blob, micOn()], ["stopped", null, false]);
   words = "hello";
-  mock.timers.tick(1000);
-  rec.start(); // and it doesn't block the next try
+  rec.start(); // at once, because the screen has just asked for another try, and it doesn't block the next try
   await settle();
   assert.equal(rec.state, "recording");
   rec.stop();
@@ -315,4 +315,19 @@ test("what was said so far is kept when the phone gives no last piece, or never 
     const got = await clip;
     assert.deepEqual([await got?.blob.text(), got?.seconds], ["bit bit bit ", 3], how);
   }
+});
+
+test("a slow phone's last piece is waited for, and Send stays off until then", async () => {
+  ending = "late";
+  const { rec, micOn } = phone();
+  const clip = recordClip(rec);
+  await settle();
+  mock.timers.tick(2000);
+  rec.stop();
+  mock.timers.tick(8900);
+  await settle();
+  assert.deepEqual([rec.state, rec.blob, micOn()], ["recording", null, false]);
+  mock.timers.tick(100);
+  const got = await clip;
+  assert.deepEqual([await got?.blob.text(), got?.seconds], ["bit bit hello", 2]);
 });

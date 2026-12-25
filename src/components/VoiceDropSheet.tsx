@@ -2,12 +2,13 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Loader2, Mic, Square, Trash2, Upload, X, Sparkles } from "lucide-react";
+import { askTwice } from "@/lib/ask-twice";
 import { readAudioDuration } from "@/lib/audio";
 import { draftOf, fetchAs, holdAudio, useDraft, whyFailed, type UnsentRecording } from "@/lib/drafts";
 import { LANGUAGE_LIST } from "@/lib/languages";
 import type { Session } from "@/lib/session";
 import type { CallNudge, FamilyMember, SupportedLang, VoiceNote } from "@/lib/types";
-import { clock, NOTE_SECONDS, recordClip, RECORDER_ERRORS, useRecorder, whyItStopped } from "@/lib/use-recorder";
+import { clock, NOTE_SECONDS, recordClip, RECORDER_ERRORS, useRecorder, useRest, whyItStopped } from "@/lib/use-recorder";
 
 interface VoiceDropSheetProps {
   session: Session;
@@ -40,6 +41,7 @@ export function VoiceDropSheet({
   const [language, setLanguage] = useState<SupportedLang | "unknown">("unknown");
   const rec = useRecorder({ maxSeconds: NOTE_SECONDS });
   const recording = rec.state === "recording";
+  const [resting, rest] = useRest();
   const [audio, setAudio] = useState<HeldAudio | null>(null);
   const [audioPreviewUrl, setAudioPreviewUrl] = useState<string | null>(null);
   const [demoText, setDemoText] = useDraft(meId, "drop");
@@ -103,13 +105,17 @@ export function VoiceDropSheet({
     return () => window.clearTimeout(timer);
   }, [keptNote]);
 
+  const [, redraw] = useState(0);
+  const [removal] = useState(() => askTwice(() => remove(), () => redraw((n) => n + 1)));
+  useEffect(() => () => removal.forget(), [removal, audio, open]);
+
   if (!open) {
     return keptNote ? (
       <p
         role="status"
         className="pointer-events-none fixed inset-x-4 bottom-24 z-50 mx-auto max-w-[400px] rounded-2xl bg-[#231A14] px-4 py-3 text-center text-sm font-medium text-[#FAF5EC] shadow-lg"
       >
-        Not sent. Your recording is kept. Open &quot;Drop a voice note&quot; to send it.
+        Not sent. Your recording is kept. Open it again the same way to send it.
       </p>
     ) : null;
   }
@@ -130,6 +136,7 @@ export function VoiceDropSheet({
     stopTapped.current = false;
     const clip = await recordClip(rec);
     if (!clip) return;
+    rest();
     // This also runs when the sheet has gone: `hold` then keeps the recording for whoever made it
     take({ blob: clip.blob, name: "Your recording", from: "mic", seconds: clip.seconds });
     if (!openNow.current) setKeptNote(true);
@@ -261,19 +268,21 @@ export function VoiceDropSheet({
             Remove is on the right because Stop was on the left. */}
         {audio ? (
           <div className="mb-3 rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-2.5">
-            <div className="mb-1 grid grid-cols-2 items-center gap-2.5">
+            <div className="mb-5 grid grid-cols-2 items-center gap-2.5">
               <p className="min-w-0 truncate text-sm font-semibold text-[#2F6B55]">
                 {audio.name}
                 {audio.seconds > 0 && ` (${clock(audio.seconds)})`}
               </p>
               <button
                 type="button"
-                onClick={remove}
+                onClick={removal.tap}
                 disabled={submitting}
-                className="inline-flex min-h-11 items-center gap-1.5 justify-self-end rounded-xl border border-[#C2522D]/40 px-4 text-sm font-semibold text-[#9F3E1E] disabled:opacity-60"
+                className={`inline-flex min-h-11 items-center gap-1.5 justify-self-end rounded-xl border border-[#C2522D]/40 px-4 text-sm font-semibold disabled:opacity-60 ${
+                  removal.asking ? "bg-[#C2522D] text-white" : "text-[#9F3E1E]"
+                }`}
               >
                 <Trash2 className="h-4 w-4" />
-                Remove
+                {removal.asking ? "Remove?" : "Remove"}
               </button>
             </div>
             {audioPreviewUrl && <audio src={audioPreviewUrl} controls className="h-11 w-full" />}
@@ -287,8 +296,8 @@ export function VoiceDropSheet({
                 stopTapped.current = true;
                 rec.stop();
               }}
-              disabled={submitting}
-              className={`relative flex flex-col items-center justify-center gap-1.5 rounded-2xl border px-3 py-4 text-center transition ${
+              disabled={submitting || resting}
+              className={`relative flex flex-col items-center justify-center gap-1.5 rounded-2xl border px-3 py-4 text-center transition disabled:opacity-60 ${
                 recording
                   ? "border-[#C2522D] bg-[#C2522D] text-white"
                   : "border-[#E8DCCA] bg-[#FFFBF4] text-[#231A14] hover:border-[#C2522D]/50"
