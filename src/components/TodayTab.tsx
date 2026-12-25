@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { getDaysUntilSundayLabel, LANGUAGES } from "@/lib/languages";
 import { playAudioUrl, playBase64Audio, speakFallback } from "@/lib/audio";
+import { translateOnce } from "@/lib/translate-once";
 import { downloadReminderIcs, formatReminderWhen } from "@/lib/reminders";
 import { AskFamilyBar } from "./AskFamilyBar";
 import type {
@@ -130,32 +131,17 @@ export function TodayTab({
   // Live on-demand translation of Call Radar starters across all 10 Indian languages
   useEffect(() => {
     if (displayLang === "en-IN") return;
-    let cancelled = false;
     nudges.slice(0, 6).forEach((nudge) => {
       const key = `${nudge.id}:${displayLang}`;
       if ((nudge.starters[displayLang] ?? []).length > 0 || dynamicStarters[key]) return;
       const base = nudge.starters["en-IN"] || [];
       if (!base.length) return;
       Promise.all(
-        base.map((line) =>
-          fetch("/api/translate", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text: line, sourceLang: "en-IN", targetLang: displayLang }),
-          })
-            .then((r) => r.json())
-            .then((d) => d.translatedText || line)
-            .catch(() => line)
-        )
+        base.map((line) => translateOnce(line, "en-IN", displayLang).catch(() => line))
       ).then((translated) => {
-        if (!cancelled) {
-          setDynamicStarters((prev) => ({ ...prev, [key]: translated }));
-        }
+        setDynamicStarters((prev) => ({ ...prev, [key]: translated }));
       });
     });
-    return () => {
-      cancelled = true;
-    };
   }, [displayLang, nudges]);
 
   async function speakText(

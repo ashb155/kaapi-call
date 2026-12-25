@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
 import { playRadioChime, speakFallback } from "@/lib/audio";
+import type { UnsentRecording } from "./GroupChatTab";
 import type {
   FamilyMember,
   SupportedLang,
@@ -34,6 +35,7 @@ interface RadioTabProps {
   onSelectEpisode: (ep: WeeklyEpisode) => void;
   onEpisodeGenerated: (ep: WeeklyEpisode, archive: WeeklyEpisode[]) => void;
   onQuickReplySaved: (msg: string) => void;
+  onNotSent: (recording: UnsentRecording) => void;
 }
 
 const BAR_COUNT = 14;
@@ -57,6 +59,7 @@ export function RadioTab({
   onSelectEpisode,
   onEpisodeGenerated,
   onQuickReplySaved,
+  onNotSent,
 }: RadioTabProps) {
   const [playing, setPlaying] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
@@ -75,6 +78,7 @@ export function RadioTab({
   const stopSpeakRef = useRef<(() => void) | null>(null);
   const playingRef = useRef(false);
   const replyRecorderRef = useRef<MediaRecorder | null>(null);
+  const leftTabRef = useRef(false);
   const replyChunksRef = useRef<Blob[]>([]);
 
   useEffect(() => {
@@ -82,7 +86,11 @@ export function RadioTab({
   }, [playing]);
 
   useEffect(() => {
+    leftTabRef.current = false;
     return () => {
+      // Leaving mid-recording: stopping turns the microphone off and sends what was said
+      leftTabRef.current = true;
+      if (replyRecorderRef.current?.state === "recording") replyRecorderRef.current.stop();
       stopAllAudio();
       if (audioCtxRef.current) {
         audioCtxRef.current.close().catch(() => {});
@@ -344,31 +352,52 @@ export function RadioTab({
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (leftTabRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       const rec = new MediaRecorder(stream);
       replyChunksRef.current = [];
       rec.ondataavailable = (ev) => {
         if (ev.data.size > 0) replyChunksRef.current.push(ev.data);
       };
+      let startedAt = Date.now();
       rec.onstop = async () => {
+        const durationSec = Math.round((Date.now() - startedAt) / 1000);
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(replyChunksRef.current, { type: rec.mimeType || "audio/webm" });
+        if (blob.size === 0) {
+          setError("Nothing was recorded. Please try again.");
+          return;
+        }
+        const recording: UnsentRecording = {
+          audioBlob: blob,
+          filename: "elder-reply.webm",
+          sourceLabel: "mic",
+          durationSec,
+          memberId: _members[0]?.id || "ajji",
+        };
         setReplySaving(true);
         try {
           const fd = new FormData();
-          fd.append("file", blob, "elder-reply.webm");
-          fd.append("memberId", _members[0]?.id || "ajji");
+          fd.append("file", blob, recording.filename);
+          fd.append("memberId", recording.memberId);
+          fd.append("durationSec", String(durationSec));
           fd.append("language", displayLang);
           fd.append("sourceLabel", "mic");
           const res = await fetch("/api/voice-note", { method: "POST", body: fd });
-          if (res.ok) {
-            onQuickReplySaved("Voice reply sent to Call Radar & next Sunday's show!");
-          }
+          if (!res.ok) throw new Error(`Voice note answered ${res.status}`);
+          onQuickReplySaved("Voice reply sent to Call Radar & next Sunday's show!");
+        } catch {
+          onNotSent(recording);
+          setError("Your reply wasn't sent. Open Group to send it again.");
         } finally {
           setReplySaving(false);
         }
       };
       replyRecorderRef.current = rec;
       rec.start();
+      startedAt = Date.now();
       setReplyRecording(true);
     } catch {
       setError("Mic access blocked — allow microphone to record a quick reply.");

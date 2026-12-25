@@ -37,11 +37,23 @@ const MIME_EXT_MAP: Record<string, string> = {
   "audio/x-wav": ".wav",
   "audio/aac": ".aac",
   "audio/amr": ".amr",
+  "audio/flac": ".flac",
+  "audio/x-flac": ".flac",
+  "audio/3gpp": ".3gp",
+  "video/3gpp": ".3gp",
   "image/jpeg": ".jpg",
   "image/jpg": ".jpg",
   "image/png": ".png",
   "image/webp": ".webp",
   "application/pdf": ".pdf",
+};
+
+const OTHER_AUDIO_TYPES: Record<string, string> = {
+  ".aac": "audio/aac",
+  ".amr": "audio/amr",
+  ".flac": "audio/flac",
+  ".3gp": "audio/3gpp",
+  ".mp4": "audio/mp4",
 };
 
 export function inferExtension(blob: Blob, filename?: string): string {
@@ -50,7 +62,7 @@ export function inferExtension(blob: Blob, filename?: string): string {
   if (MIME_EXT_MAP[baseType]) return MIME_EXT_MAP[baseType];
   if (filename) {
     const ext = path.extname(filename).toLowerCase();
-    if (/^\.(webm|ogg|opus|mp3|m4a|wav|aac|amr|jpg|jpeg|png|webp|pdf)$/.test(ext)) {
+    if (/^\.(webm|ogg|opus|mp3|m4a|wav|aac|amr|flac|3gp|mp4|jpg|jpeg|png|webp|pdf)$/.test(ext)) {
       return ext === ".opus" ? ".ogg" : ext === ".jpeg" ? ".jpg" : ext;
     }
   }
@@ -147,9 +159,7 @@ export function resolveSafeMediaPath(
                     ? "image/jpeg"
                     : ext === ".pdf"
                       ? "application/pdf"
-                      : ext === ".aac" || ext === ".amr"
-                        ? `audio/${ext.slice(1)}`
-                        : "application/octet-stream";
+                      : OTHER_AUDIO_TYPES[ext] || "application/octet-stream";
 
   return { absPath, contentType };
 }

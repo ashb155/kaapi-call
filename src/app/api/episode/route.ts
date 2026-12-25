@@ -37,7 +37,16 @@ export async function POST(req: NextRequest) {
     const language: SupportedLang = body.language || "en-IN";
     const meta = LANGUAGES[language];
     const membersMap = new Map(dbState.members.map((m) => [m.id, m]));
-    const notes = dbState.notes.filter((n) => n.status === "ready");
+    // Only as many as get read out, so the counts below are true
+    const notes = dbState.notes
+      .filter((n) => n.status === "ready" && (n.englishSummary || n.originalTranscript))
+      .slice(0, hasSarvamKey() ? 5 : 3);
+    if (notes.length === 0) {
+      return NextResponse.json(
+        { error: "There are no notes to read out yet. Send one first." },
+        { status: 400 }
+      );
+    }
     const nudges = dbState.nudges;
     const memories = dbState.memories;
 
@@ -73,7 +82,7 @@ export async function POST(req: NextRequest) {
           englishCaption: "Weekly Sunday intro — cozy catch-up across every city.",
           durationHintSec: 11,
         },
-        ...notes.slice(0, 3).map((n, idx) => {
+        ...notes.map((n, idx) => {
           const m = membersMap.get(n.memberId);
           const localized = n.translations[language] || n.englishSummary || n.originalTranscript;
           return {
@@ -139,11 +148,9 @@ export async function POST(req: NextRequest) {
     }
 
     const digestLines = notes
-      .filter((n) => n.englishSummary)
-      .slice(0, 5)
       .map((n) => {
         const m = membersMap.get(n.memberId);
-        return `- ${m?.name || "Family"} (${m?.relation || ""}, ${m?.city || ""}, spoke ${n.language}, mood=${n.mood}): ${n.englishSummary}`;
+        return `- ${m?.name || "Family"} (${m?.relation || ""}, ${m?.city || ""}, spoke ${n.language}, mood=${n.mood || "unknown"}): ${n.englishSummary || n.originalTranscript}`;
       })
       .join("\n");
 

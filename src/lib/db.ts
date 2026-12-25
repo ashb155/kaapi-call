@@ -42,11 +42,32 @@ const globalForDb = globalThis as unknown as { __kaapiCheckedInterrupted?: boole
 
 function failInterruptedNotes(db: DatabaseSync): void {
   if (globalForDb.__kaapiCheckedInterrupted) return;
-  const rows = db
-    .prepare("SELECT id FROM voice_notes WHERE status = 'processing' ORDER BY created_at ASC")
-    .all() as Array<{ id: string }>;
-  for (const { id } of rows) failVoiceNote(id, "interrupted");
   globalForDb.__kaapiCheckedInterrupted = true;
+  failNotesStartedBefore(db, "9999");
+}
+
+const STUCK_AFTER_MS = 5 * 60000; // Sarvam's own time limits add up to about 2 minutes
+
+function failStuckNotes(db: DatabaseSync): void {
+  failNotesStartedBefore(db, new Date(Date.now() - STUCK_AFTER_MS).toISOString());
+}
+
+function failNotesStartedBefore(db: DatabaseSync, cutoff: string): void {
+  const rows = db
+    .prepare(
+      `SELECT id FROM voice_notes
+       WHERE status = 'processing' AND COALESCE(processing_started_at, created_at) < ?
+       ORDER BY created_at ASC`
+    )
+    .all(cutoff) as Array<{ id: string }>;
+  for (const { id } of rows) {
+    try {
+      failVoiceNote(id, "interrupted");
+    } catch (err) {
+      // The family's data must still load. The next read tries again.
+      console.error(`Voice note ${id} could not be marked interrupted:`, err);
+    }
+  }
 }
 
 function initSchema(db: DatabaseSync): void {
@@ -196,6 +217,11 @@ function initSchema(db: DatabaseSync): void {
   }
   try {
     db.exec("ALTER TABLE voice_notes ADD COLUMN fail_reason TEXT;");
+  } catch {
+    // Column already exists
+  }
+  try {
+    db.exec("ALTER TABLE voice_notes ADD COLUMN processing_started_at TEXT;");
   } catch {
     // Column already exists
   }
@@ -420,6 +446,7 @@ function rowToNote(r: Record<string, unknown>): VoiceNote {
     sourceMode: String(r.source_mode) === "live" ? "live" : "demo",
     status: String(r.status) as VoiceNote["status"],
     failReason: r.fail_reason ? (String(r.fail_reason) as VoiceNote["failReason"]) : undefined,
+    processingStartedAt: r.processing_started_at ? String(r.processing_started_at) : undefined,
   };
 }
 
@@ -436,6 +463,7 @@ export function getFullState(): {
   stats: BackendStats;
 } {
   const db = getDb();
+  failStuckNotes(db);
 
   const famRow = db
     .prepare("SELECT * FROM families WHERE id = ?")
@@ -724,8 +752,8 @@ export function getMemberById(memberId: string): FamilyMember | null {
 export function insertPendingNote(note: VoiceNote): void {
   const db = getDb();
   db.prepare(`
-    INSERT INTO voice_notes (id, family_id, member_id, created_at, duration_sec, language, original_transcript, english_summary, translations_json, mood, urgency, source_label, audio_url, source_mode, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'processing')
+    INSERT INTO voice_notes (id, family_id, member_id, created_at, duration_sec, language, original_transcript, english_summary, translations_json, mood, urgency, source_label, audio_url, source_mode, status, processing_started_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'processing', ?)
   `).run(
     note.id,
     DEFAULT_FAMILY_ID,
@@ -740,7 +768,8 @@ export function insertPendingNote(note: VoiceNote): void {
     note.urgency,
     note.sourceLabel,
     note.audioUrl ?? null,
-    note.sourceMode
+    note.sourceMode,
+    new Date().toISOString()
   );
   emitLiveUpdate("notes");
 }
@@ -754,11 +783,24 @@ export function getVoiceNote(id: string): VoiceNote | null {
 
 // Ends a note's processing and writes its card together, or does neither.
 // A note deleted in the meantime matches no row, so it gets no card either.
-function settleNote(updateNote: (db: DatabaseSync) => number | bigint, nudge: CallNudge): void {
+function settleNote(
+  updateNote: (db: DatabaseSync) => number | bigint,
+  nudge: CallNudge,
+  keepCardAboutReadNote = false
+): void {
   const db = getDb();
   db.exec("BEGIN IMMEDIATE");
   try {
-    if (Number(updateNote(db)) > 0) {
+    const settled = Number(updateNote(db)) > 0;
+    const kept =
+      keepCardAboutReadNote &&
+      db
+        .prepare(
+          `SELECT 1 FROM call_nudges c JOIN voice_notes v ON v.id = c.linked_note_id
+           WHERE c.family_id = ? AND c.member_id = ? AND c.called_at IS NULL AND v.status = 'ready'`
+        )
+        .get(DEFAULT_FAMILY_ID, nudge.memberId);
+    if (settled && !kept) {
       // Replace older nudge for the same family member so Call Radar stays crisp and de-duplicated
       db.prepare("DELETE FROM call_nudges WHERE family_id = ? AND member_id = ?").run(
         DEFAULT_FAMILY_ID,
@@ -801,7 +843,8 @@ export function finishVoiceNote(note: VoiceNote, nudge: CallNudge): void {
         .prepare(
           `UPDATE voice_notes
            SET status = 'ready', fail_reason = NULL, language = ?, original_transcript = ?, english_summary = ?, translations_json = ?, mood = ?, urgency = ?
-           WHERE family_id = ? AND id = ? AND status = 'processing'`
+           WHERE family_id = ? AND id = ? AND status = 'processing'
+             AND processing_started_at IS COALESCE(?, processing_started_at)`
         )
         .run(
           note.language,
@@ -811,13 +854,20 @@ export function finishVoiceNote(note: VoiceNote, nudge: CallNudge): void {
           note.mood,
           note.urgency,
           DEFAULT_FAMILY_ID,
-          note.id
+          note.id,
+          note.processingStartedAt ?? null
         ).changes,
     { ...nudge, linkedNoteId: note.id }
   );
 }
 
-export function failVoiceNote(id: string, reason: NonNullable<VoiceNote["failReason"]>): void {
+// startedAt names the try that failed, so a late one can't fail a newer one.
+// A card about a note we could read stays: this note still shows in Group with Try again.
+export function failVoiceNote(
+  id: string,
+  reason: NonNullable<VoiceNote["failReason"]>,
+  startedAt?: string
+): void {
   const note = getVoiceNote(id);
   if (!note) return;
   settleNote(
@@ -825,9 +875,10 @@ export function failVoiceNote(id: string, reason: NonNullable<VoiceNote["failRea
       db
         .prepare(
           `UPDATE voice_notes SET status = 'failed', fail_reason = ?, urgency = 'today'
-           WHERE family_id = ? AND id = ? AND status = 'processing'`
+           WHERE family_id = ? AND id = ? AND status = 'processing'
+             AND processing_started_at IS COALESCE(?, processing_started_at)`
         )
-        .run(reason, DEFAULT_FAMILY_ID, id).changes,
+        .run(reason, DEFAULT_FAMILY_ID, id, startedAt ?? null).changes,
     {
       id: crypto.randomUUID(),
       memberId: note.memberId,
@@ -838,7 +889,8 @@ export function failVoiceNote(id: string, reason: NonNullable<VoiceNote["failRea
       starters: { "en-IN": [], "hi-IN": [], "kn-IN": [] },
       linkedNoteId: id,
       sourceMode: note.sourceMode,
-    }
+    },
+    true
   );
 }
 
@@ -846,14 +898,16 @@ export function newNoteHeadline(memberId: string): string {
   return `New note from ${getMemberById(memberId)?.name.split(" ")[0] || "your family"}`;
 }
 
-// Only a failed note can restart, so a double tap starts it once.
+// Only a failed or stuck note can restart, so a double tap starts it once.
 export function restartVoiceNote(id: string): boolean {
-  const res = getDb()
+  const db = getDb();
+  failStuckNotes(db);
+  const res = db
     .prepare(
-      `UPDATE voice_notes SET status = 'processing', fail_reason = NULL
+      `UPDATE voice_notes SET status = 'processing', fail_reason = NULL, processing_started_at = ?
        WHERE family_id = ? AND id = ? AND status = 'failed'`
     )
-    .run(DEFAULT_FAMILY_ID, id);
+    .run(new Date().toISOString(), DEFAULT_FAMILY_ID, id);
   if (Number(res.changes) === 0) return false;
   emitLiveUpdate("notes");
   return true;
@@ -1103,10 +1157,11 @@ export function deleteVoiceNote(noteId: string): { deleted: boolean; audioUrl?: 
     .get(DEFAULT_FAMILY_ID, noteId) as { audio_url?: string | null } | undefined;
   if (!row) return { deleted: false };
 
-  // "Tap to listen" is untrue once the recording is gone, so that card goes with it
+  // "Tap to listen" is untrue once the recording is gone, so that card goes with it,
+  // even while the note is being tried again
   db.prepare(
     `DELETE FROM call_nudges WHERE family_id = ? AND linked_note_id IN
-       (SELECT id FROM voice_notes WHERE id = ? AND status = 'failed')`
+       (SELECT id FROM voice_notes WHERE id = ? AND status <> 'ready')`
   ).run(DEFAULT_FAMILY_ID, noteId);
   db.prepare("DELETE FROM voice_notes WHERE family_id = ? AND id = ?").run(
     DEFAULT_FAMILY_ID,

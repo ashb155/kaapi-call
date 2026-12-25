@@ -7,12 +7,13 @@ import {
   getFullState,
   getMemberById,
   getVoiceNote,
+  insertPendingNote,
   newNoteHeadline,
 } from "./db";
 import { isSupportedLang } from "./languages";
 import { chatCompletionJson, hasSarvamKey, transcribeAudio, translateText } from "./sarvam";
-import { resolveMediaUrl } from "./storage";
-import type { CallNudge, MoodTag, SupportedLang, UrgencyLevel } from "./types";
+import { resolveMediaUrl, saveUploadedMedia } from "./storage";
+import type { CallNudge, MoodTag, SupportedLang, UrgencyLevel, VoiceNote } from "./types";
 
 const MOODS: MoodTag[] = ["warm", "tired", "celebrating", "worried", "nostalgic"];
 const URGENCIES: UrgencyLevel[] = ["today", "soon", "calm"];
@@ -31,14 +32,49 @@ Analyze a family member's voice note and respond with STRICT JSON ONLY (no markd
 
 const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 
+/**
+ * Saves a note to disk and to the database, and only then starts reading it.
+ * `done` settles when the reading ends and never rejects.
+ */
+export async function receiveNote(input: {
+  audio?: Blob;
+  filename?: string;
+  memberId: string;
+  language: string;
+  durationSec: number;
+  typedText: string;
+  sourceLabel: VoiceNote["sourceLabel"];
+}): Promise<{ note: VoiceNote; done: Promise<void> }> {
+  const note: VoiceNote = {
+    id: crypto.randomUUID(),
+    memberId: input.memberId,
+    createdAt: new Date().toISOString(),
+    durationSec: Number.isFinite(input.durationSec) ? Math.max(0, Math.round(input.durationSec)) : 0,
+    language: (isSupportedLang(input.language) ? input.language : "unknown") as SupportedLang,
+    originalTranscript: input.typedText,
+    englishSummary: "",
+    translations: {},
+    mood: "",
+    urgency: "soon",
+    sourceLabel: input.sourceLabel,
+    audioUrl: input.audio && (await saveUploadedMedia("notes", input.audio, input.filename)).url,
+    sourceMode: "live",
+    status: "processing",
+  };
+  insertPendingNote(note);
+  return { note, done: processNote(note.id) };
+}
+
 /** Reads a saved note through Sarvam and writes its card. Never throws: a problem marks the note failed. */
 export async function processNote(noteId: string): Promise<void> {
+  let startedAt: string | undefined;
   try {
     const note = getVoiceNote(noteId);
     if (note?.status !== "processing") return;
+    startedAt = note.processingStartedAt;
 
     if (note.audioUrl) {
-      if (!hasSarvamKey()) return failVoiceNote(noteId, "no_key");
+      if (!hasSarvamKey()) return failVoiceNote(noteId, "no_key", startedAt);
       const media = resolveMediaUrl(note.audioUrl);
       if (!media) throw new Error("The recording is missing from disk");
       const stt = await transcribeAudio(
@@ -47,7 +83,7 @@ export async function processNote(noteId: string): Promise<void> {
         isSupportedLang(note.language) ? note.language : "unknown",
         "codemix"
       );
-      if (!stt.transcript) return failVoiceNote(noteId, "no_speech");
+      if (!stt.transcript) return failVoiceNote(noteId, "no_speech", startedAt);
       // Words typed alongside a recording are kept too
       note.originalTranscript = [note.originalTranscript, stt.transcript].filter(Boolean).join("\n");
       note.language = stt.languageCode as SupportedLang;
@@ -92,9 +128,9 @@ export async function processNote(noteId: string): Promise<void> {
   } catch (err) {
     console.error(`Voice note ${noteId} could not be read:`, err instanceof Error ? err.message : err);
     try {
-      failVoiceNote(noteId, "service");
+      failVoiceNote(noteId, "service", startedAt);
     } catch (dbErr) {
-      // Still marked processing, so the next start turns it into "interrupted" with a retry
+      // Still marked processing, so it turns into "interrupted" with a retry after 5 minutes
       console.error(`Voice note ${noteId} could not be marked failed:`, dbErr);
     }
   }

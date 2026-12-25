@@ -59,6 +59,7 @@ export interface VoiceNote {
   sourceMode: "live" | "demo";
   status: NoteStatus;
   failReason?: "no_key" | "no_speech" | "service" | "interrupted";
+  processingStartedAt?: string; // ISO string; also tells one try from the next
 }
 
 export interface CallNudge {

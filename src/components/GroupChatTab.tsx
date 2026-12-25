@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { LANGUAGES } from "@/lib/languages";
 import { playAudioUrl, readAudioDuration, speakFallback } from "@/lib/audio";
+import { translateOnce } from "@/lib/translate-once";
 import type {
   CallNudge,
   FamilyMember,
@@ -37,7 +38,8 @@ interface GroupChatTabProps {
   onDeleteNote: (noteId: string) => void;
   onRetryNote: (noteId: string) => void;
   unsent: UnsentRecording[];
-  setUnsent: React.Dispatch<React.SetStateAction<UnsentRecording[]>>;
+  onNotSent: (recording: UnsentRecording) => void;
+  onSentAgain: (recording: UnsentRecording) => void;
   onJumpToRadio: () => void;
 }
 
@@ -75,7 +77,8 @@ export function GroupChatTab({
   onDeleteNote,
   onRetryNote,
   unsent,
-  setUnsent,
+  onNotSent,
+  onSentAgain,
   onJumpToRadio,
 }: GroupChatTabProps) {
   const [senderId, setSenderId] = useState(members[members.length - 1]?.id || members[0]?.id || "diya");
@@ -90,6 +93,7 @@ export function GroupChatTab({
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const leftTabRef = useRef(false);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -106,7 +110,6 @@ export function GroupChatTab({
 
   // On-demand live translation when user picks any of the 10 Indian languages
   useEffect(() => {
-    let cancelled = false;
     const missing = notes.filter(
       (n) =>
         n.status === "ready" &&
@@ -118,30 +121,24 @@ export function GroupChatTab({
 
     missing.slice(0, 6).forEach((note) => {
       const cacheKey = `${note.id}:${displayLang}`;
-      fetch("/api/translate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text: note.originalTranscript,
-          sourceLang: String(note.language) === "unknown" ? "auto" : note.language,
-          targetLang: displayLang,
-        }),
-      })
-        .then((r) => r.json())
-        .then((d) => {
-          if (cancelled || !d.translatedText) return;
-          setDynamicTranslations((prev) => ({ ...prev, [cacheKey]: d.translatedText }));
+      translateOnce(
+        note.originalTranscript,
+        String(note.language) === "unknown" ? "auto" : note.language,
+        displayLang
+      )
+        .then((translated) => {
+          setDynamicTranslations((prev) => ({ ...prev, [cacheKey]: translated }));
         })
         .catch(() => {});
     });
-
-    return () => {
-      cancelled = true;
-    };
   }, [displayLang, notes]);
 
   useEffect(() => {
+    leftTabRef.current = false;
     return () => {
+      // Leaving mid-recording: stopping turns the microphone off and sends what was said
+      leftTabRef.current = true;
+      if (recorderRef.current?.state === "recording") recorderRef.current.stop();
       if (timerRef.current) window.clearInterval(timerRef.current);
       if (audioElRef.current) audioElRef.current.pause();
     };
@@ -151,7 +148,12 @@ export function GroupChatTab({
   async function sendPayload(recording?: UnsentRecording) {
     const cleanText = text.trim();
     if (!recording && !cleanText) return;
-    const from = memberMap.get(recording?.memberId ?? "") || sender;
+    const from = recording ? memberMap.get(recording.memberId) : sender;
+    if (!from) {
+      if (recording) onNotSent(recording);
+      setError("This person is no longer in the family, so it can't be sent. The recording is kept.");
+      return;
+    }
 
     setSending(true);
     setError(null);
@@ -168,7 +170,7 @@ export function GroupChatTab({
       const d = await res.json();
       if (!res.ok) throw new Error(d.error || "Could not send message");
 
-      if (recording) setUnsent((list) => list.filter((r) => r !== recording));
+      if (recording) onSentAgain(recording);
       else setText("");
       setSeconds(0);
       onMessageCreated(
@@ -177,7 +179,7 @@ export function GroupChatTab({
         recording ? "Saved. Listening to it now." : `Sent as ${from.name.split(" ")[0]}`
       );
     } catch (err) {
-      if (recording) setUnsent((list) => (list.includes(recording) ? list : [...list, recording]));
+      if (recording) onNotSent(recording);
       setError(err instanceof Error ? err.message : "Failed to send");
     } finally {
       setSending(false);
@@ -198,6 +200,10 @@ export function GroupChatTab({
     setError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (leftTabRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       const rec = new MediaRecorder(stream);
       chunksRef.current = [];
       rec.ondataavailable = (ev) => {
@@ -495,7 +501,7 @@ export function GroupChatTab({
                           {note.mood}
                         </span>
                       )}
-                      {note.urgency === "today" && (
+                      {note.status === "ready" && note.urgency === "today" && (
                         <span className="rounded-full bg-[#C2522D]/12 px-1.5 py-0.5 text-[9px] font-bold text-[#9F3E1E]">
                           In Call Radar
                         </span>
@@ -556,7 +562,7 @@ export function GroupChatTab({
             className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[#C2522D]/30 bg-[#FFFBF4] px-2.5 py-1.5 text-[11px] text-[#231A14]"
           >
             <span>
-              Not sent yet: {memberMap.get(r.memberId)?.name.split(" ")[0] || "your"} recording
+              Not sent yet: {memberMap.get(r.memberId)?.name.split(" ")[0] || "removed person"}, recording
               {r.durationSec > 0 && ` (${r.durationSec}s)`}
             </span>
             <button

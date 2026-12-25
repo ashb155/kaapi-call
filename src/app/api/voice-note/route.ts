@@ -1,52 +1,32 @@
-import crypto from "node:crypto";
 import { after, NextRequest, NextResponse } from "next/server";
-import { getFullState, insertPendingNote } from "@/lib/db";
-import { isSupportedLang } from "@/lib/languages";
-import { processNote } from "@/lib/process-note";
+import { getFullState } from "@/lib/db";
+import { receiveNote } from "@/lib/process-note";
 import { hasSarvamKey } from "@/lib/sarvam";
-import { saveUploadedMedia } from "@/lib/storage";
-import type { SupportedLang, VoiceNote } from "@/lib/types";
 
 export async function POST(req: NextRequest) {
   try {
     const formData = await req.formData();
     const file = formData.get("file");
-    const language = String(formData.get("language") || "unknown");
-    const durationSec = Number(formData.get("durationSec"));
+    const audio = file instanceof Blob && file.size > 0 ? file : undefined;
     const typedText = String(formData.get("demoText") || "").trim();
-
-    // Persist uploaded/recorded audio permanently on disk
-    let audioUrl: string | undefined;
-    if (file instanceof Blob && file.size > 0) {
-      const filename = file instanceof File ? file.name : "voice-note.webm";
-      audioUrl = (await saveUploadedMedia("notes", file, filename)).url;
-    }
-    if (!audioUrl && !typedText) {
+    if (!audio && !typedText) {
       return NextResponse.json(
         { error: "The recording was empty. Please try again." },
         { status: 400 }
       );
     }
 
-    // Save first. Sarvam is only called after the reply has gone out.
-    const note: VoiceNote = {
-      id: crypto.randomUUID(),
+    const { note, done } = await receiveNote({
+      audio,
+      filename: audio instanceof File ? audio.name : "voice-note.webm",
       memberId: String(formData.get("memberId") || "ajji"),
-      createdAt: new Date().toISOString(),
-      durationSec: Number.isFinite(durationSec) ? Math.max(0, Math.round(durationSec)) : 0,
-      language: (isSupportedLang(language) ? language : "unknown") as SupportedLang,
-      originalTranscript: typedText,
-      englishSummary: "",
-      translations: {},
-      mood: "",
-      urgency: "soon",
+      language: String(formData.get("language") || "unknown"),
+      durationSec: Number(formData.get("durationSec")),
+      typedText,
       sourceLabel: formData.get("sourceLabel") === "whatsapp" ? "whatsapp" : "mic",
-      audioUrl,
-      sourceMode: "live",
-      status: "processing",
-    };
-    insertPendingNote(note);
-    after(() => processNote(note.id));
+    });
+    // Already running: an after() callback never runs if the phone has hung up by now
+    after(done);
 
     const state = getFullState();
     return NextResponse.json({

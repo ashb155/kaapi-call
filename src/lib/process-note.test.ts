@@ -31,13 +31,14 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "kaapi-test-"));
 let db: typeof import("./db");
 let storage: typeof import("./storage");
 let processNote: typeof import("./process-note").processNote;
+let receiveNote: typeof import("./process-note").receiveNote;
 
 before(async () => {
   // Set before loading, because storage.ts reads it once.
   process.env.DATA_DIR = dataDir;
   db = await import("./db");
   storage = await import("./storage");
-  ({ processNote } = await import("./process-note"));
+  ({ processNote, receiveNote } = await import("./process-note"));
 });
 
 beforeEach(() => {
@@ -87,22 +88,45 @@ async function saveRecording(): Promise<VoiceNote> {
 
 const cardsFor = (memberId: string) =>
   db.getFullState().nudges.filter((n) => n.memberId === memberId);
+// "We spoke": only then may another card take its place
+const clearCards = (memberId: string) =>
+  cardsFor(memberId).forEach((c) => db.logFamilyCall({ memberId, nudgeId: c.id, called: true }));
+function setStarted(noteId: string, minutesAgo: number) {
+  const other = new DatabaseSync(path.join(dataDir, "kaapi-and-call.db"));
+  other
+    .prepare("UPDATE voice_notes SET processing_started_at = ? WHERE id = ?")
+    .run(new Date(Date.now() - minutesAgo * 60000).toISOString(), noteId);
+  other.close();
+}
 const audioFile = (note: VoiceNote) =>
   path.join(dataDir, "media", "notes", path.basename(note.audioUrl!));
 
 test("note is on disk and in the database before Sarvam is called", async () => {
-  const note = await saveRecording();
+  // The same function the route calls, so this fails if the route ever processes first.
   let seen: unknown;
+  let bytes = "";
   stt = () => {
     // A second connection only sees what is really committed.
     const other = new DatabaseSync(path.join(dataDir, "kaapi-and-call.db"), { readOnly: true });
-    seen = other.prepare("SELECT status, audio_url FROM voice_notes WHERE id = ?").get(note.id);
+    seen = other
+      .prepare("SELECT id, status, audio_url FROM voice_notes ORDER BY created_at DESC LIMIT 1")
+      .get();
     other.close();
-    assert.equal(fs.readFileSync(audioFile(note), "utf8"), "fake audio");
+    bytes = fs.readFileSync(audioFile({ audioUrl: (seen as { audio_url: string }).audio_url } as VoiceNote), "utf8");
     return Response.json({ transcript: HEARD, language_code: "kn-IN" });
   };
-  await processNote(note.id);
-  assert.deepEqual({ ...(seen as object) }, { status: "processing", audio_url: note.audioUrl });
+  const { note, done: finished } = await receiveNote({
+    audio: new Blob(["fake audio"], { type: "audio/mp4" }),
+    filename: "voice-note.webm",
+    memberId: "ajji",
+    language: "unknown",
+    durationSec: 3,
+    typedText: "",
+    sourceLabel: "mic",
+  });
+  await finished;
+  assert.deepEqual({ ...(seen as object) }, { id: note.id, status: "processing", audio_url: note.audioUrl });
+  assert.equal(bytes, "fake audio");
   const done = db.getVoiceNote(note.id)!;
   assert.equal(done.status, "ready");
   assert.equal(done.originalTranscript, HEARD);
@@ -124,6 +148,7 @@ test("no key: status failed, reason no_key, audio kept, transcript empty", async
 });
 
 test('speech to text returns 503: status failed, reason service, card says "We couldn\'t read it. Tap to listen."', async () => {
+  clearCards("ajji");
   stt = () => new Response("down", { status: 503 });
   const note = await saveRecording();
   await processNote(note.id);
@@ -282,6 +307,102 @@ test("deleting a note while it is processing: no crash, no note, no card for it"
   }
 });
 
+test("deleting a note while it is being tried again takes its card along", async () => {
+  clearCards("ajji");
+  stt = () => new Response("down", { status: 503 });
+  const note = await saveRecording();
+  await processNote(note.id);
+  assert.equal(cardsFor("ajji")[0].linkedNoteId, note.id);
+  db.restartVoiceNote(note.id);
+  db.deleteVoiceNote(note.id);
+  assert.ok(!cardsFor("ajji").some((c) => c.reason.includes("couldn't read")));
+});
+
+test("a note that can't be read leaves an uncleared card about a real note alone", async () => {
+  const worry = await saveRecording();
+  await processNote(worry.id);
+  stt = () => new Response("down", { status: 503 });
+  const failed = await saveRecording();
+  await processNote(failed.id);
+  assert.equal(db.getVoiceNote(failed.id)!.status, "failed");
+  assert.deepEqual(cardsFor("ajji").map((c) => c.linkedNoteId), [worry.id]);
+
+  clearCards("ajji");
+  db.restartVoiceNote(failed.id);
+  await processNote(failed.id);
+  assert.deepEqual(cardsFor("ajji").map((c) => c.linkedNoteId), [failed.id]);
+});
+
+test("a note stuck for over 5 minutes becomes interrupted and can be tried again; a fresh one is left alone", async () => {
+  clearCards("ajji");
+  const stuck = await saveRecording();
+  const fresh = await saveRecording();
+  setStarted(stuck.id, 6);
+  setStarted(fresh.id, 4);
+  const state = db.getFullState();
+  const now = (id: string) => state.notes.find((n) => n.id === id)!;
+  assert.equal(now(stuck.id).status, "failed");
+  assert.equal(now(stuck.id).failReason, "interrupted");
+  assert.equal(now(fresh.id).status, "processing");
+  assert.deepEqual(cardsFor("ajji").map((c) => c.linkedNoteId), [stuck.id]);
+
+  assert.equal(db.restartVoiceNote(stuck.id), true);
+  db.getFullState(); // the clock started again, so this must not fail it
+  assert.equal(db.getVoiceNote(stuck.id)!.status, "processing");
+  await processNote(stuck.id);
+  assert.equal(db.getVoiceNote(stuck.id)!.status, "ready");
+});
+
+test("trying a stuck note again works even if no screen has loaded since", async () => {
+  const stuck = await saveRecording();
+  assert.equal(db.restartVoiceNote(stuck.id), false);
+  setStarted(stuck.id, 6);
+  assert.equal(db.restartVoiceNote(stuck.id), true);
+});
+
+test("a late answer from a stuck run changes nothing, before or after a retry", async () => {
+  for (const late of [
+    () => Response.json({ transcript: "late words", language_code: "kn-IN" }),
+    () => new Response("down", { status: 503 }),
+  ]) {
+    clearCards("ajji");
+    const note = await saveRecording();
+    let answer!: (r: Response) => void;
+    stt = () => new Promise<Response>((resolve) => (answer = resolve));
+    const firstRun = processNote(note.id);
+    setStarted(note.id, 6);
+    db.getFullState();
+    assert.equal(db.getVoiceNote(note.id)!.failReason, "interrupted");
+
+    db.restartVoiceNote(note.id);
+    answer(late()); // the first run ends while the second is still going
+    await firstRun;
+    assert.equal(db.getVoiceNote(note.id)!.status, "processing");
+
+    stt = () => Response.json({ transcript: HEARD, language_code: "kn-IN" });
+    await processNote(note.id);
+    const done = db.getVoiceNote(note.id)!;
+    assert.equal(done.status, "ready");
+    assert.equal(done.originalTranscript, HEARD);
+    assert.deepEqual(cardsFor("ajji").map((c) => c.linkedNoteId), [note.id]);
+  }
+});
+
+test("audio keeps its real extension and type", async () => {
+  for (const [name, type, ext, served] of [
+    ["a.flac", "audio/flac", ".flac", "audio/flac"],
+    ["a.flac", "", ".flac", "audio/flac"],
+    ["a.3gp", "audio/3gpp", ".3gp", "audio/3gpp"],
+    ["a.3gp", "video/3gpp", ".3gp", "audio/3gpp"],
+    ["a.mp4", "video/mp4", ".mp4", "audio/mp4"],
+    ["a.mp4", "", ".mp4", "audio/mp4"],
+  ]) {
+    const { url } = await storage.saveUploadedMedia("notes", new Blob(["x"], { type }), name);
+    assert.equal(path.extname(url), ext);
+    assert.equal(storage.resolveMediaUrl(url)?.contentType, served);
+  }
+});
+
 // These two need a fresh process, because the check runs once when the database is first opened.
 function inNewProcess(dir: string, code: string): string {
   return execFileSync(
@@ -294,7 +415,12 @@ function inNewProcess(dir: string, code: string): string {
 test("row left processing by a crash becomes failed with reason interrupted", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kaapi-crash-"));
   const note = pendingNote();
-  inNewProcess(dir, `db.insertPendingNote(${JSON.stringify(note)});`);
+  inNewProcess(
+    dir,
+    `const c = db.getFullState().nudges.find((n) => n.memberId === "ajji");
+     db.logFamilyCall({ memberId: "ajji", nudgeId: c.id, called: true });
+     db.insertPendingNote(${JSON.stringify(note)});`
+  );
   const out = inNewProcess(
     dir,
     `const s = db.getFullState();
@@ -313,7 +439,7 @@ test("a database from before this change opens with every note ready", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kaapi-old-"));
   inNewProcess(dir, "db.getFullState();");
   const old = new DatabaseSync(path.join(dir, "kaapi-and-call.db"));
-  old.exec("ALTER TABLE voice_notes DROP COLUMN status; ALTER TABLE voice_notes DROP COLUMN fail_reason;");
+  old.exec("ALTER TABLE voice_notes DROP COLUMN status; ALTER TABLE voice_notes DROP COLUMN fail_reason; ALTER TABLE voice_notes DROP COLUMN processing_started_at;");
   old.close();
   const out = inNewProcess(
     dir,

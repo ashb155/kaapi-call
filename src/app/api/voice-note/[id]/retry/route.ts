@@ -8,7 +8,8 @@ export async function POST(
 ) {
   try {
     const { id } = await context.params;
-    if (restartVoiceNote(id)) after(() => processNote(id));
+    // Started here, not inside after(): a callback never runs if the phone has already hung up
+    if (restartVoiceNote(id)) after(processNote(id));
 
     const note = getVoiceNote(id);
     if (!note) {
