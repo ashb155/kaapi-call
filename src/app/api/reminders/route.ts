@@ -1,17 +1,18 @@
-import { NextRequest, NextResponse } from "next/server";
-import { createReminder, getFullState } from "@/lib/db";
+import { NextResponse } from "next/server";
+import { createReminder, getFullState, getMemberById } from "@/lib/db";
+import { privateRoute } from "@/lib/session";
 import type { CallReminder } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
-  const state = getFullState();
+export const GET = privateRoute({}, async ({ session }) => {
+  const state = getFullState(session.familyId, session.memberId);
   return NextResponse.json({ reminders: state.reminders, stats: state.stats });
-}
+});
 
-export async function POST(req: NextRequest) {
+export const POST = privateRoute({ body: "json" }, async ({ session, body: sent }) => {
   try {
-    const body = (await req.json()) as {
+    const body = sent as {
       memberId?: string;
       title?: string;
       dueAt?: string;
@@ -25,8 +26,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (!getMemberById(session.familyId, body.memberId)) {
+      return NextResponse.json({ error: "Family member not found" }, { status: 404 });
+    }
+
     const dueAt = body.dueAt || new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
-    const reminder = createReminder({
+    const reminder = createReminder(session.familyId, {
       memberId: body.memberId,
       title: body.title,
       dueAt,
@@ -34,7 +39,7 @@ export async function POST(req: NextRequest) {
       source: "manual",
     });
 
-    const state = getFullState();
+    const state = getFullState(session.familyId, session.memberId);
     return NextResponse.json({
       reminder,
       reminders: state.reminders,
@@ -44,4 +49,4 @@ export async function POST(req: NextRequest) {
     const message = err instanceof Error ? err.message : "Could not create reminder";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});

@@ -83,7 +83,7 @@ export async function saveUploadedMedia(
   }
 
   const ext = inferExtension(blob, filename);
-  const id = `${Date.now()}-${crypto.randomBytes(6).toString("hex")}${ext}`;
+  const id = `${crypto.randomUUID()}${ext}`;
   const dir = getMediaDir(category);
   const absPath = path.join(dir, id);
 
@@ -97,7 +97,9 @@ export async function saveUploadedMedia(
   };
 }
 
+/** Includes the family, so two families never share a clip even for the same words. */
 export function hashTtsKey(
+  familyId: string,
   text: string,
   language: string,
   pace: number,
@@ -105,7 +107,7 @@ export function hashTtsKey(
 ): string {
   return crypto
     .createHash("sha256")
-    .update(`${language}|${gender}|${pace.toFixed(2)}|${text.trim()}`)
+    .update(`${familyId}|${language}|${gender}|${pace.toFixed(2)}|${text.trim()}`)
     .digest("hex")
     .slice(0, 24);
 }

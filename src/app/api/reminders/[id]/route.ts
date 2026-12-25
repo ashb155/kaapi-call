@@ -1,14 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { deleteReminder, getFullState, updateReminder } from "@/lib/db";
+import { privateRoute } from "@/lib/session";
 import type { CallReminder } from "@/lib/types";
 
-export async function PATCH(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
+export const PATCH = privateRoute({ body: "json" }, async ({ session, params: { id }, body: sent }) => {
   try {
-    const { id } = await context.params;
-    const body = (await req.json()) as {
+    const body = sent as {
       status?: CallReminder["status"];
       snoozeHours?: number;
       dueAt?: string;
@@ -19,11 +16,11 @@ export async function PATCH(
       dueAt = new Date(Date.now() + body.snoozeHours * 3600 * 1000).toISOString();
     }
 
-    const updated = updateReminder(id, { status: body.status, dueAt });
+    const updated = updateReminder(session.familyId, id, { status: body.status, dueAt });
     if (!updated) {
       return NextResponse.json({ error: "Reminder not found" }, { status: 404 });
     }
-    const state = getFullState();
+    const state = getFullState(session.familyId, session.memberId);
     return NextResponse.json({
       reminder: updated,
       reminders: state.reminders,
@@ -33,19 +30,15 @@ export async function PATCH(
     const message = err instanceof Error ? err.message : "Could not update reminder";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});
 
-export async function DELETE(
-  _req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
+export const DELETE = privateRoute({}, async ({ session, params: { id } }) => {
   try {
-    const { id } = await context.params;
-    const ok = deleteReminder(id);
+    const ok = deleteReminder(session.familyId, id);
     if (!ok) {
       return NextResponse.json({ error: "Reminder not found" }, { status: 404 });
     }
-    const state = getFullState();
+    const state = getFullState(session.familyId, session.memberId);
     return NextResponse.json({
       deleted: true,
       reminders: state.reminders,
@@ -55,4 +48,4 @@ export async function DELETE(
     const message = err instanceof Error ? err.message : "Could not delete reminder";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});

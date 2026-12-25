@@ -19,9 +19,12 @@ import {
 } from "lucide-react";
 import { getDaysUntilSundayLabel, LANGUAGES } from "@/lib/languages";
 import { playAudioUrl, playBase64Audio, speakFallback } from "@/lib/audio";
+import { draftOf, fetchAs, saveDraft, useDraft, useGone, type UnsentRecording } from "@/lib/drafts";
 import { translateOnce } from "@/lib/translate-once";
 import { downloadReminderIcs, formatReminderWhen } from "@/lib/reminders";
+import { canUse } from "@/lib/features";
 import { AskFamilyBar } from "./AskFamilyBar";
+import type { Session } from "@/lib/session";
 import type {
   BackendStats,
   CallNudge,
@@ -32,6 +35,7 @@ import type {
 } from "@/lib/types";
 
 interface TodayTabProps {
+  session: Session;
   members: FamilyMember[];
   nudges: CallNudge[];
   notes: VoiceNote[];
@@ -40,7 +44,7 @@ interface TodayTabProps {
   displayLang: SupportedLang;
   seniorMode: boolean;
   onOpenDrop: () => void;
-  onJumpToRadio: () => void;
+  onJumpToRadio?: () => void; // left out when there is no radio
   onToggleCalled: (memberId: string, nudgeId: string, called: boolean) => void;
   onDeleteNote: (noteId: string) => void;
   onRetryNote: (noteId: string) => void;
@@ -52,6 +56,7 @@ interface TodayTabProps {
     stats: BackendStats;
     msg: string;
   }) => void;
+  onNotSent: (recording: UnsentRecording) => void;
   onError?: (msg: string) => void;
 }
 
@@ -77,6 +82,7 @@ const URGENCY_META = {
 };
 
 export function TodayTab({
+  session,
   members,
   nudges,
   notes,
@@ -91,16 +97,19 @@ export function TodayTab({
   onRetryNote,
   onRemindersChanged,
   onRecapSaved,
+  onNotSent,
   onError,
 }: TodayTabProps) {
+  const meId = session.memberId;
+  const gone = useGone();
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [confirmNoteId, setConfirmNoteId] = useState<string | null>(null);
   const [dynamicStarters, setDynamicStarters] = useState<Record<string, string[]>>({});
 
   // Reminder creation form
   const [showAddRem, setShowAddRem] = useState(false);
-  const [remMemberId, setRemMemberId] = useState(members[0]?.id || "ajji");
-  const [remTitle, setRemTitle] = useState("");
+  const [remMemberId, setRemMemberId] = useState("");
+  const [remTitle, setRemTitle] = useDraft(meId, "reminder");
   const [remWhen, setRemWhen] = useState<"today" | "tomorrow" | "sunday" | "custom">("today");
   const [remCustomAt, setRemCustomAt] = useState("");
   const [remRecurrence, setRemRecurrence] = useState<CallReminder["recurrence"]>("once");
@@ -108,21 +117,31 @@ export function TodayTab({
 
   // Post-call recap state
   const [recapMemberId, setRecapMemberId] = useState<string | null>(null);
-  const [recapText, setRecapText] = useState("");
+  const [recapText, setRecapText] = useDraft(meId, `recap:${recapMemberId}`);
   const [recapRecording, setRecapRecording] = useState(false);
   const [recapSaving, setRecapSaving] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
 
+  // Leaving mid-recording: stopping turns the microphone off and sends what was said
+  useEffect(
+    () => () => {
+      if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+    },
+    []
+  );
+
   const memberMap = new Map(members.map((m) => [m.id, m]));
+  const others = members.filter((m) => m.id !== session.memberId); // I never need to call myself
+  const remMember = others.find((m) => m.id === remMemberId) ?? others[0];
   const sundayLabel = getDaysUntilSundayLabel();
   const uniqueCities = new Set(notes.map((n) => memberMap.get(n.memberId)?.city).filter(Boolean)).size;
   const reached = stats?.membersReachedThisWeek ?? 0;
-  const totalMembers = stats?.totalMembers ?? members.length;
+  const totalMembers = stats?.totalMembers ?? others.length;
   const rhythmPct = Math.round((reached / Math.max(1, totalMembers)) * 100);
   const pendingReminders = reminders.filter((r) => r.status !== "done");
   // Real-data overdue suggestions directly from members' lastCalledDaysAgo vs targetEveryDays
-  const overdueMembers = members.filter(
+  const overdueMembers = others.filter(
     (m) =>
       m.lastCalledDaysAgo >= (m.targetEveryDays || 4) &&
       !pendingReminders.some((r) => r.memberId === m.id)
@@ -152,7 +171,7 @@ export function TodayTab({
   ) {
     setSpeakingId(id);
     try {
-      const res = await fetch("/api/tts", {
+      const res = await fetchAs(meId, "/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -163,6 +182,7 @@ export function TodayTab({
         }),
       });
       const data = await res.json();
+      if (gone.current) return;
       if (data.audioUrl) {
         playAudioUrl(data.audioUrl, () => setSpeakingId(null));
         return;
@@ -173,7 +193,7 @@ export function TodayTab({
       }
       speakFallback(text, lang, seniorMode ? 0.86 : 0.96, () => setSpeakingId(null));
     } catch {
-      speakFallback(text, lang, 0.95, () => setSpeakingId(null));
+      if (!gone.current) speakFallback(text, lang, 0.95, () => setSpeakingId(null));
     }
   }
 
@@ -195,11 +215,11 @@ export function TodayTab({
         due.setDate(due.getDate() + daysToSun);
         due.setHours(10, 0, 0, 0);
       }
-      const res = await fetch("/api/reminders", {
+      const res = await fetchAs(meId, "/api/reminders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          memberId: remMemberId,
+          memberId: remMember?.id,
           title: remTitle.trim(),
           dueAt: due.toISOString(),
           recurrence: remRecurrence,
@@ -226,12 +246,14 @@ export function TodayTab({
       const due = new Date();
       due.setHours(Math.max(due.getHours() + 1, 19), 0, 0, 0);
       const firstName = member.name.split(" ")[0];
-      const res = await fetch("/api/reminders", {
+      const res = await fetchAs(meId, "/api/reminders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           memberId: member.id,
-          title: `Catch up with ${firstName} (${member.lastCalledDaysAgo}d since last call)`,
+          title: member.neverCalled
+            ? `Catch up with ${firstName}`
+            : `Catch up with ${firstName} (${member.lastCalledDaysAgo}d since last call)`,
           dueAt: due.toISOString(),
           recurrence: "weekly",
         }),
@@ -253,7 +275,7 @@ export function TodayTab({
   ) {
     try {
       if (action === "delete") {
-        const res = await fetch(`/api/reminders/${id}`, { method: "DELETE" });
+        const res = await fetchAs(meId, `/api/reminders/${id}`, { method: "DELETE" });
         const d = await res.json();
         if (res.ok && Array.isArray(d.reminders)) {
           onRemindersChanged(d.reminders, "Reminder removed");
@@ -263,7 +285,7 @@ export function TodayTab({
         return;
       }
 
-      const res = await fetch(`/api/reminders/${id}`, {
+      const res = await fetchAs(meId, `/api/reminders/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
@@ -284,26 +306,44 @@ export function TodayTab({
     }
   }
 
+  function closeRecap(memberId: string) {
+    saveDraft(meId, `recap:${memberId}`, "");
+    setRecapMemberId((open) => (open === memberId ? null : open));
+  }
+
   async function submitRecap(memberId: string, audioBlob?: Blob) {
+    const text = draftOf(meId, `recap:${memberId}`).trim(); // as it is now, not when the recording began
+    if (!text && !audioBlob?.size) return onError?.("Record or type what you talked about first.");
     setRecapSaving(true);
     try {
       const fd = new FormData();
       fd.append("memberId", memberId);
       if (audioBlob) fd.append("file", audioBlob, "recap.webm");
-      if (recapText.trim()) fd.append("text", recapText.trim());
-      const res = await fetch("/api/calls/recap", { method: "POST", body: fd });
+      if (text) fd.append("text", text);
+      const res = await fetchAs(meId, "/api/calls/recap", { method: "POST", body: fd });
       const d = await res.json();
-      if (res.ok) {
-        onRecapSaved({
-          members: d.members,
-          nudges: d.nudges,
-          reminders: d.reminders,
-          stats: d.stats,
-          msg: `Saved recap & set follow-up reminder in ${d.followUpDays}d!`,
-        });
-        setRecapMemberId(null);
-        setRecapText("");
-      }
+      if (!res.ok) throw new Error(d.error);
+      onRecapSaved({
+        members: d.members,
+        nudges: d.nudges,
+        reminders: d.reminders,
+        stats: d.stats,
+        msg: `Saved recap & set follow-up reminder in ${d.followUpDays}d!`,
+      });
+      closeRecap(memberId);
+    } catch {
+      if (!audioBlob) return onError?.("Your recap wasn't saved. Please try again.");
+      onNotSent({
+        meId,
+        memberId,
+        audioBlob,
+        filename: "recap.webm",
+        sourceLabel: "mic",
+        durationSec: 0,
+        text,
+        recap: true,
+      });
+      closeRecap(memberId);
     } finally {
       setRecapSaving(false);
     }
@@ -317,6 +357,10 @@ export function TodayTab({
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (gone.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       const rec = new MediaRecorder(stream);
       chunksRef.current = [];
       rec.ondataavailable = (ev) => {
@@ -338,7 +382,9 @@ export function TodayTab({
   return (
     <div className="space-y-5 pb-6">
       {/* Ask Your Family (Sarvam 105B semantic search across notes, recaps & memories) */}
-      <AskFamilyBar displayLang={displayLang} seniorMode={seniorMode} />
+      {canUse(session, "ask", "view") && (
+        <AskFamilyBar meId={meId} displayLang={displayLang} seniorMode={seniorMode} />
+      )}
 
       {/* Daily Call Rhythm Tracker */}
       <div className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3.5 shadow-sm">
@@ -362,8 +408,8 @@ export function TodayTab({
           />
         </div>
         <div className="flex flex-wrap gap-1.5">
-          {members.map((m) => {
-            const recent = m.lastCalledDaysAgo <= 2;
+          {others.map((m) => {
+            const recent = !m.neverCalled && m.lastCalledDaysAgo <= 2;
             const overdue = m.lastCalledDaysAgo >= 5;
             return (
               <span
@@ -377,7 +423,9 @@ export function TodayTab({
                 }`}
               >
                 <span className="font-bold">{m.name.split(" ")[0]}</span>
-                <span>{m.lastCalledDaysAgo === 0 ? "today" : `${m.lastCalledDaysAgo}d`}</span>
+                <span>
+                  {m.neverCalled ? "not yet" : m.lastCalledDaysAgo === 0 ? "today" : `${m.lastCalledDaysAgo}d`}
+                </span>
               </span>
             );
           })}
@@ -385,26 +433,28 @@ export function TodayTab({
       </div>
 
       {/* Strictly WEEKLY Sunday Radio collecting pill */}
-      <button
-        type="button"
-        onClick={onJumpToRadio}
-        className="group flex w-full items-center justify-between rounded-2xl border border-[#DFC9A6] bg-gradient-to-r from-[#231A14] to-[#3A281E] px-4 py-3 text-left text-[#FAF5EC] shadow-sm transition hover:brightness-105"
-      >
-        <div className="flex items-center gap-3">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#D99429]/25 text-[#F4C465]">
-            <Radio className="h-4.5 w-4.5" />
-          </span>
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#F4C465]">
-              Weekly Ritual · {notes.length} clips · {uniqueCities || 1} cities
-            </p>
-            <p className="font-display text-sm font-medium">{sundayLabel}</p>
+      {onJumpToRadio && (
+        <button
+          type="button"
+          onClick={onJumpToRadio}
+          className="group flex w-full items-center justify-between rounded-2xl border border-[#DFC9A6] bg-gradient-to-r from-[#231A14] to-[#3A281E] px-4 py-3 text-left text-[#FAF5EC] shadow-sm transition hover:brightness-105"
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#D99429]/25 text-[#F4C465]">
+              <Radio className="h-4.5 w-4.5" />
+            </span>
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#F4C465]">
+                Weekly Ritual · {notes.length} clips · {uniqueCities || 1} cities
+              </p>
+              <p className="font-display text-sm font-medium">{sundayLabel}</p>
+            </div>
           </div>
-        </div>
-        <span className="rounded-full bg-white/12 px-2.5 py-1 text-[11px] font-medium text-[#FCEFD5] transition group-hover:bg-white/20">
-          Preview →
-        </span>
-      </button>
+          <span className="rounded-full bg-white/12 px-2.5 py-1 text-[11px] font-medium text-[#FCEFD5] transition group-hover:bg-white/20">
+            Preview →
+          </span>
+        </button>
+      )}
 
       {/* Primary Action: Drop a Voice Note */}
       <button
@@ -421,7 +471,9 @@ export function TodayTab({
               Drop a voice note
             </p>
             <p className="text-xs text-[#6E5B4B]">
-              Updates reminders today &amp; collects for Sunday&apos;s radio
+              {onJumpToRadio
+                ? "Updates reminders today & collects for Sunday's radio"
+                : "Your family can hear it and see who to call"}
             </p>
           </div>
         </div>
@@ -452,16 +504,16 @@ export function TodayTab({
             <input
               value={remTitle}
               onChange={(e) => setRemTitle(e.target.value)}
-              placeholder="e.g., Ask Papa about Saturday's train"
+              placeholder="What do you want to ask about?"
               className="w-full rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-xs focus:border-[#2F6B55] focus:outline-none"
             />
             <div className="grid grid-cols-3 gap-1.5">
               <select
-                value={remMemberId}
+                value={remMember?.id ?? ""}
                 onChange={(e) => setRemMemberId(e.target.value)}
                 className="rounded-lg border border-[#E8DCCA] bg-[#FAF5EC] px-2 py-1.5 text-[11px]"
               >
-                {members.map((m) => (
+                {others.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.name.split(" ")[0]}
                   </option>
@@ -631,6 +683,13 @@ export function TodayTab({
         </div>
 
         <div className="space-y-3">
+          {nudges.length === 0 && (
+            <p className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] px-3 py-3 text-center text-sm text-[#6E5B4B]">
+              {others.length === 0
+                ? "Add your family first. Tap the people button at the top."
+                : "Nobody needs a call right now."}
+            </p>
+          )}
           {nudges.map((nudge) => {
             const member = memberMap.get(nudge.memberId);
             if (!member) return null;
@@ -663,10 +722,10 @@ export function TodayTab({
                         <h3 className={`font-semibold text-[#231A14] ${seniorMode ? "text-lg" : "text-sm"}`}>
                           {member.name}
                         </h3>
-                        <span className="text-xs text-[#6E5B4B]">· {member.city}</span>
+                        {member.city && <span className="text-xs text-[#6E5B4B]">· {member.city}</span>}
                       </div>
                       <p className="text-[11px] text-[#6E5B4B]">
-                        Last called {member.lastCalledDaysAgo}d ago · prefers{" "}
+                        {member.neverCalled ? "No call yet" : `Last called ${member.lastCalledDaysAgo}d ago`} · prefers{" "}
                         {LANGUAGES[member.preferredLang].nativeLabel}
                       </p>
                     </div>
@@ -752,15 +811,21 @@ export function TodayTab({
                 )}
 
                 <div className="mt-3 flex gap-2">
-                  <a
-                    href={`tel:${member.phone.replace(/\s+/g, "")}`}
-                    className={`flex flex-1 items-center justify-center gap-2 rounded-2xl bg-[#2F6B55] font-semibold text-white transition hover:bg-[#245543] ${
-                      seniorMode ? "py-3.5 text-base" : "py-2.5 text-xs"
-                    }`}
-                  >
-                    <Phone className="h-4 w-4" />
-                    Call {member.name.split(" ")[0]}
-                  </a>
+                  {member.phone ? (
+                    <a
+                      href={`tel:${member.phone.replace(/\s+/g, "")}`}
+                      className={`flex flex-1 items-center justify-center gap-2 rounded-2xl bg-[#2F6B55] font-semibold text-white transition hover:bg-[#245543] ${
+                        seniorMode ? "py-3.5 text-base" : "py-2.5 text-xs"
+                      }`}
+                    >
+                      <Phone className="h-4 w-4" />
+                      Call {member.name.split(" ")[0]}
+                    </a>
+                  ) : (
+                    <span className="flex flex-1 items-center justify-center text-xs text-[#6E5B4B]">
+                      No phone number yet
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -768,7 +833,6 @@ export function TodayTab({
                       onToggleCalled(member.id, nudge.id, nextCalled);
                       if (nextCalled) {
                         setRecapMemberId(member.id);
-                        setRecapText("");
                       } else if (recapMemberId === member.id) {
                         setRecapMemberId(null);
                       }
@@ -794,7 +858,7 @@ export function TodayTab({
                       <input
                         value={recapText}
                         onChange={(e) => setRecapText(e.target.value)}
-                        placeholder={`e.g., ${member.name.split(" ")[0]}'s scan is Friday...`}
+                        placeholder="What did you talk about?"
                         className="flex-1 rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] px-2.5 py-1.5 text-xs focus:border-[#C2522D] focus:outline-none"
                       />
                       <button
@@ -824,7 +888,8 @@ export function TodayTab({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setRecapMemberId(null)}
+                        disabled={recapRecording || recapSaving}
+                        onClick={() => closeRecap(member.id)}
                         className="rounded-xl px-2.5 py-1.5 text-[11px] text-[#6E5B4B]"
                       >
                         Skip
@@ -842,7 +907,7 @@ export function TodayTab({
       <section className="space-y-2.5 pt-1">
         <div className="flex items-center justify-between px-0.5">
           <h3 className="font-display text-lg font-semibold text-[#231A14]">
-            Collected for Sunday Radio
+            {onJumpToRadio ? "Collected for Sunday Radio" : "Voice notes"}
           </h3>
           <span className="rounded-full bg-[#E8DCCA]/70 px-2 py-0.5 text-[10px] font-semibold text-[#6E5B4B]">
             {notes.length} clips

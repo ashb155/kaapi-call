@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { attachRecapFollowup, getFullState, getMemberById } from "@/lib/db";
 import {
   chatCompletionJson,
@@ -6,6 +6,7 @@ import {
   transcribeAudio,
   translateText,
 } from "@/lib/sarvam";
+import { privateRoute } from "@/lib/session";
 import type { SupportedLang } from "@/lib/types";
 
 interface RecapJson {
@@ -15,14 +16,16 @@ interface RecapJson {
   reminderTitle: string;
 }
 
-export async function POST(req: NextRequest) {
+export const POST = privateRoute({ body: "form" }, async ({ session, body: formData }) => {
   try {
-    const formData = await req.formData();
-    const memberId = String(formData.get("memberId") || "ajji");
+    const memberId = String(formData.get("memberId") || "");
     const file = formData.get("file");
     const textInput = String(formData.get("text") || "").trim();
-    const member = getMemberById(memberId);
-    const memberName = member?.name || "Family";
+    const member = getMemberById(session.familyId, memberId);
+    if (!member) {
+      return NextResponse.json({ error: "Family member not found" }, { status: 404 });
+    }
+    const memberName = member.name;
 
     let recapText = textInput;
     if (!recapText && file instanceof Blob && file.size > 0 && hasSarvamKey()) {
@@ -69,7 +72,7 @@ Respond with STRICT JSON ONLY:
       ]);
     }
 
-    attachRecapFollowup({
+    attachRecapFollowup(session.familyId, {
       memberId,
       recapText,
       nextHeadline: parsed.nextHeadline,
@@ -80,7 +83,7 @@ Respond with STRICT JSON ONLY:
       reminderTitle: parsed.reminderTitle,
     });
 
-    const state = getFullState();
+    const state = getFullState(session.familyId, session.memberId);
     return NextResponse.json({
       mode: hasSarvamKey() ? "live" : "demo",
       recapText,
@@ -95,4 +98,4 @@ Respond with STRICT JSON ONLY:
     const message = err instanceof Error ? err.message : "Could not save recap";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});

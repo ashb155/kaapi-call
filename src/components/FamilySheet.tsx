@@ -1,11 +1,23 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Check, Loader2, Pencil, Plus, Trash2, Users, X } from "lucide-react";
+import { Check, Link2, Loader2, Pencil, Plus, Trash2, Users, X } from "lucide-react";
+import { fetchAs } from "@/lib/drafts";
 import { LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
+import type { Session } from "@/lib/session";
 import type { FamilyMember, FamilyProfile, SupportedLang } from "@/lib/types";
+import { LinkBox } from "./LinkBox";
+
+type Role = NonNullable<FamilyMember["role"]>;
+
+const ROLE_LABELS: Record<Role, string> = {
+  "": "Link not set up",
+  caller: "Hears notes and sees who to call",
+  elder: "Only sends voice notes",
+};
 
 interface FamilySheetProps {
+  session: Session;
   open: boolean;
   onClose: () => void;
   family: FamilyProfile | null;
@@ -15,6 +27,7 @@ interface FamilySheetProps {
 }
 
 export function FamilySheet({
+  session,
   open,
   onClose,
   family,
@@ -22,7 +35,7 @@ export function FamilySheet({
   onFamilyRenamed,
   onMembersChanged,
 }: FamilySheetProps) {
-  const [familyName, setFamilyName] = useState(family?.name || "Our Family Circle");
+  const [familyName, setFamilyName] = useState(family?.name || "");
   const [savingFamily, setSavingFamily] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -37,7 +50,14 @@ export function FamilySheet({
   const [targetEveryDays, setTargetEveryDays] = useState<number>(4);
   const [voiceGender, setVoiceGender] = useState<"female" | "male">("female");
   const [bio, setBio] = useState("");
+  const [role, setRole] = useState<Role>("");
   const [saving, setSaving] = useState(false);
+
+  const [confirmResetId, setConfirmResetId] = useState<string | null>(null);
+  const [linkBusy, setLinkBusy] = useState(false);
+  // The server keeps only a hash of a link, so this is the one time it can be shown
+  const [madeLink, setMadeLink] = useState<{ memberId: string; url: string } | null>(null);
+  const hasLinks = session.kind === "real";
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -57,6 +77,7 @@ export function FamilySheet({
     setTargetEveryDays(4);
     setVoiceGender("female");
     setBio("");
+    setRole("");
     setError(null);
   }
 
@@ -71,6 +92,7 @@ export function FamilySheet({
     setTargetEveryDays(m.targetEveryDays || 4);
     setVoiceGender(m.voiceGender || "female");
     setBio(m.bio);
+    setRole(m.role || "");
     setError(null);
   }
 
@@ -78,7 +100,7 @@ export function FamilySheet({
     if (!familyName.trim()) return;
     setSavingFamily(true);
     try {
-      const res = await fetch("/api/family", {
+      const res = await fetchAs(session.memberId, "/api/family", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: familyName.trim() }),
@@ -100,22 +122,23 @@ export function FamilySheet({
     try {
       const payload = {
         name: name.trim(),
-        relation: relation.trim() || "Family",
-        city: city.trim() || "India",
-        phone: phone.trim() || "+91",
+        relation: relation.trim(),
+        city: city.trim(),
+        phone: phone.trim(),
         preferredLang,
         targetEveryDays,
         voiceGender,
         bio: bio.trim(),
+        role: hasLinks && role && editingId !== session.memberId ? role : undefined,
       };
 
       const res = editingId
-        ? await fetch(`/api/members/${editingId}`, {
+        ? await fetchAs(session.memberId, `/api/members/${editingId}`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload),
           })
-        : await fetch("/api/members", {
+        : await fetchAs(session.memberId, "/api/members", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload),
@@ -135,10 +158,40 @@ export function FamilySheet({
     }
   }
 
+  async function handleLink(m: FamilyMember) {
+    if (!m.role) {
+      startEdit(m);
+      setError(`Choose what ${m.name} can do and save, then make the link.`);
+      return;
+    }
+    if (m.hasLink && confirmResetId !== m.id) {
+      setConfirmResetId(m.id);
+      return;
+    }
+    setConfirmResetId(null);
+    setError(null);
+    setLinkBusy(true);
+    try {
+      const res = await fetchAs(session.memberId, "/api/links", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ memberId: m.id, reset: Boolean(m.hasLink) }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || "Could not make the link");
+      setMadeLink({ memberId: m.id, url: window.location.origin + d.link });
+      onMembersChanged(d.members, `New link for ${m.name}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not make the link");
+    } finally {
+      setLinkBusy(false);
+    }
+  }
+
   async function handleDeleteMember(id: string, memberName: string) {
     setError(null);
     try {
-      const res = await fetch(`/api/members/${id}`, { method: "DELETE" });
+      const res = await fetchAs(session.memberId, `/api/members/${id}`, { method: "DELETE" });
       const d = await res.json();
       if (!res.ok) throw new Error(d.error || "Could not remove member");
       setConfirmDeleteId(null);
@@ -165,6 +218,8 @@ export function FamilySheet({
             type="button"
             onClick={() => {
               resetForm();
+              setMadeLink(null);
+              setConfirmResetId(null);
               onClose();
             }}
             aria-label="Close family circle"
@@ -177,7 +232,7 @@ export function FamilySheet({
         {/* Rename Family Circle */}
         <div className="mb-4 rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3">
           <label className="mb-1 block text-[10px] font-bold uppercase tracking-[0.14em] text-[#6E5B4B]">
-            Circle Name · Invite Code: {family?.code || "KAAPI-2026"}
+            Family name
           </label>
           <div className="flex gap-2">
             <input
@@ -205,54 +260,107 @@ export function FamilySheet({
         {/* Member List */}
         <div className="space-y-2">
           {members.map((m) => (
-            <div
-              key={m.id}
-              className="flex items-center justify-between gap-2 rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3"
-            >
-              <div className="flex min-w-0 items-center gap-3">
-                <span
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-bold text-white"
-                  style={{ backgroundColor: m.accentColor }}
-                >
-                  {m.avatarInitials}
-                </span>
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-[#231A14]">{m.name}</p>
-                  <p className="truncate text-[11px] text-[#6E5B4B]">
-                    {m.relation} · {m.city} · {LANGUAGES[m.preferredLang].nativeLabel} ·{" "}
-                    {m.voiceGender === "male" ? "Male" : "Female"} voice · {m.targetEveryDays || 4}d
-                  </p>
+            <div key={m.id} className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-3">
+                  <span
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-bold text-white"
+                    style={{ backgroundColor: m.accentColor }}
+                  >
+                    {m.avatarInitials}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-[#231A14]">
+                      {m.name}
+                      {m.id === session.memberId && " (you)"}
+                    </p>
+                    <p className="truncate text-[11px] text-[#6E5B4B]">
+                      {[
+                        m.relation,
+                        m.city,
+                        LANGUAGES[m.preferredLang].nativeLabel,
+                        `${m.voiceGender === "male" ? "Male" : "Female"} voice`,
+                        `${m.targetEveryDays || 4}d`,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => startEdit(m)}
+                    aria-label={`Edit ${m.name}`}
+                    className="rounded-lg p-1.5 text-[#6E5B4B] hover:bg-[#E8DCCA]/70"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                  {m.id === session.memberId ? null : confirmDeleteId === m.id ? (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteMember(m.id, m.name)}
+                      className="rounded-lg bg-[#C2522D] px-2 py-1 text-[10px] font-bold text-white"
+                    >
+                      Remove?
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(m.id)}
+                      aria-label={`Delete ${m.name}`}
+                      className="rounded-lg p-1.5 text-[#8E7A68] hover:bg-[#C2522D]/10 hover:text-[#C2522D]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => startEdit(m)}
-                  aria-label={`Edit ${m.name}`}
-                  className="rounded-lg p-1.5 text-[#6E5B4B] hover:bg-[#E8DCCA]/70"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                </button>
-                {confirmDeleteId === m.id ? (
+              {hasLinks && (
+                <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#E8DCCA] pt-2">
+                  <span className="text-xs text-[#6E5B4B]">{ROLE_LABELS[m.role || ""]}</span>
                   <button
                     type="button"
-                    onClick={() => handleDeleteMember(m.id, m.name)}
-                    className="rounded-lg bg-[#C2522D] px-2 py-1 text-[10px] font-bold text-white"
+                    onClick={() => handleLink(m)}
+                    disabled={linkBusy}
+                    className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold disabled:opacity-60 ${
+                      confirmResetId === m.id ? "bg-[#C2522D] text-white" : "bg-[#2F6B55]/12 text-[#2F6B55]"
+                    }`}
                   >
-                    Remove?
+                    <Link2 className="h-3.5 w-3.5" />
+                    {confirmResetId === m.id
+                      ? "Yes, reset"
+                      : m.id === session.memberId
+                        ? "Get a link for me"
+                        : m.hasLink
+                          ? "Reset link"
+                          : "Make link"}
                   </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteId(m.id)}
-                    aria-label={`Delete ${m.name}`}
-                    className="rounded-lg p-1.5 text-[#8E7A68] hover:bg-[#C2522D]/10 hover:text-[#C2522D]"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
+                </div>
+              )}
+              {confirmResetId === m.id && (
+                <p className="mt-2 text-xs text-[#9F3E1E]">
+                  {m.id === session.memberId
+                    ? "Every other phone using your link will be signed out. This one stays."
+                    : `${m.name}'s old link will stop working at once.`}
+                </p>
+              )}
+              {madeLink?.memberId === m.id && (
+                <div className="mt-2 rounded-xl bg-[#2F6B55]/10 p-2.5 text-xs text-[#231A14]">
+                  <p>
+                    {m.id === session.memberId
+                      ? "Keep this link safe. It opens the app as you on another phone."
+                      : `Send this to ${m.name} only. It opens the app as them.`}{" "}
+                    It is shown once.
+                  </p>
+                  {m.id !== session.memberId && (
+                    <p className="mt-1.5 font-semibold">Opening it on this phone signs this phone out.</p>
+                  )}
+                  <LinkBox key={madeLink.url} url={madeLink.url} label={`Private link for ${m.name}`} />
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -312,7 +420,7 @@ export function FamilySheet({
               <input
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                placeholder="Phone (+91 98...)"
+                placeholder="Phone with country code"
                 className="rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
               />
               <select
@@ -331,6 +439,20 @@ export function FamilySheet({
               placeholder="Short note (loves cricket, morning walks...)"
               className="w-full rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
             />
+            {hasLinks && editingId !== session.memberId && (
+              <select
+                value={role}
+                onChange={(e) => setRole(e.target.value as Role)}
+                aria-label="What their private link lets them do"
+                className="w-full rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
+              >
+                <option value="" disabled>
+                  What can they do?
+                </option>
+                <option value="caller">{ROLE_LABELS.caller}</option>
+                <option value="elder">{ROLE_LABELS.elder}</option>
+              </select>
+            )}
             <div className="flex gap-2 pt-1">
               <button
                 type="button"

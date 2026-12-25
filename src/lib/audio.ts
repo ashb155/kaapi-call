@@ -39,12 +39,21 @@ export function playRadioChime(): void {
   }
 }
 
+let playing: HTMLAudioElement | null = null;
+
+/** Silences whatever is playing, for when someone else's link opens on this phone. */
+export function stopSound(): void {
+  playing?.pause();
+  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+}
+
 export function playAudioUrl(
   url: string,
   onEnd?: () => void
 ): HTMLAudioElement | null {
   if (typeof window === "undefined" || !url) return null;
   const audio = new Audio(url);
+  playing = audio;
   if (onEnd) {
     audio.onended = onEnd;
     audio.onerror = onEnd;

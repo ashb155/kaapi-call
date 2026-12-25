@@ -181,7 +181,7 @@ export const LANGUAGE_LIST: LanguageMeta[] = [
 export const INDIAN_LANGUAGE_COUNT = LANGUAGE_LIST.filter((l) => l.code !== "en-IN").length;
 
 export function isSupportedLang(value: string | null | undefined): value is SupportedLang {
-  return Boolean(value && value in LANGUAGES);
+  return Boolean(value && Object.hasOwn(LANGUAGES, value));
 }
 
 export function formatLangLabel(code: SupportedLang): string {

@@ -1,10 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { hasSarvamKey, translateText } from "@/lib/sarvam";
+import { privateRoute } from "@/lib/session";
 import type { SupportedLang } from "@/lib/types";
 
-export async function POST(req: NextRequest) {
+export const POST = privateRoute({ body: "json" }, async ({ body }) => {
   try {
-    const { text, sourceLang = "auto", targetLang = "en-IN" } = (await req.json()) as {
+    const { text, sourceLang = "auto", targetLang = "en-IN" } = body as {
       text?: string;
       sourceLang?: SupportedLang | "auto";
       targetLang?: SupportedLang;
@@ -24,4 +25,4 @@ export async function POST(req: NextRequest) {
     const message = err instanceof Error ? err.message : "Translation failed";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});

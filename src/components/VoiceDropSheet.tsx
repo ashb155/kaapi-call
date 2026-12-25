@@ -3,25 +3,38 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Loader2, Mic, Square, Upload, X, Sparkles } from "lucide-react";
 import { readAudioDuration } from "@/lib/audio";
+import { draftOf, fetchAs, holdAudio, useDraft, useGone, type UnsentRecording } from "@/lib/drafts";
 import { LANGUAGE_LIST } from "@/lib/languages";
+import type { Session } from "@/lib/session";
 import type { CallNudge, FamilyMember, SupportedLang, VoiceNote } from "@/lib/types";
 
 interface VoiceDropSheetProps {
+  session: Session;
   open: boolean;
   onClose: () => void;
   members: FamilyMember[];
   appMode: "live" | "demo";
   onCreated: (notes: VoiceNote[], nudges: CallNudge[]) => void;
+  onNotSent: (recording: UnsentRecording) => void;
+}
+
+interface HeldAudio {
+  blob: Blob;
+  name: string;
+  from: "mic" | "whatsapp";
 }
 
 export function VoiceDropSheet({
+  session,
   open,
   onClose,
   members,
   appMode,
   onCreated,
+  onNotSent,
 }: VoiceDropSheetProps) {
-  const [memberId, setMemberId] = useState(members[0]?.id || "ajji");
+  const meId = session.memberId;
+  const [memberId, setMemberId] = useState("");
   const [language, setLanguage] = useState<SupportedLang | "unknown">("unknown");
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
@@ -29,7 +42,7 @@ export function VoiceDropSheet({
   const [audioName, setAudioName] = useState("voice-note.webm");
   const [audioPreviewUrl, setAudioPreviewUrl] = useState<string | null>(null);
   const [sourceLabel, setSourceLabel] = useState<"mic" | "whatsapp">("mic");
-  const [demoText, setDemoText] = useState("");
+  const [demoText, setDemoText] = useDraft(meId, "drop");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,6 +51,33 @@ export function VoiceDropSheet({
   const timerRef = useRef<number | null>(null);
   const recordedSecRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const goneRef = useGone();
+
+  // Someone else's link was opened, or mine stopped. Audio that wasn't sent goes to the list in Group,
+  // still marked as mine. Typed words on their own wait in the draft.
+  const keepRef = useRef<(audio: HeldAudio) => void>(() => {});
+  keepRef.current = ({ blob, name, from }) => {
+    if (blob.size === 0) return;
+    const mic = from === "mic";
+    onNotSent({
+      meId,
+      memberId: mic && session.kind === "real" ? meId : memberId || (mic ? meId : ""),
+      audioBlob: blob,
+      filename: name,
+      sourceLabel: from,
+      durationSec: mic ? recordedSecRef.current : 0,
+      text: draftOf(meId, "drop").trim(),
+    });
+    setDemoText("");
+  };
+  const [hold] = useState(() => holdAudio<HeldAudio>((audio) => keepRef.current(audio)));
+  useEffect(() => {
+    hold.enter();
+    return () => {
+      hold.leave();
+      stopRecording(); // its onstop puts the recording in `hold`, which keeps it
+    };
+  }, [hold]);
 
   useEffect(() => {
     if (!open) {
@@ -48,12 +88,20 @@ export function VoiceDropSheet({
 
   if (!open) return null;
 
-  const selectedMember = members.find((m) => m.id === memberId) || members[0];
+  // My own voice, unless it's a WhatsApp clip or the sample family. A clip's speaker is never guessed.
+  const isClip = Boolean(audioBlob) && sourceLabel === "whatsapp";
+  const canChoose = session.kind === "sample" || isClip;
+  const speakerId = (canChoose && memberId) || (isClip ? "" : session.memberId);
+  const speaker = members.find((m) => m.id === speakerId);
 
   async function startRecording() {
     setError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (goneRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
         ? "audio/webm;codecs=opus"
         : "";
@@ -68,13 +116,15 @@ export function VoiceDropSheet({
       let startedAt = Date.now();
       recorder.onstop = () => {
         recordedSecRef.current = Math.round((Date.now() - startedAt) / 1000);
+        stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        hold.put({ blob, name: "voice-note.webm", from: "mic" });
+        if (goneRef.current) return;
         setAudioBlob(blob);
         setAudioName("voice-note.webm");
         setSourceLabel("mic");
         if (audioPreviewUrl) URL.revokeObjectURL(audioPreviewUrl);
         setAudioPreviewUrl(URL.createObjectURL(blob));
-        stream.getTracks().forEach((t) => t.stop());
       };
 
       recorderRef.current = recorder;
@@ -111,6 +161,7 @@ export function VoiceDropSheet({
     const file = e.target.files?.[0];
     if (!file) return;
     setError(null);
+    hold.put({ blob: file, name: file.name, from: "whatsapp" });
     setAudioBlob(file);
     setAudioName(file.name);
     setSourceLabel("whatsapp");
@@ -123,15 +174,17 @@ export function VoiceDropSheet({
       setError("Record a short clip, upload an audio file, or type a quick update first.");
       return;
     }
+    if (!speaker) {
+      setError("Choose who is speaking first.");
+      return;
+    }
+    hold.sending();
     setSubmitting(true);
     setError(null);
     try {
       const fd = new FormData();
       if (audioBlob) fd.append("file", audioBlob, audioName);
-      fd.append("memberId", selectedMember.id);
-      fd.append("memberName", selectedMember.name);
-      fd.append("relation", selectedMember.relation);
-      fd.append("city", selectedMember.city);
+      fd.append("memberId", speaker.id);
       fd.append("language", language);
       const durationSec = !audioBlob
         ? 0
@@ -142,19 +195,22 @@ export function VoiceDropSheet({
       fd.append("sourceLabel", sourceLabel);
       if (demoText.trim()) fd.append("demoText", demoText.trim());
 
-      const res = await fetch("/api/voice-note", { method: "POST", body: fd });
+      const res = await fetchAs(meId, "/api/voice-note", { method: "POST", body: fd });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not save the voice note");
 
+      hold.sent(true);
       onCreated(data.notes || [data.note], data.nudges || []);
 
       // Reset form state for next drop
       setAudioBlob(null);
       setAudioPreviewUrl(null);
       setDemoText("");
+      setMemberId("");
       setSeconds(0);
       onClose();
     } catch (err) {
+      hold.sent(false);
       setError(err instanceof Error ? err.message : "Something went wrong");
     } finally {
       setSubmitting(false);
@@ -181,36 +237,6 @@ export function VoiceDropSheet({
           >
             <X className="h-5 w-5" />
           </button>
-        </div>
-
-        {/* Who is speaking */}
-        <label className="mb-1.5 block text-xs font-semibold text-[#6E5B4B]">
-          Who is sending this?
-        </label>
-        <div className="no-scrollbar mb-4 flex gap-2 overflow-x-auto pb-1">
-          {members.map((m) => {
-            const active = m.id === memberId;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setMemberId(m.id)}
-                className={`flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
-                  active
-                    ? "border-[#231A14] bg-[#231A14] text-[#FAF5EC]"
-                    : "border-[#E8DCCA] bg-[#FFFBF4] text-[#231A14]"
-                }`}
-              >
-                <span
-                  className="inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold text-white"
-                  style={{ backgroundColor: m.accentColor }}
-                >
-                  {m.avatarInitials}
-                </span>
-                {m.name.split(" ")[0]}
-              </button>
-            );
-          })}
         </div>
 
         {/* Language */}
@@ -251,6 +277,7 @@ export function VoiceDropSheet({
           <button
             type="button"
             onClick={recording ? stopRecording : startRecording}
+            disabled={submitting}
             className={`relative flex flex-col items-center justify-center gap-1.5 rounded-2xl border px-3 py-4 text-center transition ${
               recording
                 ? "border-[#C2522D] bg-[#C2522D] text-white"
@@ -274,6 +301,7 @@ export function VoiceDropSheet({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
+            disabled={submitting || recording}
             className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[#CBB89D] bg-[#FFFBF4] px-3 py-4 text-center text-[#231A14] transition hover:border-[#2F6B55]"
           >
             <Upload className="h-5 w-5 text-[#2F6B55]" />
@@ -298,6 +326,40 @@ export function VoiceDropSheet({
           </div>
         )}
 
+        {/* After the clip, because only then do we know it's needed */}
+        {canChoose && (
+          <>
+            <label className="mb-1.5 block text-xs font-semibold text-[#6E5B4B]">
+              Who is speaking?
+            </label>
+            <div className="no-scrollbar mb-4 flex gap-2 overflow-x-auto pb-1">
+              {members.map((m) => {
+                const active = m.id === speakerId;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setMemberId(m.id)}
+                    className={`flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+                      active
+                        ? "border-[#231A14] bg-[#231A14] text-[#FAF5EC]"
+                        : "border-[#E8DCCA] bg-[#FFFBF4] text-[#231A14]"
+                    }`}
+                  >
+                    <span
+                      className="inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold text-white"
+                      style={{ backgroundColor: m.accentColor }}
+                    >
+                      {m.avatarInitials}
+                    </span>
+                    {m.name.split(" ")[0]}
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
+
         {/* Quick text fallback for instant testing */}
         <textarea
           value={demoText}
@@ -316,7 +378,7 @@ export function VoiceDropSheet({
         <button
           type="button"
           onClick={handleSubmit}
-          disabled={submitting}
+          disabled={submitting || recording}
           className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#C2522D] px-4 py-3.5 text-sm font-semibold text-white shadow-md shadow-[#C2522D]/20 transition hover:bg-[#9F3E1E] disabled:opacity-60"
         >
           {submitting ? (

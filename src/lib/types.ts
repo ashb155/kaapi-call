@@ -26,10 +26,15 @@ export interface FamilyMember {
   preferredLang: SupportedLang;
   avatarInitials: string;
   accentColor: string;
-  lastCalledDaysAgo: number;
+  lastCalledDaysAgo: number; // counts from the day they were added until the first call
+  neverCalled?: boolean;
   targetEveryDays?: number; // e.g., 3 = every 3 days, 7 = weekly
   voiceGender?: "female" | "male";
   bio: string;
+  timezone?: string; // IANA name, "" when unknown
+  country?: string; // two letters, "" when unknown
+  role?: "caller" | "elder" | ""; // what their private link lets them do, "" until someone chooses
+  hasLink?: boolean;
 }
 
 export interface CallReminder {
@@ -101,7 +106,6 @@ export interface CallLogEntry {
 
 export interface FamilyProfile {
   id: string;
-  code: string;
   name: string;
   createdAt: string;
 }
@@ -112,10 +116,6 @@ export interface BackendStats {
   membersReachedThisWeek: number;
   totalMembers: number;
   pendingRemindersToday: number;
-  memoriesTotal: number;
-  memoriesWithStories: number;
-  cachedTtsClips: number;
-  episodesCount: number;
 }
 
 export interface WeeklyEpisode {

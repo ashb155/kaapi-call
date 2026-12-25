@@ -2,9 +2,12 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Accessibility, Images, Loader2, MessageCircleHeart, PhoneCall, Radio, Users } from "lucide-react";
+import { stopSound } from "@/lib/audio";
 import { chooseEpisode } from "@/lib/choose-episode";
-import { SEED_EPISODE } from "@/lib/seed";
+import { fetchAs, onlyWhile, type UnsentRecording } from "@/lib/drafts";
+import { canUse } from "@/lib/features";
 import { isSupportedLang, LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
+import type { Session } from "@/lib/session";
 import type {
   BackendStats,
   CallNudge,
@@ -21,7 +24,7 @@ import { RadioTab } from "./RadioTab";
 import { MemoriesTab } from "./MemoriesTab";
 import { VoiceDropSheet } from "./VoiceDropSheet";
 import { FamilySheet } from "./FamilySheet";
-import { GroupChatTab, type UnsentRecording } from "./GroupChatTab";
+import { GroupChatTab } from "./GroupChatTab";
 
 type TabKey = "today" | "group" | "radio" | "memories";
 
@@ -35,7 +38,11 @@ export function KaapiCallApp() {
 
   const [loading, setLoading] = useState(true); // until the family's real data has arrived once
   const [loadFailed, setLoadFailed] = useState(false);
-  const [locked, setLocked] = useState(false); // the site password ran out
+  // Why the server stopped answering: the site password ran out, or this person's link did
+  const [locked, setLocked] = useState<"password" | "link" | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
+  const loadedFor = useRef<string | null>(null); // the person this page shows, once it shows anyone
+  const everLoaded = useRef(false);
   const loadCount = useRef(0);
   const newestLoad = useRef(0);
   const [family, setFamily] = useState<FamilyProfile | null>(null);
@@ -43,9 +50,11 @@ export function KaapiCallApp() {
   const [notes, setNotes] = useState<VoiceNote[]>([]);
   const [nudges, setNudges] = useState<CallNudge[]>([]);
   const [reminders, setReminders] = useState<CallReminder[]>([]);
-  const [episodes, setEpisodes] = useState<WeeklyEpisode[]>([SEED_EPISODE]);
+  const [episodes, setEpisodes] = useState<WeeklyEpisode[]>([]);
   const [pickedEpisodeId, setPickedEpisodeId] = useState<string | null>(null);
-  const episode = chooseEpisode(episodes, pickedEpisodeId);
+  const canRadio = session !== null && canUse(session, "radio", "view");
+  const canMemories = session !== null && canUse(session, "memories", "view");
+  const shownTab = (tab === "radio" && !canRadio) || (tab === "memories" && !canMemories) ? "group" : tab;
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [stats, setStats] = useState<BackendStats | null>(null);
   // Kept here, not in the Group tab, so switching tabs doesn't lose a recording that failed to send
@@ -132,16 +141,51 @@ export function KaapiCallApp() {
     setGreeting(computeGreeting(displayLang));
   }, [displayLang]);
 
-  async function hydrateFromBackend() {
+  /** Takes one person's family off the screen. Only recordings that weren't sent stay, marked with their owner. */
+  function clearPerson() {
+    loadedFor.current = null;
+    stopSound();
+    setSession(null); // closes the tabs and sheets, which hand over anything not sent
+    setDropOpen(false);
+    setFamilyOpen(false);
+    setFamily(null);
+    setMembers([]);
+    setNotes([]);
+    setNudges([]);
+    setReminders([]);
+    setEpisodes([]);
+    setPickedEpisodeId(null);
+    setMemories([]);
+    setStats(null);
+    setToast(null);
+  }
+
+  /** The only place that decides whose family is on screen, or that nobody's is. */
+  async function hydrateFromBackend(checkedTwice = false) {
     const thisLoad = ++loadCount.current;
     try {
       const res = await fetch("/api/state", { cache: "no-store" });
-      if (!res.ok) throw new Error(`State answered ${res.status}`);
-      const d = await res.json();
+      const d = await res.json().catch(() => null);
+      const stopped = d?.code === "no_session" || d?.code === "elder";
+      if (!res.ok && !stopped) throw new Error(`State answered ${res.status}`);
       // An older answer that arrives late must not undo a newer one
       if (thisLoad < newestLoad.current) return;
       newestLoad.current = thisLoad;
-      setLocked(false);
+      if (d.code === "no_session" && loadedFor.current && !checkedTwice) {
+        // Resetting my own link cancels the old one just before this phone gets the new one. Look again
+        // before clearing the page, because the new link is on it and is shown only once.
+        window.setTimeout(() => hydrateFromBackend(true), 1000);
+        return;
+      }
+      if (stopped) {
+        showLinkStopped(d.code === "elder" ? "/elder" : "/start");
+        return;
+      }
+      if (loadedFor.current !== d.session.memberId) clearPerson();
+      loadedFor.current = d.session.memberId;
+      everLoaded.current = true;
+      setSession(d.session);
+      setLocked(null);
       setLoadFailed(false);
       setAppMode(d.mode === "live" ? "live" : "demo");
       if (d.family) setFamily(d.family);
@@ -149,8 +193,9 @@ export function KaapiCallApp() {
       if (Array.isArray(d.notes)) setNotes(d.notes);
       if (Array.isArray(d.nudges)) setNudges(d.nudges);
       if (Array.isArray(d.reminders)) setReminders(d.reminders);
-      if (Array.isArray(d.episodes) && d.episodes.length) setEpisodes(d.episodes);
-      if (Array.isArray(d.memories)) setMemories(d.memories);
+      // Left out for a real family. Another person's link may have been opened, so clear what was here.
+      setEpisodes(d.episodes ?? []);
+      setMemories(d.memories ?? []);
       if (d.stats) setStats(d.stats);
       setLoading(false);
     } catch {
@@ -159,13 +204,34 @@ export function KaapiCallApp() {
     }
   }
 
-  // Any request on this page can find that the password ran out, so watch them all in one place.
-  // This only shows a notice: leaving the page by itself could throw away an unsent recording.
+  // Before anything is on screen there is nothing to lose, so go. After that only show a notice:
+  // leaving the page by itself could throw away an unsent recording.
+  function showLinkStopped(goTo: "/start" | "/elder") {
+    if (!everLoaded.current) {
+      window.location.replace(goTo);
+      return;
+    }
+    clearPerson();
+    setLocked("link");
+  }
+
+  // Any request on this page can find that the password or the link stopped working, so watch them all
+  // in one place. Tabs and sheets say whose they are with fetchAs. This adds it for the rest.
   useEffect(() => {
     const original = window.fetch;
-    window.fetch = async (...args) => {
-      const res = await original(...args);
-      if (res.status === 401) setLocked(true);
+    window.fetch = async (input, init) => {
+      if (typeof input === "string" && input.startsWith("/api/") && input !== "/api/state") {
+        const headers = new Headers(init?.headers);
+        if (loadedFor.current && !headers.has("x-kaapi-me")) headers.set("x-kaapi-me", loadedFor.current);
+        init = { ...init, headers };
+      }
+      const res = await original(input, init);
+      if (res.status === 401) {
+        const body = await res.clone().json().catch(() => null);
+        if (body?.code !== "no_session") setLocked("password");
+        else if (input !== "/api/state") hydrateFromBackend(); // finds out for sure
+      }
+      if (res.status === 409) hydrateFromBackend(); // show the person whose link is open now
       return res;
     };
     return () => {
@@ -173,25 +239,26 @@ export function KaapiCallApp() {
     };
   }, []);
 
-  // The password is entered in another tab, so look again on coming back to this one
+  // The password is entered, or a link opened, in another tab. So look again on coming back to this one.
   useEffect(() => {
-    if (!locked) return;
     const lookAgain = () => {
       if (document.visibilityState === "visible") hydrateFromBackend();
     };
-    window.addEventListener("focus", hydrateFromBackend);
+    window.addEventListener("focus", lookAgain);
+    window.addEventListener("pageshow", lookAgain); // the Back button can bring back an old page as it was
     document.addEventListener("visibilitychange", lookAgain);
     return () => {
-      window.removeEventListener("focus", hydrateFromBackend);
+      window.removeEventListener("focus", lookAgain);
+      window.removeEventListener("pageshow", lookAgain);
       document.removeEventListener("visibilitychange", lookAgain);
     };
-  }, [locked]);
+  }, []);
 
   // Live updates can stop for good when the server restarts, so ask too while a note is being read
   const listening = notes.some((n) => n.status === "processing");
   useEffect(() => {
     if (!listening) return;
-    const timer = window.setInterval(hydrateFromBackend, 5000);
+    const timer = window.setInterval(() => hydrateFromBackend(), 5000);
     return () => window.clearInterval(timer);
   }, [listening]);
 
@@ -210,8 +277,11 @@ export function KaapiCallApp() {
     if (s === "1" || s === "true") setSeniorMode(true);
 
     hydrateFromBackend();
+  }, []);
 
-    // Real-time Server-Sent Events sync across tabs / phones
+  // Real-time Server-Sent Events sync across tabs / phones. Opened again when another person's link is
+  // opened on this phone, or the page would go on listening to the first person's family.
+  useEffect(() => {
     let es: EventSource;
     let reopen: number | undefined;
     const connect = () => {
@@ -224,7 +294,10 @@ export function KaapiCallApp() {
         setLiveConnected(false);
         // The browser retries a dropped connection itself, but gives up after an error answer
         // such as a 401 or a 502. Only then is this one closed, so two are never open.
-        if (es.readyState === EventSource.CLOSED) reopen = window.setTimeout(connect, 5000);
+        if (es.readyState === EventSource.CLOSED) {
+          reopen = window.setTimeout(connect, 5000);
+          hydrateFromBackend(); // finds out why, and says so
+        }
       };
       es.onmessage = (ev) => {
         try {
@@ -242,12 +315,33 @@ export function KaapiCallApp() {
       window.clearTimeout(reopen);
       es.close();
     };
-  }, []);
+  }, [session?.memberId]);
 
   function showToast(msg: string) {
     setToast(msg);
     window.setTimeout(() => setToast(null), 2800);
   }
+
+  // Tabs and sheets answer through this, so a late reply for the last person can't show in the next one's family
+  const meId = session?.memberId ?? "";
+  function mine<A extends unknown[]>(fn: (...args: A) => void) {
+    return onlyWhile(meId, () => loadedFor.current, fn);
+  }
+  const say = mine(showToast);
+
+  const show = mine((d: Partial<{
+    members: FamilyMember[];
+    notes: VoiceNote[];
+    nudges: CallNudge[];
+    memories: MemoryItem[];
+    stats: BackendStats;
+  }>) => {
+    if (Array.isArray(d.members)) setMembers(d.members);
+    if (Array.isArray(d.notes)) setNotes(d.notes);
+    if (Array.isArray(d.nudges)) setNudges(d.nudges);
+    if (Array.isArray(d.memories)) setMemories(d.memories);
+    if (d.stats) setStats(d.stats);
+  });
 
   function keepUnsent(recording: UnsentRecording) {
     setUnsent((list) => (list.includes(recording) ? list : [...list, recording]));
@@ -264,58 +358,51 @@ export function KaapiCallApp() {
 
   async function handleToggleCalled(memberId: string, nudgeId: string, called: boolean) {
     try {
-      const res = await fetch("/api/calls", {
+      const res = await fetchAs(meId, "/api/calls", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ memberId, nudgeId, called }),
       });
-      if (!res.ok) return;
-      const d = await res.json();
-      if (Array.isArray(d.members)) setMembers(d.members);
-      if (Array.isArray(d.nudges)) setNudges(d.nudges);
-      if (d.stats) setStats(d.stats);
-      showToast(called ? "Call logged & streak updated!" : "Unmarked call");
+      if (!res.ok) throw new Error(`Calls answered ${res.status}`);
+      show(await res.json());
+      say(called ? "Call logged & streak updated!" : "Unmarked call");
     } catch {
-      showToast("Could not update call log");
+      say("Could not update call log");
+      hydrateFromBackend(); // the card may have been replaced by a newer one
     }
   }
 
   async function handleRetryNote(noteId: string) {
     try {
-      const res = await fetch(`/api/voice-note/${noteId}/retry`, { method: "POST" });
+      const res = await fetchAs(meId, `/api/voice-note/${noteId}/retry`, { method: "POST" });
       const d = await res.json();
       if (!res.ok) throw new Error(d.error);
-      if (Array.isArray(d.notes)) setNotes(d.notes);
+      show(d);
       hydrateFromBackend();
     } catch {
-      showToast("Could not try again. Please check your connection.");
+      say("Could not try again. Please check your connection.");
     }
   }
 
   async function handleDeleteNote(noteId: string) {
     try {
-      const res = await fetch(`/api/voice-note/${noteId}`, { method: "DELETE" });
+      const res = await fetchAs(meId, `/api/voice-note/${noteId}`, { method: "DELETE" });
       if (!res.ok) return;
-      const d = await res.json();
-      if (Array.isArray(d.notes)) setNotes(d.notes);
-      if (Array.isArray(d.nudges)) setNudges(d.nudges);
-      if (d.stats) setStats(d.stats);
-      showToast("Voice note removed");
+      show(await res.json());
+      say("Voice note removed");
     } catch {
-      showToast("Could not delete voice note");
+      say("Could not delete voice note");
     }
   }
 
   async function handleDeleteMemory(memoryId: string) {
     try {
-      const res = await fetch(`/api/memory/${memoryId}`, { method: "DELETE" });
+      const res = await fetchAs(meId, `/api/memory/${memoryId}`, { method: "DELETE" });
       if (!res.ok) return;
-      const d = await res.json();
-      if (Array.isArray(d.memories)) setMemories(d.memories);
-      if (d.stats) setStats(d.stats);
-      showToast("Memory removed");
+      show(await res.json());
+      say("Memory removed");
     } catch {
-      showToast("Could not delete memory");
+      say("Could not delete memory");
     }
   }
 
@@ -339,8 +426,7 @@ export function KaapiCallApp() {
                 Kaapi &amp; Call
               </h1>
               <p className="mt-1 text-xs font-medium text-[#2F6B55]">
-                {family?.name || "Our Family Circle"} · {members.length} members ·{" "}
-                <span className="text-[#6E5B4B]">{family?.code || "KAAPI-2026"}</span>
+                {family && `${family.name} · ${members.length} members`}
               </p>
             </div>
           </div>
@@ -348,10 +434,7 @@ export function KaapiCallApp() {
           <p className="mt-4 text-[14px] leading-[1.6] text-[#5B493B]">
             One warm circle across{" "}
             <strong className="font-semibold text-[#231A14]">10 Indian languages &amp; English</strong>.
-            Drop quick voice notes all week — get gentle daily call reminders, an
-            auto-translated family chat, a cozy{" "}
-            <strong className="font-semibold text-[#231A14]">Sunday Radio</strong> show, and
-            preserved photo stories.
+            Send voice notes all week, and see who to call today.
           </p>
         </div>
 
@@ -401,35 +484,39 @@ export function KaapiCallApp() {
                 </p>
                 <p className="mt-1.5 text-[11px] font-medium text-[#6E5B4B]">Voice notes</p>
               </button>
-              <button
-                type="button"
-                onClick={() => setTab("radio")}
-                className="rounded-2xl border border-[#EFE6D8] bg-[#FAF5EC] p-3 text-left transition hover:border-[#231A14]/30"
-              >
-                <p className="font-display text-2xl font-semibold tabular-nums leading-none text-[#231A14]">
-                  {stats.episodesCount}
-                </p>
-                <p className="mt-1.5 text-[11px] font-medium text-[#6E5B4B]">Sunday shows</p>
-              </button>
+              {canRadio && (
+                <button
+                  type="button"
+                  onClick={() => setTab("radio")}
+                  className="rounded-2xl border border-[#EFE6D8] bg-[#FAF5EC] p-3 text-left transition hover:border-[#231A14]/30"
+                >
+                  <p className="font-display text-2xl font-semibold tabular-nums leading-none text-[#231A14]">
+                    {episodes.length}
+                  </p>
+                  <p className="mt-1.5 text-[11px] font-medium text-[#6E5B4B]">Sunday shows</p>
+                </button>
+              )}
             </div>
           ) : (
-            <p className="text-xs text-[#8E7A68]">Loading circle activity...</p>
+            !locked && <p className="text-xs text-[#8E7A68]">Loading circle activity...</p>
           )}
 
           {/* Quick Explore Actions */}
           <div className="mt-3.5 flex flex-wrap gap-2 border-t border-[#EFE6D8] pt-3.5">
-            <button
-              type="button"
-              onClick={() => {
-                setTab("radio");
-                setDisplayLang("kn-IN");
-                setSeniorMode(true);
-                showToast("Previewing Ajji's Kannada Senior view");
-              }}
-              className="rounded-full bg-[#231A14] px-3 py-1.5 text-[11px] font-semibold text-[#FAF5EC] transition hover:bg-[#3A281E]"
-            >
-              Try Ajji View · ಕನ್ನಡ
-            </button>
+            {canRadio && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTab("radio");
+                  setDisplayLang("kn-IN");
+                  setSeniorMode(true);
+                  showToast("Previewing Ajji's Kannada Senior view");
+                }}
+                className="rounded-full bg-[#231A14] px-3 py-1.5 text-[11px] font-semibold text-[#FAF5EC] transition hover:bg-[#3A281E]"
+              >
+                Try Ajji View · ಕನ್ನಡ
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setFamilyOpen(true)}
@@ -504,6 +591,11 @@ export function KaapiCallApp() {
                   {appMode === "live" ? "Sarvam Live" : "Demo · SQLite"}
                   {liveConnected ? " · Sync" : ""}
                 </span>
+                {session?.kind === "sample" && (
+                  <span className="mt-1 block w-fit rounded-full bg-[#D99429]/20 px-2 py-0.5 text-[10px] font-bold text-[#8A5A10]">
+                    Sample family
+                  </span>
+                )}
               </div>
             </div>
 
@@ -551,7 +643,7 @@ export function KaapiCallApp() {
         {/* Scrollable Content */}
         <div
           className={`no-scrollbar flex-1 px-4 pt-3 ${
-            tab === "group" ? "flex flex-col overflow-hidden" : "overflow-y-auto"
+            shownTab === "group" ? "flex flex-col overflow-hidden" : "overflow-y-auto"
           }`}
         >
           <div className="mb-3 flex shrink-0 items-center justify-between px-0.5 text-[11px] font-medium text-[#6E5B4B]">
@@ -568,21 +660,23 @@ export function KaapiCallApp() {
               <p>We couldn&apos;t load your family.</p>
               <button
                 type="button"
-                onClick={hydrateFromBackend}
+                onClick={() => hydrateFromBackend()}
                 className="rounded-xl bg-[#C2522D] px-4 py-2 font-semibold text-white"
               >
                 Try again
               </button>
             </div>
-          ) : loading ? (
+          ) : locked === "link" ? null : loading || !session ? (
             <div className="flex h-48 flex-col items-center justify-center gap-2 text-xs text-[#6E5B4B]">
               <Loader2 className="h-5 w-5 animate-spin text-[#C2522D]" />
               Loading family circle...
             </div>
           ) : (
-            <>
-              {tab === "today" && (
+            // A new person starts with fresh tabs, so nothing half typed by the last one is left behind
+            <React.Fragment key={session.memberId}>
+              {shownTab === "today" && (
                 <TodayTab
+                  session={session}
                   members={members}
                   nudges={nudges}
                   notes={notes}
@@ -591,28 +685,30 @@ export function KaapiCallApp() {
                   displayLang={displayLang}
                   seniorMode={seniorMode}
                   onOpenDrop={() => setDropOpen(true)}
-                  onJumpToRadio={() => setTab("radio")}
+                  onJumpToRadio={canRadio ? () => setTab("radio") : undefined}
                   onToggleCalled={handleToggleCalled}
                   onDeleteNote={handleDeleteNote}
                   onRetryNote={handleRetryNote}
-                  onRemindersChanged={(updated, msg) => {
+                  onNotSent={keepUnsent}
+                  onRemindersChanged={mine((updated, msg) => {
                     setReminders(updated);
                     hydrateFromBackend();
                     showToast(msg);
-                  }}
-                  onRecapSaved={(payload) => {
+                  })}
+                  onRecapSaved={mine((payload) => {
                     setMembers(payload.members);
                     setNudges(payload.nudges);
                     setReminders(payload.reminders);
                     setStats(payload.stats);
                     showToast(payload.msg);
-                  }}
-                  onError={(msg) => showToast(msg)}
+                  })}
+                  onError={say}
                 />
               )}
 
-              {tab === "group" && (
+              {shownTab === "group" && (
                 <GroupChatTab
+                  session={session}
                   members={members}
                   notes={notes}
                   displayLang={displayLang}
@@ -620,21 +716,23 @@ export function KaapiCallApp() {
                   unsent={unsent}
                   onNotSent={keepUnsent}
                   onSentAgain={(recording) => setUnsent((list) => list.filter((r) => r !== recording))}
-                  onMessageCreated={(updatedNotes, updatedNudges, msg) => {
+                  onMessageCreated={mine((updatedNotes, updatedNudges, msg) => {
                     setNotes(updatedNotes);
                     if (updatedNudges.length) setNudges(updatedNudges);
                     hydrateFromBackend();
                     showToast(msg);
-                  }}
+                  })}
                   onDeleteNote={handleDeleteNote}
                   onRetryNote={handleRetryNote}
-                  onJumpToRadio={() => setTab("radio")}
+                  onOpenDrop={() => setDropOpen(true)}
+                  onJumpToRadio={canRadio ? () => setTab("radio") : undefined}
                 />
               )}
 
-              {tab === "radio" && (
+              {shownTab === "radio" && episodes.length > 0 && (
                 <RadioTab
-                  episode={episode}
+                  session={session}
+                  episode={chooseEpisode(episodes, pickedEpisodeId)}
                   episodes={episodes}
                   members={members}
                   notes={notes}
@@ -643,37 +741,39 @@ export function KaapiCallApp() {
                   appMode={appMode}
                   onChangeLang={setDisplayLang}
                   onSelectEpisode={(ep) => setPickedEpisodeId(ep.id)}
-                  onEpisodeGenerated={(ep, archive) => {
+                  onEpisodeGenerated={mine((ep, archive) => {
                     setPickedEpisodeId(ep.id);
                     setEpisodes(archive);
                     hydrateFromBackend();
                     showToast("Fresh Sunday edition saved to archive!");
-                  }}
+                  })}
                   onNotSent={keepUnsent}
-                  onQuickReplySaved={(msg) => {
+                  onQuickReplySaved={mine((msg) => {
                     hydrateFromBackend();
                     showToast(msg);
-                  }}
+                  })}
                 />
               )}
 
-              {tab === "memories" && (
+              {shownTab === "memories" && (
                 <MemoriesTab
+                  meId={meId}
+                  canChange={canUse(session, "memories", "change")}
                   memories={memories}
                   members={members}
                   displayLang={displayLang}
                   seniorMode={seniorMode}
                   appMode={appMode}
-                  onMemoriesUpdated={(updated, msg) => {
+                  onMemoriesUpdated={mine((updated, msg) => {
                     setMemories(updated);
                     hydrateFromBackend();
                     showToast(msg);
-                  }}
+                  })}
                   onDeleteMemory={handleDeleteMemory}
-                  onError={(msg) => showToast(msg)}
+                  onError={say}
                 />
               )}
-            </>
+            </React.Fragment>
           )}
         </div>
 
@@ -685,12 +785,12 @@ export function KaapiCallApp() {
         )}
 
         {/* Bottom Mobile Navigation (Group first!) */}
-        <nav className="sticky bottom-0 z-20 grid grid-cols-4 border-t border-[#E8DCCA] bg-[#FFFBF4]/95 px-1.5 pb-2 pt-2 backdrop-blur-md">
+        <nav className="sticky bottom-0 z-20 grid auto-cols-fr grid-flow-col border-t border-[#E8DCCA] bg-[#FFFBF4]/95 px-1.5 pb-2 pt-2 backdrop-blur-md">
           <button
             type="button"
             onClick={() => setTab("group")}
             className={`relative flex flex-col items-center gap-1 rounded-2xl py-1.5 transition ${
-              tab === "group" ? "text-[#C2522D]" : "text-[#8E7A68]"
+              shownTab === "group" ? "text-[#C2522D]" : "text-[#8E7A68]"
             }`}
           >
             <MessageCircleHeart className="h-5 w-5" />
@@ -706,7 +806,7 @@ export function KaapiCallApp() {
             type="button"
             onClick={() => setTab("today")}
             className={`relative flex flex-col items-center gap-1 rounded-2xl py-1.5 transition ${
-              tab === "today" ? "text-[#C2522D]" : "text-[#8E7A68]"
+              shownTab === "today" ? "text-[#C2522D]" : "text-[#8E7A68]"
             }`}
           >
             <PhoneCall className="h-5 w-5" />
@@ -729,27 +829,31 @@ export function KaapiCallApp() {
             })()}
           </button>
 
-          <button
-            type="button"
-            onClick={() => setTab("radio")}
-            className={`flex flex-col items-center gap-1 rounded-2xl py-1.5 transition ${
-              tab === "radio" ? "text-[#C2522D]" : "text-[#8E7A68]"
-            }`}
-          >
-            <Radio className="h-5 w-5" />
-            <span className="text-[10px] font-bold">Radio</span>
-          </button>
+          {canRadio && (
+            <button
+              type="button"
+              onClick={() => setTab("radio")}
+              className={`flex flex-col items-center gap-1 rounded-2xl py-1.5 transition ${
+                shownTab === "radio" ? "text-[#C2522D]" : "text-[#8E7A68]"
+              }`}
+            >
+              <Radio className="h-5 w-5" />
+              <span className="text-[10px] font-bold">Radio</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => setTab("memories")}
-            className={`flex flex-col items-center gap-1 rounded-2xl py-1.5 transition ${
-              tab === "memories" ? "text-[#C2522D]" : "text-[#8E7A68]"
-            }`}
-          >
-            <Images className="h-5 w-5" />
-            <span className="text-[10px] font-bold">Memories</span>
-          </button>
+          {canMemories && (
+            <button
+              type="button"
+              onClick={() => setTab("memories")}
+              className={`flex flex-col items-center gap-1 rounded-2xl py-1.5 transition ${
+                shownTab === "memories" ? "text-[#C2522D]" : "text-[#8E7A68]"
+              }`}
+            >
+              <Images className="h-5 w-5" />
+              <span className="text-[10px] font-bold">Memories</span>
+            </button>
+          )}
         </nav>
       </main>
 
@@ -760,11 +864,17 @@ export function KaapiCallApp() {
           className="fixed inset-x-4 top-4 z-[60] mx-auto flex max-w-[400px] items-center justify-between gap-3 rounded-2xl bg-[#231A14] px-4 py-3 text-sm text-[#FAF5EC] shadow-lg"
         >
           <span>
-            Enter the site password again.
+            {locked === "link"
+              ? "This phone can't show your family any more. Open your private link again."
+              : "Enter the site password again."}
             {unsent.length > 0 && " Your recording is kept here. Come back to this tab to send it."}
           </span>
           <a
-            href={`/unlock?next=${encodeURIComponent(window.location.pathname + window.location.search)}`}
+            href={
+              locked === "link"
+                ? "/start"
+                : `/unlock?next=${encodeURIComponent(window.location.pathname + window.location.search)}`
+            }
             target="_blank"
             rel="noopener"
             className="shrink-0 rounded-xl bg-[#C2522D] px-3 py-2 font-semibold text-white"
@@ -774,29 +884,37 @@ export function KaapiCallApp() {
         </div>
       )}
 
-      {/* Modals / Sheets */}
-      <VoiceDropSheet
-        open={dropOpen}
-        onClose={() => setDropOpen(false)}
-        members={members}
-        appMode={appMode}
-        onCreated={handleVoiceNoteCreated}
-      />
-      <FamilySheet
-        open={familyOpen}
-        onClose={() => setFamilyOpen(false)}
-        family={family}
-        members={members}
-        onFamilyRenamed={(f) => {
-          setFamily(f);
-          showToast(`Renamed circle to "${f.name}"`);
-        }}
-        onMembersChanged={(updated, msg) => {
-          setMembers(updated);
-          hydrateFromBackend();
-          showToast(msg);
-        }}
-      />
+      {/* Modals / Sheets. New ones for each person, like the tabs. One key around both, because two
+          neighbours with the same key would leave the last person's sheet on screen. */}
+      {session && (
+        <React.Fragment key={session.memberId}>
+          <VoiceDropSheet
+            session={session}
+            open={dropOpen}
+            onClose={mine(() => setDropOpen(false))}
+            members={members}
+            appMode={appMode}
+            onCreated={mine(handleVoiceNoteCreated)}
+            onNotSent={keepUnsent}
+          />
+          <FamilySheet
+            session={session}
+            open={familyOpen}
+            onClose={() => setFamilyOpen(false)}
+            family={family}
+            members={members}
+            onFamilyRenamed={mine((f) => {
+              setFamily(f);
+              showToast(`Renamed circle to "${f.name}"`);
+            })}
+            onMembersChanged={mine((updated, msg) => {
+              setMembers(updated);
+              hydrateFromBackend();
+              showToast(msg);
+            })}
+          />
+        </React.Fragment>
+      )}
     </div>
   );
 }

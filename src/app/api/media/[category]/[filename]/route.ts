@@ -1,28 +1,28 @@
 import fs from "node:fs";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
+import { mediaBelongsTo } from "@/lib/db";
 import { resolveSafeMediaPath } from "@/lib/storage";
+import { privateRoute } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(
-  req: NextRequest,
-  context: { params: Promise<{ category: string; filename: string }> }
-) {
-  const { category, filename } = await context.params;
+export const GET = privateRoute({}, async ({ req, session, params: { category, filename } }) => {
   const resolved = resolveSafeMediaPath(category, filename);
-  if (!resolved) {
+  if (!resolved || !mediaBelongsTo(session.familyId, `/api/media/${category}/${filename}`)) {
     return NextResponse.json({ error: "Media not found" }, { status: 404 });
   }
 
   const stat = fs.statSync(resolved.absPath);
   const total = stat.size;
-  const range = req.headers.get("range");
+  // "bytes=0-99", "bytes=100-" or "bytes=-100". Anything else gets the whole file.
+  const range = /^bytes=(?=.*\d)(\d*)-(\d*)$/.exec(req.headers.get("range") ?? "");
 
   // Support HTTP 206 byte ranges for smooth audio scrubbing on Safari/iOS/Chrome
   if (range) {
-    const match = /bytes=(\d*)-(\d*)/.exec(range);
-    const start = match && match[1] ? Number(match[1]) : 0;
-    const end = match && match[2] ? Math.min(total - 1, Number(match[2])) : total - 1;
+    const [, first, last] = range;
+    // With no first number, the last one counts back from the end
+    const start = first ? Number(first) : Math.max(0, total - Number(last));
+    const end = first && last ? Math.min(total - 1, Number(last)) : total - 1;
     if (start >= total || start > end) {
       return new NextResponse(null, {
         status: 416,
@@ -37,7 +37,6 @@ export async function GET(
         "Content-Length": String(chunk.byteLength),
         "Content-Range": `bytes ${start}-${end}/${total}`,
         "Accept-Ranges": "bytes",
-        "Cache-Control": "private, no-store",
       },
     });
   }
@@ -49,7 +48,6 @@ export async function GET(
       "Content-Type": resolved.contentType,
       "Content-Length": String(total),
       "Accept-Ranges": "bytes",
-      "Cache-Control": "private, no-store",
     },
   });
-}
+});

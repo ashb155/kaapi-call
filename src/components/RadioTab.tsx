@@ -15,7 +15,9 @@ import {
 } from "lucide-react";
 import { LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
 import { playRadioChime, speakFallback } from "@/lib/audio";
-import type { UnsentRecording } from "./GroupChatTab";
+import { canUse } from "@/lib/features";
+import { fetchAs, type UnsentRecording } from "@/lib/drafts";
+import type { Session } from "@/lib/session";
 import type {
   FamilyMember,
   SupportedLang,
@@ -24,6 +26,7 @@ import type {
 } from "@/lib/types";
 
 interface RadioTabProps {
+  session: Session;
   episode: WeeklyEpisode;
   episodes: WeeklyEpisode[];
   members: FamilyMember[];
@@ -48,6 +51,7 @@ function formatSec(sec: number): string {
 }
 
 export function RadioTab({
+  session,
   episode,
   episodes,
   members: _members,
@@ -90,6 +94,7 @@ export function RadioTab({
     return () => {
       // Leaving mid-recording: stopping turns the microphone off and sends what was said
       leftTabRef.current = true;
+      playingRef.current = false;
       if (replyRecorderRef.current?.state === "recording") replyRecorderRef.current.stop();
       stopAllAudio();
       if (audioCtxRef.current) {
@@ -212,6 +217,7 @@ export function RadioTab({
   }
 
   function playSegmentAt(idx: number, ep: WeeklyEpisode = episode) {
+    if (leftTabRef.current) return;
     stopAllAudio();
     if (idx >= ep.segments.length) {
       setPlaying(false);
@@ -243,7 +249,7 @@ export function RadioTab({
       playHtmlAudioWithVisualizer(`data:audio/wav;base64,${seg.audioBase64}`, advance);
     } else if (appMode === "live") {
       const segMember = seg.memberId ? _members.find((m) => m.id === seg.memberId) : undefined;
-      fetch("/api/tts", {
+      fetchAs(session.memberId, "/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -313,7 +319,7 @@ export function RadioTab({
     setGenerating(true);
     setError(null);
     try {
-      const res = await fetch("/api/episode", {
+      const res = await fetchAs(session.memberId, "/api/episode", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -375,7 +381,8 @@ export function RadioTab({
           filename: "elder-reply.webm",
           sourceLabel: "mic",
           durationSec,
-          memberId: _members[0]?.id || "ajji",
+          memberId: _members[0].id,
+          meId: session.memberId,
         };
         setReplySaving(true);
         try {
@@ -385,7 +392,7 @@ export function RadioTab({
           fd.append("durationSec", String(durationSec));
           fd.append("language", displayLang);
           fd.append("sourceLabel", "mic");
-          const res = await fetch("/api/voice-note", { method: "POST", body: fd });
+          const res = await fetchAs(recording.meId, "/api/voice-note", { method: "POST", body: fd });
           if (!res.ok) throw new Error(`Voice note answered ${res.status}`);
           onQuickReplySaved("Voice reply sent to Call Radar & next Sunday's show!");
         } catch {
@@ -561,29 +568,31 @@ export function RadioTab({
           </select>
         </div>
 
-        <button
-          type="button"
-          onClick={() => handleGenerateFresh(displayLang)}
-          disabled={generating}
-          className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#C2522D]/35 bg-[#C2522D]/10 px-4 py-2.5 text-xs font-semibold text-[#9F3E1E] transition hover:bg-[#C2522D]/16 disabled:opacity-60"
-        >
-          {generating ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Weaving fresh {LANGUAGES[displayLang].nativeLabel} cut...
-            </>
-          ) : (
-            <>
-              {appMode === "live" ? (
-                <Sparkles className="h-4 w-4" />
-              ) : (
-                <RefreshCw className="h-4 w-4" />
-              )}
-              Preview This Week&apos;s Sunday Cut ({notes.length} clips ·{" "}
-              {LANGUAGES[displayLang].shortLabel})
-            </>
-          )}
-        </button>
+        {canUse(session, "radio", "change") && (
+          <button
+            type="button"
+            onClick={() => handleGenerateFresh(displayLang)}
+            disabled={generating}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#C2522D]/35 bg-[#C2522D]/10 px-4 py-2.5 text-xs font-semibold text-[#9F3E1E] transition hover:bg-[#C2522D]/16 disabled:opacity-60"
+          >
+            {generating ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Weaving fresh {LANGUAGES[displayLang].nativeLabel} cut...
+              </>
+            ) : (
+              <>
+                {appMode === "live" ? (
+                  <Sparkles className="h-4 w-4" />
+                ) : (
+                  <RefreshCw className="h-4 w-4" />
+                )}
+                Preview This Week&apos;s Sunday Cut ({notes.length} clips ·{" "}
+                {LANGUAGES[displayLang].shortLabel})
+              </>
+            )}
+          </button>
+        )}
 
         {/* Share with Ajji + One-tap Reply */}
         <div className="mt-2.5 grid grid-cols-2 gap-2">

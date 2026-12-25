@@ -1,14 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { deleteMember, getFullState, updateMember } from "@/lib/db";
+import { privateRoute } from "@/lib/session";
 import type { SupportedLang } from "@/lib/types";
 
-export async function PATCH(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
+export const PATCH = privateRoute({ body: "json" }, async ({ session, params: { id }, body: sent }) => {
   try {
-    const { id } = await context.params;
-    const body = (await req.json()) as {
+    const body = sent as {
       name?: string;
       relation?: string;
       city?: string;
@@ -17,13 +14,26 @@ export async function PATCH(
       targetEveryDays?: number;
       voiceGender?: "female" | "male";
       bio?: string;
+      role?: "caller" | "elder";
     };
 
-    const updated = updateMember(id, body);
+    if (body.role !== undefined) {
+      if (session.kind === "sample") {
+        return NextResponse.json({ error: "The sample family has no private links." }, { status: 403 });
+      }
+      if (body.role !== "caller" && body.role !== "elder") {
+        return NextResponse.json({ error: "Choose what this person can do." }, { status: 400 });
+      }
+      if (id === session.memberId && body.role !== "caller") {
+        return NextResponse.json({ error: "You can't change what your own link does." }, { status: 400 });
+      }
+    }
+
+    const updated = updateMember(session.familyId, id, body);
     if (!updated) {
       return NextResponse.json({ error: "Family member not found" }, { status: 404 });
     }
-    const state = getFullState();
+    const state = getFullState(session.familyId, session.memberId);
     return NextResponse.json({
       member: updated,
       members: state.members,
@@ -34,27 +44,20 @@ export async function PATCH(
     const message = err instanceof Error ? err.message : "Could not update member";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});
 
-export async function DELETE(
-  _req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
+export const DELETE = privateRoute({}, async ({ session, params: { id } }) => {
   try {
-    const { id } = await context.params;
-    const stateBefore = getFullState();
-    if (stateBefore.members.length <= 1) {
-      return NextResponse.json(
-        { error: "Keep at least one family member in your circle." },
-        { status: 400 }
-      );
+    // So a family always has someone left who can open it
+    if (id === session.memberId) {
+      return NextResponse.json({ error: "You can't remove yourself." }, { status: 400 });
     }
 
-    const ok = deleteMember(id);
+    const ok = deleteMember(session.familyId, id);
     if (!ok) {
       return NextResponse.json({ error: "Family member not found" }, { status: 404 });
     }
-    const state = getFullState();
+    const state = getFullState(session.familyId, session.memberId);
     return NextResponse.json({
       deleted: true,
       members: state.members,
@@ -65,4 +68,4 @@ export async function DELETE(
     const message = err instanceof Error ? err.message : "Could not delete member";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});

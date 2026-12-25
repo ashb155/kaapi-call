@@ -1,21 +1,18 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { deleteMemory, getFullState } from "@/lib/db";
 import { deleteMediaByUrl } from "@/lib/storage";
+import { privateRoute } from "@/lib/session";
 
-export async function DELETE(
-  _req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
+export const DELETE = privateRoute({ feature: ["memories", "change"] }, async ({ session, params: { id } }) => {
   try {
-    const { id } = await context.params;
-    const result = deleteMemory(id);
+    const result = deleteMemory(session.familyId, id);
     if (!result.deleted) {
       return NextResponse.json({ error: "Memory not found" }, { status: 404 });
     }
     if (result.imageUrl) deleteMediaByUrl(result.imageUrl);
     if (result.storyAudioUrl) deleteMediaByUrl(result.storyAudioUrl);
 
-    const state = getFullState();
+    const state = getFullState(session.familyId, session.memberId);
     return NextResponse.json({
       deleted: true,
       memories: state.memories,
@@ -25,4 +22,4 @@ export async function DELETE(
     const message = err instanceof Error ? err.message : "Could not delete memory";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});

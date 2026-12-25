@@ -1,20 +1,26 @@
-import { NextRequest, NextResponse } from "next/server";
-import { deleteVoiceNote, getFullState } from "@/lib/db";
+import { NextResponse } from "next/server";
+import { deleteVoiceNote, getFullState, getVoiceNote } from "@/lib/db";
 import { deleteMediaByUrl } from "@/lib/storage";
+import { privateRoute } from "@/lib/session";
 
-export async function DELETE(
-  _req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
+/** Was it saved, and has it been read? An elder can ask only about their own notes. */
+export const GET = privateRoute({ who: "anyone" }, async ({ session, params: { id } }) => {
+  const note = getVoiceNote(session.familyId, id);
+  if (!note || (session.role === "elder" && note.memberId !== session.memberId)) {
+    return NextResponse.json({ error: "Voice note not found" }, { status: 404 });
+  }
+  return NextResponse.json({ note: { id: note.id, status: note.status } });
+});
+
+export const DELETE = privateRoute({}, async ({ session, params: { id } }) => {
   try {
-    const { id } = await context.params;
-    const result = deleteVoiceNote(id);
+    const result = deleteVoiceNote(session.familyId, id);
     if (!result.deleted) {
       return NextResponse.json({ error: "Voice note not found" }, { status: 404 });
     }
     if (result.audioUrl) deleteMediaByUrl(result.audioUrl);
 
-    const state = getFullState();
+    const state = getFullState(session.familyId, session.memberId);
     return NextResponse.json({
       deleted: true,
       notes: state.notes,
@@ -25,4 +31,4 @@ export async function DELETE(
     const message = err instanceof Error ? err.message : "Could not delete voice note";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});
