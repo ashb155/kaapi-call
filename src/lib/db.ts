@@ -6,6 +6,7 @@ import type {
   BackendStats,
   CallLogEntry,
   CallNudge,
+  CallReminder,
   EpisodeSegment,
   FamilyMember,
   FamilyProfile,
@@ -145,7 +146,27 @@ function initSchema(db: DatabaseSync): void {
       audio_url TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS call_reminders (
+      id TEXT PRIMARY KEY,
+      family_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      due_at TEXT NOT NULL,
+      recurrence TEXT NOT NULL,
+      status TEXT NOT NULL,
+      source TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE
+    );
   `);
+
+  // Safe migration for existing SQLite DBs created before target_every_days existed
+  try {
+    db.exec("ALTER TABLE members ADD COLUMN target_every_days INTEGER NOT NULL DEFAULT 4;");
+  } catch {
+    // Column already exists
+  }
 }
 
 function getCurrentWeekKey(date = new Date()): string {
@@ -281,6 +302,72 @@ function seedIfEmpty(db: DatabaseSync): void {
       mem.sourceMode
     );
   }
+
+  seedDefaultReminders(db);
+}
+
+function seedDefaultReminders(db: DatabaseSync): void {
+  const existing = db
+    .prepare("SELECT COUNT(*) as cnt FROM call_reminders WHERE family_id = ?")
+    .get(DEFAULT_FAMILY_ID) as { cnt: number };
+  if (Number(existing?.cnt || 0) > 0) return;
+
+  const now = new Date();
+  const todayEvening = new Date(now);
+  todayEvening.setHours(18, 30, 0, 0);
+  if (todayEvening.getTime() < now.getTime()) {
+    todayEvening.setDate(todayEvening.getDate() + 1);
+  }
+
+  const todayNight = new Date(now);
+  todayNight.setHours(21, 15, 0, 0);
+  if (todayNight.getTime() < now.getTime()) {
+    todayNight.setDate(todayNight.getDate() + 1);
+  }
+
+  const sundayMorning = new Date(now);
+  const daysToSun = (7 - sundayMorning.getDay()) % 7 || 7;
+  sundayMorning.setDate(sundayMorning.getDate() + daysToSun);
+  sundayMorning.setHours(10, 0, 0, 0);
+
+  const insertRem = db.prepare(`
+    INSERT INTO call_reminders (id, family_id, member_id, title, due_at, recurrence, status, source, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const createdAt = now.toISOString();
+  insertRem.run(
+    "rem-ajji-evening",
+    DEFAULT_FAMILY_ID,
+    "ajji",
+    "Ask Ajji how her knee feels after the rain",
+    todayEvening.toISOString(),
+    "once",
+    "pending",
+    "auto",
+    createdAt
+  );
+  insertRem.run(
+    "rem-diya-night",
+    DEFAULT_FAMILY_ID,
+    "diya",
+    "2-min hype call for Diya's Monday jury",
+    todayNight.toISOString(),
+    "once",
+    "pending",
+    "auto",
+    createdAt
+  );
+  insertRem.run(
+    "rem-sunday-ritual",
+    DEFAULT_FAMILY_ID,
+    "amma",
+    "Weekly Kaapi & Call — listen to Sunday Radio together",
+    sundayMorning.toISOString(),
+    "weekly",
+    "pending",
+    "auto",
+    createdAt
+  );
 }
 
 export function getFullState(): {
@@ -288,6 +375,7 @@ export function getFullState(): {
   members: FamilyMember[];
   notes: VoiceNote[];
   nudges: CallNudge[];
+  reminders: CallReminder[];
   callLogs: CallLogEntry[];
   episode: WeeklyEpisode;
   episodes: WeeklyEpisode[];
@@ -295,6 +383,7 @@ export function getFullState(): {
   stats: BackendStats;
 } {
   const db = getDb();
+  seedDefaultReminders(db);
 
   const famRow = db
     .prepare("SELECT * FROM families WHERE id = ?")
@@ -308,18 +397,19 @@ export function getFullState(): {
 
   const memberRows = db
     .prepare("SELECT * FROM members WHERE family_id = ? ORDER BY rowid ASC")
-    .all(DEFAULT_FAMILY_ID) as Array<Record<string, string>>;
+    .all(DEFAULT_FAMILY_ID) as Array<Record<string, unknown>>;
   const members: FamilyMember[] = memberRows.map((r) => ({
-    id: r.id,
-    name: r.name,
-    relation: r.relation,
-    city: r.city,
-    phone: r.phone,
-    preferredLang: r.preferred_lang as SupportedLang,
-    avatarInitials: r.avatar_initials,
-    accentColor: r.accent_color,
-    bio: r.bio,
-    lastCalledDaysAgo: daysSinceIso(r.last_called_at),
+    id: String(r.id),
+    name: String(r.name),
+    relation: String(r.relation),
+    city: String(r.city),
+    phone: String(r.phone),
+    preferredLang: String(r.preferred_lang) as SupportedLang,
+    avatarInitials: String(r.avatar_initials),
+    accentColor: String(r.accent_color),
+    bio: String(r.bio),
+    lastCalledDaysAgo: daysSinceIso(String(r.last_called_at)),
+    targetEveryDays: Number(r.target_every_days || 4),
   }));
 
   const noteRows = db
@@ -419,15 +509,45 @@ export function getFullState(): {
     note: r.note ? String(r.note) : undefined,
   }));
 
+  const remRows = db
+    .prepare(
+      `SELECT * FROM call_reminders WHERE family_id = ?
+       ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'snoozed' THEN 1 ELSE 2 END, due_at ASC LIMIT 40`
+    )
+    .all(DEFAULT_FAMILY_ID) as Array<Record<string, unknown>>;
+  const reminders: CallReminder[] = remRows.map((r) => ({
+    id: String(r.id),
+    memberId: String(r.member_id),
+    title: String(r.title),
+    dueAt: String(r.due_at),
+    recurrence: String(r.recurrence) as CallReminder["recurrence"],
+    status: String(r.status) as CallReminder["status"],
+    source: String(r.source) as CallReminder["source"],
+    createdAt: String(r.created_at),
+  }));
+
   const sevenDaysAgo = new Date(Date.now() - 7 * 86400000).toISOString();
   const callsWeekRow = db
     .prepare("SELECT COUNT(*) as cnt FROM call_logs WHERE family_id = ? AND called_at >= ?")
     .get(DEFAULT_FAMILY_ID, sevenDaysAgo) as { cnt: number };
+  const reachedRow = db
+    .prepare(
+      "SELECT COUNT(DISTINCT member_id) as cnt FROM call_logs WHERE family_id = ? AND called_at >= ?"
+    )
+    .get(DEFAULT_FAMILY_ID, sevenDaysAgo) as { cnt: number };
   const ttsRow = db.prepare("SELECT COUNT(*) as cnt FROM tts_cache").get() as { cnt: number };
+  const endOfToday = new Date();
+  endOfToday.setHours(23, 59, 59, 999);
+  const pendingRemindersToday = reminders.filter(
+    (r) => r.status === "pending" && new Date(r.dueAt).getTime() <= endOfToday.getTime()
+  ).length;
 
   const stats: BackendStats = {
     totalNotes: notes.length,
     callsThisWeek: Number(callsWeekRow?.cnt || 0),
+    membersReachedThisWeek: Number(reachedRow?.cnt || 0),
+    totalMembers: members.length,
+    pendingRemindersToday,
     memoriesTotal: memories.length,
     memoriesWithStories: memories.filter((m) => Boolean(m.storyTranscript)).length,
     cachedTtsClips: Number(ttsRow?.cnt || 0),
@@ -439,6 +559,7 @@ export function getFullState(): {
     members,
     notes,
     nudges,
+    reminders,
     callLogs,
     episode: episodes[0] || SEED_EPISODE,
     episodes,
@@ -848,4 +969,149 @@ export function setCachedTtsUrl(
     INSERT OR REPLACE INTO tts_cache (hash, language, text_preview, audio_url, created_at)
     VALUES (?, ?, ?, ?, ?)
   `).run(hash, language, text.slice(0, 80), audioUrl, new Date().toISOString());
+}
+
+export function createReminder(input: {
+  memberId: string;
+  title: string;
+  dueAt: string;
+  recurrence?: CallReminder["recurrence"];
+  source?: CallReminder["source"];
+}): CallReminder {
+  const db = getDb();
+  const rem: CallReminder = {
+    id: `rem-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    memberId: input.memberId,
+    title: input.title.trim().slice(0, 140),
+    dueAt: input.dueAt,
+    recurrence: input.recurrence || "once",
+    status: "pending",
+    source: input.source || "manual",
+    createdAt: new Date().toISOString(),
+  };
+
+  db.prepare(`
+    INSERT INTO call_reminders (id, family_id, member_id, title, due_at, recurrence, status, source, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    rem.id,
+    DEFAULT_FAMILY_ID,
+    rem.memberId,
+    rem.title,
+    rem.dueAt,
+    rem.recurrence,
+    rem.status,
+    rem.source,
+    rem.createdAt
+  );
+  return rem;
+}
+
+export function updateReminder(
+  id: string,
+  patch: { status?: CallReminder["status"]; dueAt?: string }
+): CallReminder | null {
+  const db = getDb();
+  const existing = db
+    .prepare("SELECT * FROM call_reminders WHERE family_id = ? AND id = ?")
+    .get(DEFAULT_FAMILY_ID, id) as Record<string, unknown> | undefined;
+  if (!existing) return null;
+
+  const status = patch.status || (String(existing.status) as CallReminder["status"]);
+  let dueAt = patch.dueAt || String(existing.due_at);
+
+  // If a recurring reminder is marked done, roll it forward automatically
+  const recurrence = String(existing.recurrence) as CallReminder["recurrence"];
+  let finalStatus = status;
+  if (status === "done" && recurrence !== "once") {
+    const next = new Date(dueAt);
+    if (recurrence === "daily") next.setDate(next.getDate() + 1);
+    if (recurrence === "weekly") next.setDate(next.getDate() + 7);
+    dueAt = next.toISOString();
+    finalStatus = "pending";
+  }
+
+  db.prepare("UPDATE call_reminders SET status = ?, due_at = ? WHERE family_id = ? AND id = ?").run(
+    finalStatus,
+    dueAt,
+    DEFAULT_FAMILY_ID,
+    id
+  );
+
+  return {
+    id: String(existing.id),
+    memberId: String(existing.member_id),
+    title: String(existing.title),
+    dueAt,
+    recurrence,
+    status: finalStatus,
+    source: String(existing.source) as CallReminder["source"],
+    createdAt: String(existing.created_at),
+  };
+}
+
+export function deleteReminder(id: string): boolean {
+  const db = getDb();
+  const res = db
+    .prepare("DELETE FROM call_reminders WHERE family_id = ? AND id = ?")
+    .run(DEFAULT_FAMILY_ID, id);
+  return Number(res.changes) > 0;
+}
+
+export function attachRecapFollowup(input: {
+  memberId: string;
+  recapText: string;
+  nextHeadline: string;
+  nextStarterEn: string;
+  nextStarterHi: string;
+  nextStarterKn: string;
+  followUpDays: number;
+  reminderTitle: string;
+}): void {
+  const db = getDb();
+  const now = new Date();
+
+  // Log call note
+  db.prepare(
+    "INSERT INTO call_logs (id, family_id, member_id, nudge_id, called_at, note) VALUES (?, ?, ?, ?, ?, ?)"
+  ).run(`call-${Date.now()}`, DEFAULT_FAMILY_ID, input.memberId, null, now.toISOString(), input.recapText);
+
+  db.prepare("UPDATE members SET last_called_at = ? WHERE family_id = ? AND id = ?").run(
+    now.toISOString(),
+    DEFAULT_FAMILY_ID,
+    input.memberId
+  );
+
+  // Update the member's Call Radar nudge starters so next call feels deeply personal
+  const starters = {
+    "en-IN": [input.nextStarterEn],
+    "hi-IN": [input.nextStarterHi],
+    "kn-IN": [input.nextStarterKn],
+  };
+
+  db.prepare(
+    `UPDATE call_nudges
+     SET headline = ?, reason = ?, starters_json = ?, called_at = ?
+     WHERE family_id = ? AND member_id = ?`
+  ).run(
+    input.nextHeadline,
+    `From your last call recap: ${input.recapText.slice(0, 120)}`,
+    JSON.stringify(starters),
+    now.toISOString(),
+    DEFAULT_FAMILY_ID,
+    input.memberId
+  );
+
+  // Schedule the follow-up daily/weekly reminder automatically
+  const due = new Date(now);
+  due.setDate(due.getDate() + Math.max(1, Math.min(14, input.followUpDays || 3)));
+  due.setHours(18, 30, 0, 0);
+
+  createReminder({
+    memberId: input.memberId,
+    title: input.reminderTitle,
+    dueAt: due.toISOString(),
+    recurrence: "once",
+    source: "recap",
+  });
 }

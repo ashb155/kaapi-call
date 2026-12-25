@@ -3,12 +3,15 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Loader2,
+  Mic,
   Pause,
   Play,
   Radio,
   RefreshCw,
+  Share2,
   SkipForward,
   Sparkles,
+  Square,
 } from "lucide-react";
 import { LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
 import { playAudioUrl, playBase64Audio, playRadioChime, speakFallback } from "@/lib/audio";
@@ -30,6 +33,7 @@ interface RadioTabProps {
   onChangeLang: (lang: SupportedLang) => void;
   onSelectEpisode: (ep: WeeklyEpisode) => void;
   onEpisodeGenerated: (ep: WeeklyEpisode, archive: WeeklyEpisode[]) => void;
+  onQuickReplySaved: (msg: string) => void;
 }
 
 export function RadioTab({
@@ -43,11 +47,16 @@ export function RadioTab({
   onChangeLang,
   onSelectEpisode,
   onEpisodeGenerated,
+  onQuickReplySaved,
 }: RadioTabProps) {
   const [playing, setPlaying] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [replyRecording, setReplyRecording] = useState(false);
+  const [replySaving, setReplySaving] = useState(false);
+  const replyRecorderRef = useRef<MediaRecorder | null>(null);
+  const replyChunksRef = useRef<Blob[]>([]);
 
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const stopSpeakRef = useRef<(() => void) | null>(null);
@@ -185,6 +194,57 @@ export function RadioTab({
       setError(err instanceof Error ? err.message : "Generation failed");
     } finally {
       setGenerating(false);
+    }
+  }
+
+  const handleShareWithFamily = () => {
+    if (typeof window === "undefined") return;
+    const url = `${window.location.origin}/?tab=radio&lang=${displayLang}&senior=1`;
+    const msg =
+      displayLang === "kn-IN"
+        ? `ನಮ್ಮ ಈ ವಾರದ ಕಾಫಿ & ಕಾಲ್ ಭಾನುವಾರದ ರೇಡಿಯೋ ಕೇಳಿ (ಅಪ್ಲಿಕೇಶನ್ ಇನ್‌ಸ್ಟಾಲ್ ಬೇಡ): ${url}`
+        : displayLang === "hi-IN"
+          ? `हमारा इस हफ़्ते का कापी एंड कॉल रविवार रेडियो सुनिए (कोई ऐप इंस्टॉल नहीं): ${url}`
+          : `Listen to this week's Kaapi & Call Sunday Radio (no app install needed!): ${url}`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
+  };
+
+  async function toggleElderReply() {
+    if (replyRecording) {
+      replyRecorderRef.current?.stop();
+      setReplyRecording(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      replyChunksRef.current = [];
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) replyChunksRef.current.push(ev.data);
+      };
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(replyChunksRef.current, { type: rec.mimeType || "audio/webm" });
+        setReplySaving(true);
+        try {
+          const fd = new FormData();
+          fd.append("file", blob, "elder-reply.webm");
+          fd.append("memberId", _members[0]?.id || "ajji");
+          fd.append("language", displayLang);
+          fd.append("sourceLabel", "mic");
+          const res = await fetch("/api/voice-note", { method: "POST", body: fd });
+          if (res.ok) {
+            onQuickReplySaved("Voice reply sent to Call Radar & next Sunday's show!");
+          }
+        } finally {
+          setReplySaving(false);
+        }
+      };
+      replyRecorderRef.current = rec;
+      rec.start();
+      setReplyRecording(true);
+    } catch {
+      setError("Mic access blocked — allow microphone to record a quick reply.");
     }
   }
 
@@ -353,11 +413,40 @@ export function RadioTab({
               ) : (
                 <RefreshCw className="h-4 w-4" />
               )}
-              Generate Fresh Sunday Preview ({notes.length} clips ·{" "}
+              Preview This Week&apos;s Sunday Cut ({notes.length} clips ·{" "}
               {LANGUAGES[displayLang].shortLabel})
             </>
           )}
         </button>
+
+        {/* Share with Ajji + One-tap Reply */}
+        <div className="mt-2.5 grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={handleShareWithFamily}
+            className="flex items-center justify-center gap-1.5 rounded-xl bg-[#2F6B55] px-3 py-2.5 text-xs font-semibold text-white hover:bg-[#245543]"
+          >
+            <Share2 className="h-3.5 w-3.5" />
+            Share Link
+          </button>
+          <button
+            type="button"
+            onClick={toggleElderReply}
+            disabled={replySaving}
+            className={`flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-semibold text-white transition ${
+              replyRecording ? "bg-[#9F3E1E]" : "bg-[#C2522D] hover:bg-[#9F3E1E]"
+            }`}
+          >
+            {replySaving ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : replyRecording ? (
+              <Square className="h-3.5 w-3.5 fill-current" />
+            ) : (
+              <Mic className="h-3.5 w-3.5" />
+            )}
+            {replyRecording ? "Stop Reply" : "Reply by Voice"}
+          </button>
+        </div>
 
         {error && (
           <p className="mt-2 rounded-xl bg-[#C2522D]/10 px-3 py-2 text-xs text-[#9F3E1E]">

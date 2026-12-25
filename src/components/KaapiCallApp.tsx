@@ -13,6 +13,7 @@ import { LANGUAGE_LIST } from "@/lib/languages";
 import type {
   BackendStats,
   CallNudge,
+  CallReminder,
   FamilyMember,
   FamilyProfile,
   MemoryItem,
@@ -41,6 +42,7 @@ export function KaapiCallApp() {
   const [members, setMembers] = useState<FamilyMember[]>(SEED_FAMILY);
   const [notes, setNotes] = useState<VoiceNote[]>(SEED_NOTES);
   const [nudges, setNudges] = useState<CallNudge[]>(SEED_NUDGES);
+  const [reminders, setReminders] = useState<CallReminder[]>([]);
   const [episode, setEpisode] = useState<WeeklyEpisode>(SEED_EPISODE);
   const [episodes, setEpisodes] = useState<WeeklyEpisode[]>([SEED_EPISODE]);
   const [memories, setMemories] = useState<MemoryItem[]>(SEED_MEMORIES);
@@ -57,6 +59,7 @@ export function KaapiCallApp() {
       if (Array.isArray(d.members) && d.members.length) setMembers(d.members);
       if (Array.isArray(d.notes)) setNotes(d.notes);
       if (Array.isArray(d.nudges)) setNudges(d.nudges);
+      if (Array.isArray(d.reminders)) setReminders(d.reminders);
       if (d.episode?.segments?.length) setEpisode(d.episode);
       if (Array.isArray(d.episodes) && d.episodes.length) setEpisodes(d.episodes);
       if (Array.isArray(d.memories)) setMemories(d.memories);
@@ -72,6 +75,15 @@ export function KaapiCallApp() {
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
+    // Support Share-with-Ajji deep link: /?tab=radio&lang=kn-IN&senior=1
+    const params = new URLSearchParams(window.location.search);
+    const t = params.get("tab");
+    const l = params.get("lang");
+    const s = params.get("senior");
+    if (t === "today" || t === "radio" || t === "memories") setTab(t);
+    if (l === "en-IN" || l === "hi-IN" || l === "kn-IN") setDisplayLang(l);
+    if (s === "1" || s === "true") setSeniorMode(true);
+
     hydrateFromBackend();
   }, []);
 
@@ -171,16 +183,20 @@ export function KaapiCallApp() {
           {stats ? (
             <div className="grid grid-cols-2 gap-2 pt-1">
               <div className="rounded-xl bg-[#FAF5EC] p-2.5">
-                <p className="font-display text-lg font-bold text-[#231A14]">{stats.totalNotes}</p>
-                <p className="text-[10px] text-[#6E5B4B]">Saved voice notes</p>
+                <p className="font-display text-lg font-bold text-[#2F6B55]">
+                  {stats.membersReachedThisWeek}/{stats.totalMembers}
+                </p>
+                <p className="text-[10px] text-[#6E5B4B]">Reached this week</p>
               </div>
               <div className="rounded-xl bg-[#FAF5EC] p-2.5">
-                <p className="font-display text-lg font-bold text-[#2F6B55]">{stats.callsThisWeek}</p>
-                <p className="text-[10px] text-[#6E5B4B]">Calls logged (7d)</p>
+                <p className="font-display text-lg font-bold text-[#D99429]">
+                  {stats.pendingRemindersToday}
+                </p>
+                <p className="text-[10px] text-[#6E5B4B]">Reminders due today</p>
               </div>
               <div className="rounded-xl bg-[#FAF5EC] p-2.5">
                 <p className="font-display text-lg font-bold text-[#C2522D]">{stats.episodesCount}</p>
-                <p className="text-[10px] text-[#6E5B4B]">Radio editions</p>
+                <p className="text-[10px] text-[#6E5B4B]">Sunday editions</p>
               </div>
               <div className="rounded-xl bg-[#FAF5EC] p-2.5">
                 <p className="font-display text-lg font-bold text-[#8A5A10]">{stats.cachedTtsClips}</p>
@@ -301,12 +317,26 @@ export function KaapiCallApp() {
                   members={members}
                   nudges={nudges}
                   notes={notes}
+                  reminders={reminders}
+                  stats={stats}
                   displayLang={displayLang}
                   seniorMode={seniorMode}
                   onOpenDrop={() => setDropOpen(true)}
                   onJumpToRadio={() => setTab("radio")}
                   onToggleCalled={handleToggleCalled}
                   onDeleteNote={handleDeleteNote}
+                  onRemindersChanged={(updated, msg) => {
+                    setReminders(updated);
+                    hydrateFromBackend();
+                    showToast(msg);
+                  }}
+                  onRecapSaved={(payload) => {
+                    setMembers(payload.members);
+                    setNudges(payload.nudges);
+                    setReminders(payload.reminders);
+                    setStats(payload.stats);
+                    showToast(payload.msg);
+                  }}
                 />
               )}
 
@@ -326,6 +356,10 @@ export function KaapiCallApp() {
                     setEpisodes(archive);
                     hydrateFromBackend();
                     showToast("Fresh Sunday edition saved to archive!");
+                  }}
+                  onQuickReplySaved={(msg) => {
+                    hydrateFromBackend();
+                    showToast(msg);
                   }}
                 />
               )}

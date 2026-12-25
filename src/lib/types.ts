@@ -14,7 +14,19 @@ export interface FamilyMember {
   avatarInitials: string;
   accentColor: string;
   lastCalledDaysAgo: number;
+  targetEveryDays?: number; // e.g., 3 = every 3 days, 7 = weekly
   bio: string;
+}
+
+export interface CallReminder {
+  id: string;
+  memberId: string;
+  title: string;
+  dueAt: string; // ISO string
+  recurrence: "once" | "daily" | "weekly";
+  status: "pending" | "done" | "snoozed";
+  source: "manual" | "recap" | "auto";
+  createdAt: string;
 }
 
 export interface VoiceNote {
@@ -80,6 +92,9 @@ export interface FamilyProfile {
 export interface BackendStats {
   totalNotes: number;
   callsThisWeek: number;
+  membersReachedThisWeek: number;
+  totalMembers: number;
+  pendingRemindersToday: number;
   memoriesTotal: number;
   memoriesWithStories: number;
   cachedTtsClips: number;
