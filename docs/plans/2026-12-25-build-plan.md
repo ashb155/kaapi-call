@@ -270,7 +270,7 @@ The only task touching `src/lib/db.ts` or the existing routes until it merges.
 
 ### Task 8: Put the new Radar on screen
 
-Starts after 4, 5, 6 and 7 merge. The only task touching `src/lib/db.ts`.
+Starts after 4, 5, 6 and 7 merge. The only task touching `src/lib/db.ts`. It also owns `src/components/KaapiCallApp.tsx`, only to load and pass Radar's data.
 
 **Files:**
 - Create: `src/components/RadarCard.tsx`, `src/lib/calls.test.ts`
@@ -289,6 +289,12 @@ Starts after 4, 5, 6 and 7 merge. The only task touching `src/lib/db.ts`.
 - Follow-ups use `eveningFor` with the elder's time zone (gap 22).
 - The saved-speech key includes model and voice. A clip from the backup voice is not saved (gap 19).
 - A sample person's Call button opens a short "this is a sample" message, never the dialler (gap 30).
+- A recap keeps both the typed words and the recording. If speech gives no words, the recording stays and nothing is invented.
+- When a translation fails, show no translation. Never put the original in its place.
+- A long note's speech is read in full or says it stopped early. It is never cut silently.
+- An emergency number is labelled "<Country>'s emergency number", never "ambulance". No number for the country means none is shown.
+- The member routes save `country` and `timezone`. The server checks the phone with `normalisePhone` and the zone with `Intl`, and refuses bad values with a plain message.
+- Deleting a note also deletes its AI voice clip (gap 11).
 
 - [ ] **Step 1:** Write failing tests in `calls.test.ts`: `spoke plus recap is one call`, `undo removes that call and restores the last one`, `empty recap creates no follow-up`, `no key: a recap keeps typed words only`, `a follow-up from a UTC server lands at 18:30 for the elder`
 - [ ] **Step 2:** Implement. Check the layout in the browser at 375 × 812.
@@ -296,16 +302,25 @@ Starts after 4, 5, 6 and 7 merge. The only task touching `src/lib/db.ts`.
 
 ### Task 9: One recorder, and messages people can see
 
-Runs beside Task 8. Task 8 owns `TodayTab.tsx`.
+Part A runs beside Task 8 and shares no file with it. Part B starts after both merge, because it needs `KaapiCallApp.tsx`.
 
 **Files:**
 - Create: `src/lib/use-recorder.ts`
-- Modify: `src/components/GroupChatTab.tsx`, `src/components/VoiceDropSheet.tsx`, `src/components/KaapiCallApp.tsx`, `src/app/api/translate/route.ts`
+- Part A modifies: `src/components/GroupChatTab.tsx`, `src/components/VoiceDropSheet.tsx`, `src/components/FamilySheet.tsx`, `src/app/api/translate/route.ts`
+- Part B modifies: `src/components/KaapiCallApp.tsx`, `src/app/api/voice-note/route.ts`, `src/lib/process-note.ts`, `src/lib/db.ts`
 
 **Interfaces:**
 - `useRecorder(options: { maxSeconds: number }): { state: "idle" | "recording" | "stopped"; seconds: number; blob: Blob | null; error: "blocked" | "unsupported" | null; start(): Promise<void>; stop(): void; clear(): void }`. The recording stays until `clear()`. Leaving the screen stops the microphone.
 
-**Behaviour:** messages stay on screen on a phone (gap 26). The app opens on Radar. Notes replaces Group for real families. `translate` returns an error when it can't translate. Notes may be 2 minutes long.
+**Part A behaviour:**
+- Notes may be 2 minutes long. Send works only once the finished recording is in hand.
+- `translate` returns an error when it can't translate, and a translation is saved so other phones and reloads don't pay again (gap 34).
+- The member form asks for country and time zone, with no default. It shows the full number and country before saving, such as "+1 984 501 2345, United States". A refused number says "Start with + and the country code."
+
+**Part B behaviour:**
+- Messages stay on screen on a phone (gap 26). The app opens on Radar. Notes replaces Group for real families.
+- An unsent recording survives a reload, stays with its owner, and can be removed by them.
+- Sending the same recording twice saves one note.
 
 - [ ] **Step 1:** Implement, then check in the browser at 375 × 812: a message is visible after tapping a button at the bottom of Radar, and switching tabs while recording turns the microphone off.
 - [ ] **Step 2:** Commit: `fix: never lose a recording or hide a message`
