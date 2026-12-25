@@ -20,6 +20,7 @@ import {
 import { getDaysUntilSundayLabel, LANGUAGES } from "@/lib/languages";
 import { playAudioUrl, playBase64Audio, speakFallback } from "@/lib/audio";
 import { downloadReminderIcs, formatReminderWhen } from "@/lib/reminders";
+import { AskFamilyBar } from "./AskFamilyBar";
 import type {
   BackendStats,
   CallNudge,
@@ -255,6 +256,9 @@ export function TodayTab({
 
   return (
     <div className="space-y-5 pb-6">
+      {/* Ask Your Family (Sarvam 105B semantic search across notes, recaps & memories) */}
+      <AskFamilyBar displayLang={displayLang} seniorMode={seniorMode} />
+
       {/* Daily Call Rhythm Tracker */}
       <div className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3.5 shadow-sm">
         <div className="mb-2 flex items-center justify-between">

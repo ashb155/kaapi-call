@@ -1,6 +1,7 @@
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { SEED_EPISODE, SEED_FAMILY, SEED_MEMORIES, SEED_NOTES, SEED_NUDGES } from "./seed";
+import { emitLiveUpdate } from "./events";
 import { getDataRoot } from "./storage";
 import type {
   BackendStats,
@@ -454,6 +455,38 @@ export function getFullState(): {
     };
   });
 
+  // Dynamic auto-nudge: surface any family member overdue past their target cadence
+  const coveredMembers = new Set(nudges.map((n) => n.memberId));
+  for (const m of members) {
+    const target = m.targetEveryDays || 4;
+    if (!coveredMembers.has(m.id) && m.lastCalledDaysAgo >= target) {
+      const firstName = m.name.split(" ")[0];
+      nudges.push({
+        id: `auto-nudge-${m.id}`,
+        memberId: m.id,
+        urgency: m.lastCalledDaysAgo >= target + 2 ? "today" : "soon",
+        headline: `Been ${m.lastCalledDaysAgo} days since you called ${firstName}`,
+        reason: `Auto-generated from your ${target}-day rhythm — even 2 warm minutes counts.`,
+        bestWindow: "Today · Evening chai / walk window",
+        starters: {
+          "en-IN": [
+            `Realised it's been ${m.lastCalledDaysAgo} days — what's one good thing from your week in ${m.city}?`,
+            `No big agenda, just wanted to hear your voice for two minutes!`,
+          ],
+          "hi-IN": [
+            `${m.lastCalledDaysAgo} दिन हो गए बात किए — ${m.city} में इस हफ़्ते क्या अच्छा हुआ?`,
+            `कोई खास काम नहीं, बस 2 मिनट आपकी आवाज़ सुनने का मन किया।`,
+          ],
+          "kn-IN": [
+            `ಮಾತಾಡಿ ${m.lastCalledDaysAgo} ದಿನ ಆಯ್ತು — ${m.city} ನಲ್ಲಿ ಈ ವಾರ ಹೇಗಿತ್ತು?`,
+            `ಏನೂ ವಿಷಯ ಇಲ್ಲ, ಸುಮ್ಮನೆ 2 ನಿಮಿಷ ನಿಮ್ಮ ಧ್ವನಿ ಕೇಳೋಣ ಅಂತ ಕಾಲ್ ಮಾಡಿದೆ!`,
+          ],
+        },
+        sourceMode: "live",
+      });
+    }
+  }
+
   const epRows = db
     .prepare("SELECT * FROM episodes WHERE family_id = ? ORDER BY created_at DESC LIMIT 12")
     .all(DEFAULT_FAMILY_ID) as Array<Record<string, unknown>>;
@@ -684,6 +717,7 @@ export function saveVoiceNoteAndNudge(note: VoiceNote, nudge: CallNudge): void {
     new Date().toISOString(),
     nudge.sourceMode
   );
+  emitLiveUpdate("notes");
 }
 
 export function logFamilyCall(input: {
@@ -724,6 +758,7 @@ export function logFamilyCall(input: {
       input.nudgeId
     );
   }
+  emitLiveUpdate("calls");
 }
 
 export function saveEpisodeRecord(episode: WeeklyEpisode): void {
@@ -745,6 +780,7 @@ export function saveEpisodeRecord(episode: WeeklyEpisode): void {
     episode.sourceMode,
     episode.createdAt
   );
+  emitLiveUpdate("episode");
 }
 
 export function insertMemoryRecord(memory: MemoryItem): void {
@@ -771,6 +807,7 @@ export function insertMemoryRecord(memory: MemoryItem): void {
     memory.createdAt,
     memory.sourceMode
   );
+  emitLiveUpdate("memories");
 }
 
 export function attachMemoryStoryRecord(
@@ -1004,6 +1041,7 @@ export function createReminder(input: {
     rem.source,
     rem.createdAt
   );
+  emitLiveUpdate("reminders");
   return rem;
 }
 

@@ -48,6 +48,42 @@ export function KaapiCallApp() {
   const [memories, setMemories] = useState<MemoryItem[]>(SEED_MEMORIES);
   const [stats, setStats] = useState<BackendStats | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [liveConnected, setLiveConnected] = useState(false);
+  const [greeting, setGreeting] = useState("Welcome back");
+
+  function computeGreeting(lang: SupportedLang): string {
+    const h = new Date().getHours();
+    if (h < 12) {
+      return lang === "hi-IN"
+        ? "सुप्रभात · कॉफ़ी का समय"
+        : lang === "kn-IN"
+          ? "ಶುಭೋದಯ · ಕಾಫಿ ಸಮಯ"
+          : "Good morning · Kaapi time";
+    }
+    if (h < 17) {
+      return lang === "hi-IN"
+        ? "दोपहर की फुर्सत · एक छोटी कॉल?"
+        : lang === "kn-IN"
+          ? "ಮಧ್ಯಾಹ್ನದ ವಿರಾಮ · ಒಂದು ಕಾಲ್?"
+          : "Afternoon pause · Quick check-in?";
+    }
+    if (h < 21) {
+      return lang === "hi-IN"
+        ? "शाम की चाय · कॉल का सही वक्त"
+        : lang === "kn-IN"
+          ? "ಸಂಜೆ ವಾಕ್ ಸಮಯ · ಕಾಲ್ ಮಾಡಿ"
+          : "Evening chai · Prime call window";
+    }
+    return lang === "hi-IN"
+      ? "शुभ रात्रि · सोने से पहले 2 मिनट"
+      : lang === "kn-IN"
+        ? "ಶುಭ ರಾತ್ರಿ · 2 ನಿಮಿಷ ಮಾತಾಡಿ"
+        : "Quiet night · 2-min catch-up";
+  }
+
+  useEffect(() => {
+    setGreeting(computeGreeting(displayLang));
+  }, [displayLang]);
 
   async function hydrateFromBackend() {
     try {
@@ -85,6 +121,24 @@ export function KaapiCallApp() {
     if (s === "1" || s === "true") setSeniorMode(true);
 
     hydrateFromBackend();
+
+    // Real-time Server-Sent Events sync across tabs / phones
+    const es = new EventSource("/api/events");
+    es.onopen = () => setLiveConnected(true);
+    es.onerror = () => setLiveConnected(false);
+    es.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data) as { topic?: string };
+        if (msg.topic && msg.topic !== "connected") {
+          hydrateFromBackend();
+        }
+      } catch {
+        // ignore keepalives
+      }
+    };
+    return () => {
+      es.close();
+    };
   }, []);
 
   function showToast(msg: string) {
@@ -254,6 +308,7 @@ export function KaapiCallApp() {
                     }`}
                   />
                   {appMode === "live" ? "Sarvam Live" : "Demo · SQLite"}
+                  {liveConnected ? " · Sync" : ""}
                 </span>
               </div>
             </div>
@@ -304,7 +359,16 @@ export function KaapiCallApp() {
         </header>
 
         {/* Scrollable Content */}
-        <div className="no-scrollbar flex-1 overflow-y-auto px-4 pt-4">
+        <div className="no-scrollbar flex-1 overflow-y-auto px-4 pt-3">
+          <div className="mb-3 flex items-center justify-between px-0.5 text-[11px] font-medium text-[#6E5B4B]">
+            <span>{greeting}</span>
+            {liveConnected && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#2F6B55]/10 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.12em] text-[#2F6B55]">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#2F6B55]" />
+                Real-time
+              </span>
+            )}
+          </div>
           {loading ? (
             <div className="flex h-48 flex-col items-center justify-center gap-2 text-xs text-[#6E5B4B]">
               <Loader2 className="h-5 w-5 animate-spin text-[#C2522D]" />

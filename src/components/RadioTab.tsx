@@ -14,7 +14,7 @@ import {
   Square,
 } from "lucide-react";
 import { LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
-import { playAudioUrl, playBase64Audio, playRadioChime, speakFallback } from "@/lib/audio";
+import { playRadioChime, speakFallback } from "@/lib/audio";
 import type {
   FamilyMember,
   SupportedLang,
@@ -36,6 +36,15 @@ interface RadioTabProps {
   onQuickReplySaved: (msg: string) => void;
 }
 
+const BAR_COUNT = 14;
+
+function formatSec(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return "0:00";
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
 export function RadioTab({
   episode,
   episodes,
@@ -55,12 +64,18 @@ export function RadioTab({
   const [error, setError] = useState<string | null>(null);
   const [replyRecording, setReplyRecording] = useState(false);
   const [replySaving, setReplySaving] = useState(false);
-  const replyRecorderRef = useRef<MediaRecorder | null>(null);
-  const replyChunksRef = useRef<Blob[]>([]);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [bars, setBars] = useState<number[]>(() => Array(BAR_COUNT).fill(18));
 
   const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const rafRef = useRef<number | null>(null);
   const stopSpeakRef = useRef<(() => void) | null>(null);
   const playingRef = useRef(false);
+  const replyRecorderRef = useRef<MediaRecorder | null>(null);
+  const replyChunksRef = useRef<Blob[]>([]);
 
   useEffect(() => {
     playingRef.current = playing;
@@ -69,13 +84,67 @@ export function RadioTab({
   useEffect(() => {
     return () => {
       stopAllAudio();
+      if (audioCtxRef.current) {
+        audioCtxRef.current.close().catch(() => {});
+      }
     };
   }, []);
 
+  function stopVisualizerLoop() {
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    setBars(Array(BAR_COUNT).fill(18));
+  }
+
+  function startAnalyserLoop(analyser: AnalyserNode) {
+    stopVisualizerLoop();
+    const dataArray = new Uint8Array(analyser.frequencyBinCount);
+    const tick = () => {
+      if (!playingRef.current) {
+        stopVisualizerLoop();
+        return;
+      }
+      analyser.getByteFrequencyData(dataArray);
+      const next: number[] = [];
+      for (let i = 0; i < BAR_COUNT; i++) {
+        const val = dataArray[Math.min(dataArray.length - 1, Math.floor((i * dataArray.length) / BAR_COUNT))] || 0;
+        next.push(Math.max(16, Math.round((val / 255) * 100)));
+      }
+      setBars(next);
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+  }
+
+  function startFallbackPulse() {
+    stopVisualizerLoop();
+    const tick = () => {
+      if (!playingRef.current) {
+        stopVisualizerLoop();
+        return;
+      }
+      const t = performance.now() / 180;
+      const next: number[] = [];
+      for (let i = 0; i < BAR_COUNT; i++) {
+        const wave = Math.sin(t + i * 0.6) * 0.5 + 0.5;
+        const wave2 = Math.cos(t * 0.7 - i * 0.4) * 0.5 + 0.5;
+        next.push(Math.round(22 + wave * wave2 * 70));
+      }
+      setBars(next);
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+  }
+
   function stopAllAudio() {
+    stopVisualizerLoop();
     if (audioElRef.current) {
       audioElRef.current.pause();
-      audioElRef.current.currentTime = 0;
+      audioElRef.current.ontimeupdate = null;
+      audioElRef.current.onloadedmetadata = null;
+      audioElRef.current.onended = null;
       audioElRef.current = null;
     }
     if (stopSpeakRef.current) {
@@ -87,17 +156,67 @@ export function RadioTab({
     }
   }
 
+  function playHtmlAudioWithVisualizer(src: string, onDone: () => void) {
+    const audio = new Audio(src);
+    audio.crossOrigin = "anonymous";
+    audioElRef.current = audio;
+    setCurrentTime(0);
+    setDuration(0);
+
+    audio.onloadedmetadata = () => {
+      setDuration(audio.duration || 0);
+    };
+    audio.ontimeupdate = () => {
+      setCurrentTime(audio.currentTime || 0);
+      if (audio.duration) setDuration(audio.duration);
+    };
+    audio.onended = onDone;
+    audio.onerror = onDone;
+
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        if (!audioCtxRef.current || audioCtxRef.current.state === "closed") {
+          audioCtxRef.current = new AudioCtx();
+        }
+        const ctx = audioCtxRef.current;
+        if (ctx.state === "suspended") ctx.resume().catch(() => {});
+        const source = ctx.createMediaElementSource(audio);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 64;
+        analyser.smoothingTimeConstant = 0.78;
+        source.connect(analyser);
+        analyser.connect(ctx.destination);
+        analyserRef.current = analyser;
+        startAnalyserLoop(analyser);
+      } else {
+        startFallbackPulse();
+      }
+    } catch {
+      startFallbackPulse();
+    }
+
+    audio.play().catch(() => {
+      onDone();
+    });
+  }
+
   function playSegmentAt(idx: number, ep: WeeklyEpisode = episode) {
     stopAllAudio();
     if (idx >= ep.segments.length) {
       setPlaying(false);
       setActiveIdx(0);
+      setCurrentTime(0);
       return;
     }
     const seg = ep.segments[idx];
     setActiveIdx(idx);
     setPlaying(true);
     playingRef.current = true;
+    setCurrentTime(0);
+    setDuration(seg.durationHintSec || 10);
 
     const advance = () => {
       if (!playingRef.current) return;
@@ -106,58 +225,57 @@ export function RadioTab({
       } else {
         setPlaying(false);
         setActiveIdx(0);
+        setCurrentTime(0);
       }
     };
 
     if (seg.audioUrl) {
-      audioElRef.current = playAudioUrl(seg.audioUrl, advance);
+      playHtmlAudioWithVisualizer(seg.audioUrl, advance);
     } else if (seg.audioBase64) {
-      audioElRef.current = playBase64Audio(seg.audioBase64, advance);
-    } else {
-      // Try live cached TTS on the fly if key is active, otherwise browser SpeechSynthesis fallback
-      if (appMode === "live") {
-        fetch("/api/tts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text: seg.text,
-            language: ep.language,
-            pace: seniorMode ? 0.88 : 0.96,
-          }),
-        })
-          .then((r) => r.json())
-          .then((d) => {
-            if (!playingRef.current) return;
-            if (d.audioUrl) {
-              audioElRef.current = playAudioUrl(d.audioUrl, advance);
-            } else if (d.audioBase64) {
-              audioElRef.current = playBase64Audio(d.audioBase64, advance);
-            } else {
-              stopSpeakRef.current = speakFallback(
-                seg.text,
-                ep.language,
-                seniorMode ? 0.86 : 0.96,
-                advance
-              );
-            }
-          })
-          .catch(() => {
-            if (!playingRef.current) return;
+      playHtmlAudioWithVisualizer(`data:audio/wav;base64,${seg.audioBase64}`, advance);
+    } else if (appMode === "live") {
+      fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: seg.text,
+          language: ep.language,
+          pace: seniorMode ? 0.88 : 0.96,
+        }),
+      })
+        .then((r) => r.json())
+        .then((d) => {
+          if (!playingRef.current) return;
+          if (d.audioUrl) {
+            playHtmlAudioWithVisualizer(d.audioUrl, advance);
+          } else {
+            startFallbackPulse();
             stopSpeakRef.current = speakFallback(
               seg.text,
               ep.language,
               seniorMode ? 0.86 : 0.96,
               advance
             );
-          });
-      } else {
-        stopSpeakRef.current = speakFallback(
-          seg.text,
-          ep.language,
-          seniorMode ? 0.86 : 0.96,
-          advance
-        );
-      }
+          }
+        })
+        .catch(() => {
+          if (!playingRef.current) return;
+          startFallbackPulse();
+          stopSpeakRef.current = speakFallback(
+            seg.text,
+            ep.language,
+            seniorMode ? 0.86 : 0.96,
+            advance
+          );
+        });
+    } else {
+      startFallbackPulse();
+      stopSpeakRef.current = speakFallback(
+        seg.text,
+        ep.language,
+        seniorMode ? 0.86 : 0.96,
+        advance
+      );
     }
   }
 
@@ -168,7 +286,14 @@ export function RadioTab({
       stopAllAudio();
     } else {
       if (activeIdx === 0) playRadioChime();
-      window.setTimeout(() => playSegmentAt(activeIdx), activeIdx === 0 ? 480 : 0);
+      window.setTimeout(() => playSegmentAt(activeIdx), activeIdx === 0 ? 450 : 0);
+    }
+  }
+
+  function handleSeek(nextSec: number) {
+    if (audioElRef.current && Number.isFinite(nextSec)) {
+      audioElRef.current.currentTime = nextSec;
+      setCurrentTime(nextSec);
     }
   }
 
@@ -249,9 +374,7 @@ export function RadioTab({
   }
 
   const currentSegment = episode.segments[activeIdx] || episode.segments[0];
-  const progressPct = Math.round(
-    ((activeIdx + (playing ? 0.65 : 0)) / Math.max(1, episode.segments.length)) * 100
-  );
+  const hasRealAudio = Boolean(currentSegment?.audioUrl || currentSegment?.audioBase64);
 
   return (
     <div className="space-y-4 pb-6">
@@ -275,49 +398,48 @@ export function RadioTab({
         </h2>
         <p className="relative mt-1 text-xs text-[#D9C7B2]">{episode.subtitle}</p>
 
-        {/* Tactile Visualizer */}
-        <div className="relative my-5 flex items-center justify-between rounded-2xl border border-white/10 bg-black/20 px-4 py-3">
-          <div className="flex h-8 items-end gap-1">
-            <span
-              className={`w-1.5 rounded-full bg-[#D99429] transition-all ${
-                playing ? "h-8 animate-eq-1" : "h-2.5 opacity-50"
-              }`}
-            />
-            <span
-              className={`w-1.5 rounded-full bg-[#C2522D] transition-all ${
-                playing ? "h-8 animate-eq-2" : "h-4 opacity-50"
-              }`}
-            />
-            <span
-              className={`w-1.5 rounded-full bg-[#F4C465] transition-all ${
-                playing ? "h-8 animate-eq-3" : "h-3 opacity-50"
-              }`}
-            />
-            <span
-              className={`w-1.5 rounded-full bg-[#C2522D] transition-all ${
-                playing ? "h-8 animate-eq-4" : "h-5 opacity-50"
-              }`}
-            />
-            <span
-              className={`w-1.5 rounded-full bg-[#D99429] transition-all ${
-                playing ? "h-8 animate-eq-2" : "h-2 opacity-50"
-              }`}
-            />
+        {/* Live Web Audio AnalyserNode Waveform */}
+        <div className="relative my-5 rounded-2xl border border-white/10 bg-black/25 px-4 py-3.5">
+          <div className="flex h-12 items-end justify-between gap-1">
+            {bars.map((pct, i) => (
+              <span
+                key={i}
+                className="flex-1 rounded-full transition-[height] duration-75"
+                style={{
+                  height: `${playing ? pct : 14 + (i % 3) * 8}%`,
+                  background:
+                    i % 3 === 0
+                      ? "#F4C465"
+                      : i % 3 === 1
+                        ? "#C2522D"
+                        : "#D99429",
+                  opacity: playing ? 0.95 : 0.42,
+                }}
+              />
+            ))}
           </div>
 
-          <div className="text-right">
-            <p className="text-[11px] font-semibold text-[#F4C465]">
+          <div className="mt-2.5 flex items-center justify-between text-[10px] text-[#D9C7B2]">
+            <span className="font-semibold text-[#F4C465]">
               {playing ? "ON AIR" : "READY"} · Track {activeIdx + 1}/{episode.segments.length}
-            </p>
-            <p className="text-[10px] text-[#D9C7B2]">Host: {episode.hostName}</p>
+              {hasRealAudio ? " · Bulbul WAV" : ""}
+            </span>
+            <span>
+              {formatSec(currentTime)} / {formatSec(duration || currentSegment?.durationHintSec || 10)}
+            </span>
           </div>
-        </div>
 
-        {/* Progress Bar */}
-        <div className="relative mb-4 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
-          <div
-            className="h-full rounded-full bg-gradient-to-r from-[#D99429] to-[#C2522D] transition-all duration-500"
-            style={{ width: `${Math.min(100, progressPct)}%` }}
+          {/* Interactive Scrubber */}
+          <input
+            type="range"
+            min={0}
+            max={Math.max(1, duration || currentSegment?.durationHintSec || 10)}
+            step={0.1}
+            value={Math.min(currentTime, Math.max(1, duration || currentSegment?.durationHintSec || 10))}
+            onChange={(e) => handleSeek(Number(e.target.value))}
+            disabled={!hasRealAudio}
+            aria-label="Seek audio position"
+            className="mt-2 h-1.5 w-full cursor-pointer appearance-none rounded-full bg-white/15 accent-[#D99429] disabled:cursor-default"
           />
         </div>
 
