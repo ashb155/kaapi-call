@@ -22,6 +22,7 @@ import type {
   SupportedLang,
   VoiceNote,
 } from "@/lib/types";
+import { clock, NOTE_SECONDS, recordClip, RECORDER_ERRORS, useRecorder, whyItStopped } from "@/lib/use-recorder";
 
 interface GroupChatTabProps {
   session: Session;
@@ -82,19 +83,18 @@ export function GroupChatTab({
   const meId = session.memberId;
   const [senderId, setSenderId] = useState(meId);
   const [text, setText] = useDraft(meId, "group");
-  const [recording, setRecording] = useState(false);
-  const [seconds, setSeconds] = useState(0);
+  const rec = useRecorder({ maxSeconds: NOTE_SECONDS });
+  const recording = rec.state === "recording";
   const [sending, setSending] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [confirmNoteId, setConfirmNoteId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dynamicTranslations, setDynamicTranslations] = useState<Record<string, string>>({});
+  const [notTranslated, setNotTranslated] = useState<Record<string, boolean>>({});
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
+  const stopTapped = useRef(false);
   const leftTabRef = useGone();
-  const chunksRef = useRef<Blob[]>([]);
-  const timerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
 
@@ -128,15 +128,12 @@ export function GroupChatTab({
         .then((translated) => {
           setDynamicTranslations((prev) => ({ ...prev, [cacheKey]: translated }));
         })
-        .catch(() => {});
+        .catch(() => setNotTranslated((prev) => ({ ...prev, [cacheKey]: true })));
     });
   }, [displayLang, notes]);
 
   useEffect(() => {
     return () => {
-      // Leaving mid-recording: stopping turns the microphone off and sends what was said
-      if (recorderRef.current?.state === "recording") recorderRef.current.stop();
-      if (timerRef.current) window.clearInterval(timerRef.current);
       if (audioElRef.current) audioElRef.current.pause();
     };
   }, []);
@@ -154,6 +151,7 @@ export function GroupChatTab({
 
     setSending(true);
     setError(null);
+    rec.clear();
     try {
       const fd = new FormData();
       if (recording) fd.append("file", recording.audioBlob, recording.filename);
@@ -178,7 +176,6 @@ export function GroupChatTab({
 
       if (recording) onSentAgain(recording);
       else setText("");
-      setSeconds(0);
       onMessageCreated(
         d.notes || (d.note ? [d.note, ...notes] : notes),
         d.nudges || [],
@@ -192,65 +189,25 @@ export function GroupChatTab({
     }
   }
 
-  async function toggleRecord() {
-    if (recording) {
-      recorderRef.current?.stop();
-      if (timerRef.current) {
-        window.clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-      setRecording(false);
-      return;
-    }
-
+  async function record() {
     setError(null);
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (leftTabRef.current) {
-        stream.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      const rec = new MediaRecorder(stream);
-      chunksRef.current = [];
-      rec.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunksRef.current.push(ev.data);
-      };
-      let startedAt = Date.now();
-      rec.onstop = () => {
-        const durationSec = Math.round((Date.now() - startedAt) / 1000);
-        stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunksRef.current, { type: rec.mimeType || "audio/webm" });
-        if (blob.size === 0) {
-          setError("Nothing was recorded. Please try again.");
-          return;
-        }
-        sendPayload({
-          audioBlob: blob,
-          filename: "group-voice.webm",
-          sourceLabel: "mic",
-          durationSec,
-          memberId: sender.id,
-          meId,
-        });
-      };
-      recorderRef.current = rec;
-      rec.start();
-      startedAt = Date.now();
-      setRecording(true);
-      setSeconds(0);
-      timerRef.current = window.setInterval(() => {
-        setSeconds((s) => {
-          if (s >= 29) {
-            recorderRef.current?.stop();
-            setRecording(false);
-            if (timerRef.current) window.clearInterval(timerRef.current);
-            return 30;
-          }
-          return s + 1;
-        });
-      }, 1000);
-    } catch {
-      setError("Mic access blocked — attach a WhatsApp audio clip or type below.");
+    stopTapped.current = false;
+    const clip = await recordClip(rec);
+    if (!clip) return;
+    const recording: UnsentRecording = {
+      audioBlob: clip.blob,
+      filename: "group-voice.webm",
+      sourceLabel: "mic",
+      durationSec: clip.seconds,
+      memberId: sender.id,
+      meId,
+    };
+    // Only a tap on Stop sends it. If the limit, a phone call or leaving this tab ended it, it waits in the list.
+    if (stopTapped.current) {
+      sendPayload(recording);
+    } else {
+      onNotSent(recording);
+      setError(`${whyItStopped(clip.seconds)} Tap Send below.`);
     }
   }
 
@@ -321,6 +278,10 @@ export function GroupChatTab({
   }
 
   let lastDay = "";
+  const problem =
+    error ||
+    (rec.error && RECORDER_ERRORS[rec.error]) ||
+    (rec.state === "stopped" && !rec.blob && "Nothing was recorded. Please try again.");
 
   return (
     <div className="flex h-full flex-col">
@@ -358,11 +319,12 @@ export function GroupChatTab({
           const showDay = day !== lastDay;
           lastDay = day;
 
+          const cacheKey = `${note.id}:${displayLang}`;
           const translated =
-            dynamicTranslations[`${note.id}:${displayLang}`] ||
-            note.translations[displayLang] ||
-            note.originalTranscript;
+            dynamicTranslations[cacheKey] || note.translations[displayLang] || note.originalTranscript;
           const showTranslation = displayLang !== note.language && translated !== note.originalTranscript;
+          const couldNotTranslate =
+            notTranslated[cacheKey] && !dynamicTranslations[cacheKey] && !note.translations[displayLang];
           const isPlayingOrig = speakingId === `${note.id}-orig`;
           const isPlayingTr = speakingId === `${note.id}-tr`;
 
@@ -484,6 +446,9 @@ export function GroupChatTab({
                     </div>
                   )}
 
+                  {couldNotTranslate && (
+                    <p className="mt-1 text-xs text-[#6E5B4B]">We couldn&apos;t translate this into {LANGUAGES[displayLang].label}.</p>
+                  )}
                   {showTranslation && (
                     <div className="mt-2 rounded-xl border border-[#2F6B55]/20 bg-[#2F6B55]/[0.06] px-2.5 py-1.5">
                       <div className="mb-0.5 flex items-center justify-between gap-2">
@@ -549,7 +514,7 @@ export function GroupChatTab({
                   key={m.id}
                   type="button"
                   onClick={() => setSenderId(m.id)}
-                  className={`flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition ${
+                  className={`flex min-h-11 shrink-0 items-center gap-1 rounded-full border px-3 text-xs font-semibold transition ${
                     active
                       ? "border-[#231A14] bg-[#231A14] text-[#FAF5EC]"
                       : "border-[#E8DCCA] bg-[#FFFBF4] text-[#6E5B4B]"
@@ -566,9 +531,9 @@ export function GroupChatTab({
           </div>
         )}
 
-        {error && (
-          <p className="mb-2 rounded-xl bg-[#C2522D]/10 px-2.5 py-1.5 text-[11px] text-[#9F3E1E]">
-            {error}
+        {problem && (
+          <p role="alert" className="mb-2 rounded-xl bg-[#C2522D]/10 px-2.5 py-1.5 text-sm text-[#9F3E1E]">
+            {problem}
           </p>
         )}
 
@@ -587,7 +552,7 @@ export function GroupChatTab({
                 Not sent yet: {r.recap ? "call recap" : "recording"}
                 {memberMap.has(r.memberId) &&
                   `${r.recap ? " about" : ","} ${memberMap.get(r.memberId)!.name.split(" ")[0]}`}
-                {r.durationSec > 0 && ` (${r.durationSec}s)`}
+                {r.durationSec > 0 && ` (${clock(r.durationSec)})`}
               </span>
               {!r.memberId && (
                 <select
@@ -595,7 +560,7 @@ export function GroupChatTab({
                   required
                   defaultValue=""
                   aria-label="Who is speaking?"
-                  className="min-h-9 min-w-0 flex-1 rounded-lg border border-[#E8DCCA] bg-white px-1.5"
+                  className="min-h-11 min-w-0 flex-1 rounded-lg border border-[#E8DCCA] bg-white px-1.5 text-base"
                 >
                   <option value="" disabled>
                     Who is speaking?
@@ -610,9 +575,9 @@ export function GroupChatTab({
               <button
                 type="submit"
                 disabled={sending || recording}
-                className="shrink-0 rounded-lg bg-[#C2522D] px-2.5 py-1.5 font-semibold text-white disabled:opacity-50"
+                className="min-h-11 shrink-0 rounded-lg bg-[#C2522D] px-4 text-sm font-semibold text-white disabled:opacity-50"
               >
-                Send again
+                Send
               </button>
             </form>
           ) : (
@@ -639,7 +604,8 @@ export function GroupChatTab({
             onClick={() => (session.kind === "sample" ? fileInputRef.current?.click() : onOpenDrop())}
             disabled={sending}
             title="Attach WhatsApp .ogg / audio file"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#2F6B55] hover:bg-[#2F6B55]/10"
+            aria-label="Attach a recording"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[#2F6B55] hover:bg-[#2F6B55]/10"
           >
             <Paperclip className="h-4 w-4" />
           </button>
@@ -655,20 +621,22 @@ export function GroupChatTab({
             value={text}
             onChange={(e) => setText(e.target.value)}
             disabled={recording || sending}
-            placeholder={
-              recording
-                ? `Recording ${sender?.name.split(" ")[0]}... 0:${String(seconds).padStart(2, "0")}`
-                : `Message in Hindi, Kannada or Hinglish...`
-            }
-            className="min-w-0 flex-1 bg-transparent px-1.5 text-xs text-[#231A14] placeholder:text-[#9A8572] focus:outline-none"
+            aria-label="Type a message"
+            placeholder={recording ? `Recording ${clock(rec.seconds)}` : "Type a message"}
+            className="min-h-11 min-w-0 flex-1 bg-transparent px-1.5 text-base text-[#231A14] placeholder:text-[#9A8572] focus:outline-none"
           />
 
           <button
             type="button"
-            onClick={toggleRecord}
+            onClick={() => {
+              if (!recording) return record();
+              stopTapped.current = true;
+              rec.stop();
+            }}
             disabled={sending}
             title={recording ? "Stop & send voice note" : "Record voice note"}
-            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white transition ${
+            aria-label={recording ? "Stop and send" : "Record a voice note"}
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white transition ${
               recording ? "bg-[#9F3E1E] ring-2 ring-[#C2522D]/40" : "bg-[#C2522D]"
             }`}
           >
@@ -683,7 +651,7 @@ export function GroupChatTab({
             type="submit"
             disabled={sending || recording || !text.trim()}
             aria-label="Send message"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#231A14] text-[#FAF5EC] disabled:opacity-35"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#231A14] text-[#FAF5EC] disabled:opacity-35"
           >
             {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
           </button>

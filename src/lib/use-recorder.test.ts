@@ -1,0 +1,243 @@
+import assert from "node:assert/strict";
+import { beforeEach, mock, test } from "node:test";
+import { holdAudio } from "./drafts";
+import { createRecorder, recordClip } from "./use-recorder";
+
+const settle = () => new Promise<void>((done) => setImmediate(done));
+
+class FakeTrack extends EventTarget {
+  readyState = "live";
+  stop() {
+    this.readyState = "ended"; // as in a browser, stopping it ourselves sends no "ended" event
+  }
+}
+
+let words = "hello"; // what the next recording holds
+let type = "audio/webm;codecs=opus";
+let started = 0;
+
+/** Like the real one, it hands over the audio a moment after it stops. */
+class FakeMediaRecorder extends EventTarget {
+  state = "inactive";
+  mimeType = "";
+  ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+  onstop: (() => void) | null = null;
+  constructor(readonly stream: { getTracks(): FakeTrack[] }) {
+    super();
+    // By the standard it also stops by itself when its microphone goes away
+    for (const t of stream.getTracks()) t.addEventListener("ended", () => this.state === "recording" && this.stop());
+  }
+  start() {
+    started++;
+    this.state = "recording";
+    this.mimeType = type;
+  }
+  stop() {
+    if (this.state === "inactive") throw new Error("InvalidStateError");
+    this.state = "inactive";
+    setImmediate(() => {
+      this.ondataavailable?.({ data: new Blob([words]) });
+      this.onstop?.();
+    });
+  }
+}
+
+/** A phone whose person has to answer the microphone question, or has answered already. */
+function phone(maxSeconds = 120, { ask = false } = {}) {
+  const tracks: FakeTrack[] = [];
+  const answers: (() => void)[] = [];
+  const rec = createRecorder(
+    maxSeconds,
+    {
+      openMicrophone: async () => {
+        if (ask) await new Promise<void>((yes) => answers.push(yes));
+        const track = new FakeTrack();
+        tracks.push(track);
+        return { getTracks: () => [track] } as never;
+      },
+      newRecorder: (stream) => new FakeMediaRecorder(stream as never) as never,
+    },
+    () => {}
+  );
+  return { rec, tracks, answers, micOn: () => tracks.some((t) => t.readyState === "live") };
+}
+
+beforeEach(() => {
+  words = "hello";
+  type = "audio/webm;codecs=opus";
+  started = 0;
+  mock.timers.reset();
+  mock.timers.enable({ apis: ["setInterval", "Date"] });
+});
+
+test("a recording is kept with its true length until it is cleared", async () => {
+  const { rec, micOn } = phone();
+  rec.start();
+  await settle();
+  assert.deepEqual([rec.state, rec.blob, micOn()], ["recording", null, true]);
+  mock.timers.tick(7000);
+  assert.equal(rec.seconds, 7);
+  mock.timers.tick(600);
+  rec.stop();
+  await settle();
+  assert.deepEqual([rec.state, rec.seconds, await rec.blob?.text(), micOn()], ["stopped", 8, "hello", false]);
+  await rec.start(); // must not replace what nobody has taken yet
+  assert.equal(await rec.blob?.text(), "hello");
+  assert.equal(started, 1);
+  rec.clear();
+  assert.deepEqual([rec.state, rec.seconds, rec.blob], ["idle", 0, null]);
+});
+
+test("after Stop it still counts as recording until the audio is in hand, so Send stays off", async () => {
+  const { rec } = phone();
+  rec.start();
+  await settle();
+  rec.stop();
+  assert.deepEqual([rec.state, rec.blob], ["recording", null]);
+  rec.stop(); // a second tap
+  rec.clear(); // nothing finished to clear, and the audio on its way must survive
+  await settle();
+  assert.equal(rec.state, "stopped");
+  assert.equal(await rec.blob?.text(), "hello");
+});
+
+test("at the limit it stops by itself, turns the microphone off and keeps the recording", async () => {
+  const { rec, micOn } = phone(2);
+  const clip = recordClip(rec);
+  await settle();
+  mock.timers.tick(1750);
+  assert.equal(rec.state, "recording");
+  mock.timers.tick(250);
+  const got = await clip;
+  assert.deepEqual([await got?.blob.text(), got?.seconds, micOn()], ["hello", 2, false]);
+});
+
+test("two taps on Record open one microphone and give one recording", async () => {
+  const { rec, tracks, answers } = phone(120, { ask: true });
+  const clips = [recordClip(rec), recordClip(rec)];
+  assert.equal(answers.length, 1);
+  answers[0]();
+  await settle();
+  clips.push(recordClip(rec)); // and once more while it records
+  await settle();
+  rec.stop();
+  const got = await Promise.all(clips);
+  assert.equal(got.filter(Boolean).length, 1);
+  assert.deepEqual([tracks.length, started], [1, 1]);
+});
+
+test("stop before the microphone opens records nothing and leaves it off", async () => {
+  const { rec, answers, micOn } = phone(120, { ask: true });
+  rec.stop(); // never started: does nothing
+  const first = recordClip(rec);
+  rec.stop();
+  const second = recordClip(rec); // tapped again before answering
+  answers[1]();
+  await settle();
+  assert.equal(rec.state, "recording");
+  answers[0](); // the first answer comes late
+  await settle();
+  assert.equal(await first, null);
+  assert.equal(rec.state, "recording", "the late answer must not disturb the second try");
+  assert.equal(started, 1);
+  rec.stop();
+  assert.equal(await (await second)?.blob.text(), "hello");
+  assert.equal(micOn(), false);
+});
+
+test("a refused, missing or unusable microphone is said, and can be tried again", async () => {
+  const refuse = (name: string) => async () => {
+    throw new DOMException("x", name);
+  };
+  const track = new FakeTrack();
+  const open = async () => ({ getTracks: () => [track] }) as never;
+  const rows = [
+    ["blocked", refuse("NotAllowedError"), FakeMediaRecorder],
+    ["unsupported", refuse("NotFoundError"), FakeMediaRecorder],
+    ["unsupported", refuse("NotReadableError"), FakeMediaRecorder], // another app is using it
+    ["unsupported", open, undefined], // no MediaRecorder on this phone
+  ] as const;
+  for (const [error, openMicrophone, Recorder] of rows) {
+    const rec = createRecorder(
+      120,
+      { openMicrophone, newRecorder: (stream) => new Recorder!(stream as never) as never },
+      () => {}
+    );
+    assert.equal(await recordClip(rec), null);
+    assert.deepEqual([rec.state, rec.error], ["idle", error]);
+  }
+  assert.equal(track.readyState, "ended", "a microphone that opened is turned off again");
+
+  let blocked = true;
+  const rec = createRecorder(
+    120,
+    {
+      openMicrophone: () => (blocked ? refuse("NotAllowedError")() : open()),
+      newRecorder: (stream) => new FakeMediaRecorder(stream as never) as never,
+    },
+    () => {}
+  );
+  await rec.start();
+  assert.equal(rec.error, "blocked");
+  rec.clear();
+  assert.equal(rec.error, null);
+  blocked = false;
+  rec.start();
+  await settle();
+  assert.deepEqual([rec.state, rec.error], ["recording", null]);
+  rec.stop();
+});
+
+test("losing the microphone, or a phone call taking it, keeps what was said", async () => {
+  for (const event of ["ended", "mute"]) {
+    const { rec, tracks, micOn } = phone();
+    const clip = recordClip(rec);
+    await settle();
+    mock.timers.tick(3000);
+    tracks[0].dispatchEvent(new Event(event));
+    tracks[0].dispatchEvent(new Event("ended"));
+    const got = await clip;
+    assert.deepEqual([await got?.blob.text(), got?.seconds, micOn()], ["hello", 3, false], event);
+  }
+});
+
+test("an empty recording gives nothing to send", async () => {
+  words = "";
+  const { rec, micOn } = phone();
+  const clip = recordClip(rec);
+  await settle();
+  rec.stop();
+  assert.equal(await clip, null);
+  assert.deepEqual([rec.state, rec.blob, micOn()], ["stopped", null, false]);
+  words = "hello";
+  rec.start(); // and it doesn't block the next try
+  await settle();
+  assert.equal(rec.state, "recording");
+  rec.stop();
+});
+
+test("the recording says which format the phone really used", async () => {
+  type = "audio/mp4"; // iPhone
+  const { rec } = phone();
+  const clip = recordClip(rec);
+  await settle();
+  rec.stop();
+  assert.equal((await clip)?.blob.type, "audio/mp4");
+});
+
+test("leaving while recording turns the microphone off and keeps the recording once", async () => {
+  for (const stopFirst of [true, false]) {
+    const { rec, micOn } = phone();
+    const kept: string[] = [];
+    const hold = holdAudio<Blob>(async (blob) => kept.push(await blob.text()));
+    hold.enter();
+    const done = recordClip(rec).then((clip) => clip && hold.put(clip.blob));
+    await settle();
+    if (stopFirst) rec.stop(); // Stop was tapped, and the page changed before the audio came
+    hold.leave();
+    if (!stopFirst) rec.stop();
+    await done;
+    await settle();
+    assert.deepEqual([kept, micOn()], [["hello"], false]);
+  }
+});

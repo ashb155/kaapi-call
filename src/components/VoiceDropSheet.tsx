@@ -3,10 +3,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Loader2, Mic, Square, Upload, X, Sparkles } from "lucide-react";
 import { readAudioDuration } from "@/lib/audio";
-import { draftOf, fetchAs, holdAudio, useDraft, useGone, type UnsentRecording } from "@/lib/drafts";
+import { draftOf, fetchAs, holdAudio, useDraft, type UnsentRecording } from "@/lib/drafts";
 import { LANGUAGE_LIST } from "@/lib/languages";
 import type { Session } from "@/lib/session";
 import type { CallNudge, FamilyMember, SupportedLang, VoiceNote } from "@/lib/types";
+import { clock, NOTE_SECONDS, recordClip, RECORDER_ERRORS, useRecorder, whyItStopped } from "@/lib/use-recorder";
 
 interface VoiceDropSheetProps {
   session: Session;
@@ -22,6 +23,7 @@ interface HeldAudio {
   blob: Blob;
   name: string;
   from: "mic" | "whatsapp";
+  seconds: number; // 0 when unknown
 }
 
 export function VoiceDropSheet({
@@ -36,36 +38,31 @@ export function VoiceDropSheet({
   const meId = session.memberId;
   const [memberId, setMemberId] = useState("");
   const [language, setLanguage] = useState<SupportedLang | "unknown">("unknown");
-  const [recording, setRecording] = useState(false);
-  const [seconds, setSeconds] = useState(0);
-  const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
-  const [audioName, setAudioName] = useState("voice-note.webm");
+  const rec = useRecorder({ maxSeconds: NOTE_SECONDS });
+  const recording = rec.state === "recording";
+  const [audio, setAudio] = useState<HeldAudio | null>(null);
   const [audioPreviewUrl, setAudioPreviewUrl] = useState<string | null>(null);
-  const [sourceLabel, setSourceLabel] = useState<"mic" | "whatsapp">("mic");
   const [demoText, setDemoText] = useDraft(meId, "drop");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const timerRef = useRef<number | null>(null);
-  const recordedSecRef = useRef(0);
+  const stopTapped = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const goneRef = useGone();
 
   // Someone else's link was opened, or mine stopped. Audio that wasn't sent goes to the list in Group,
   // still marked as mine. Typed words on their own wait in the draft.
   const keepRef = useRef<(audio: HeldAudio) => void>(() => {});
-  keepRef.current = ({ blob, name, from }) => {
+  keepRef.current = ({ blob, name, from, seconds }) => {
     if (blob.size === 0) return;
     const mic = from === "mic";
     onNotSent({
       meId,
       memberId: mic && session.kind === "real" ? meId : memberId || (mic ? meId : ""),
       audioBlob: blob,
-      filename: name,
+      filename: mic ? "voice-note.webm" : name, // the server goes by the audio's own type first
       sourceLabel: from,
-      durationSec: mic ? recordedSecRef.current : 0,
+      durationSec: seconds,
       text: draftOf(meId, "drop").trim(),
     });
     setDemoText("");
@@ -73,104 +70,69 @@ export function VoiceDropSheet({
   const [hold] = useState(() => holdAudio<HeldAudio>((audio) => keepRef.current(audio)));
   useEffect(() => {
     hold.enter();
-    return () => {
-      hold.leave();
-      stopRecording(); // its onstop puts the recording in `hold`, which keeps it
-    };
+    return () => hold.leave(); // useRecorder stops a running recording, which then goes to `hold` too
   }, [hold]);
 
   useEffect(() => {
+    if (!audio) return;
+    const url = URL.createObjectURL(audio.blob);
+    setAudioPreviewUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+      setAudioPreviewUrl(null);
+    };
+  }, [audio]);
+
+  useEffect(() => {
     if (!open) {
-      stopRecording();
+      stopTapped.current = true;
+      rec.stop();
+      rec.clear();
       setError(null);
+      setNotice(null);
     }
-  }, [open]);
+  }, [open, rec]);
 
   if (!open) return null;
 
   // My own voice, unless it's a WhatsApp clip or the sample family. A clip's speaker is never guessed.
-  const isClip = Boolean(audioBlob) && sourceLabel === "whatsapp";
+  const isClip = audio?.from === "whatsapp";
   const canChoose = session.kind === "sample" || isClip;
   const speakerId = (canChoose && memberId) || (isClip ? "" : session.memberId);
   const speaker = members.find((m) => m.id === speakerId);
+  const problem =
+    error ||
+    (rec.error && RECORDER_ERRORS[rec.error]) ||
+    (rec.state === "stopped" && !rec.blob && "Nothing was recorded. Please try again.") ||
+    notice;
 
-  async function startRecording() {
+  async function record() {
     setError(null);
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (goneRef.current) {
-        stream.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-        ? "audio/webm;codecs=opus"
-        : "";
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
-
-      chunksRef.current = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunksRef.current.push(ev.data);
-      };
-      let startedAt = Date.now();
-      recorder.onstop = () => {
-        recordedSecRef.current = Math.round((Date.now() - startedAt) / 1000);
-        stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
-        hold.put({ blob, name: "voice-note.webm", from: "mic" });
-        if (goneRef.current) return;
-        setAudioBlob(blob);
-        setAudioName("voice-note.webm");
-        setSourceLabel("mic");
-        if (audioPreviewUrl) URL.revokeObjectURL(audioPreviewUrl);
-        setAudioPreviewUrl(URL.createObjectURL(blob));
-      };
-
-      recorderRef.current = recorder;
-      recorder.start();
-      startedAt = Date.now();
-      setRecording(true);
-      setSeconds(0);
-      timerRef.current = window.setInterval(() => {
-        setSeconds((s) => {
-          if (s >= 29) {
-            stopRecording();
-            return 30;
-          }
-          return s + 1;
-        });
-      }, 1000);
-    } catch {
-      setError("Microphone access was blocked — upload a WhatsApp .ogg/.mp3 or type a quick note below.");
-    }
+    setNotice(null);
+    stopTapped.current = false;
+    const clip = await recordClip(rec);
+    if (!clip) return;
+    // This also runs when the sheet has gone: `hold` then keeps the recording for whoever made it
+    take({ blob: clip.blob, name: "Your recording", from: "mic", seconds: clip.seconds });
+    if (!stopTapped.current) setNotice(whyItStopped(clip.seconds));
   }
 
-  function stopRecording() {
-    if (recorderRef.current && recorderRef.current.state !== "inactive") {
-      recorderRef.current.stop();
-    }
-    if (timerRef.current) {
-      window.clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    setRecording(false);
+  function take(clip: HeldAudio | null) {
+    hold.put(clip);
+    setAudio(clip);
   }
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
     setError(null);
-    hold.put({ blob: file, name: file.name, from: "whatsapp" });
-    setAudioBlob(file);
-    setAudioName(file.name);
-    setSourceLabel("whatsapp");
-    if (audioPreviewUrl) URL.revokeObjectURL(audioPreviewUrl);
-    setAudioPreviewUrl(URL.createObjectURL(file));
+    setNotice(null);
+    rec.clear();
+    take({ blob: file, name: file.name, from: "whatsapp", seconds: 0 });
   }
 
   async function handleSubmit() {
-    if (!audioBlob && !demoText.trim()) {
+    if (!audio && !demoText.trim()) {
       setError("Record a short clip, upload an audio file, or type a quick update first.");
       return;
     }
@@ -178,21 +140,18 @@ export function VoiceDropSheet({
       setError("Choose who is speaking first.");
       return;
     }
+    rec.stop(); // a microphone still waiting for permission must not start recording during the send
     hold.sending();
     setSubmitting(true);
     setError(null);
     try {
       const fd = new FormData();
-      if (audioBlob) fd.append("file", audioBlob, audioName);
+      if (audio) fd.append("file", audio.blob, audio.from === "mic" ? "voice-note.webm" : audio.name);
       fd.append("memberId", speaker.id);
       fd.append("language", language);
-      const durationSec = !audioBlob
-        ? 0
-        : sourceLabel === "whatsapp"
-          ? await readAudioDuration(audioBlob)
-          : recordedSecRef.current;
+      const durationSec = audio ? audio.seconds || (await readAudioDuration(audio.blob)) : 0;
       fd.append("durationSec", String(durationSec));
-      fd.append("sourceLabel", sourceLabel);
+      fd.append("sourceLabel", audio?.from ?? "mic");
       if (demoText.trim()) fd.append("demoText", demoText.trim());
 
       const res = await fetchAs(meId, "/api/voice-note", { method: "POST", body: fd });
@@ -203,11 +162,9 @@ export function VoiceDropSheet({
       onCreated(data.notes || [data.note], data.nudges || []);
 
       // Reset form state for next drop
-      setAudioBlob(null);
-      setAudioPreviewUrl(null);
+      take(null);
       setDemoText("");
       setMemberId("");
-      setSeconds(0);
       onClose();
     } catch (err) {
       hold.sent(false);
@@ -233,7 +190,7 @@ export function VoiceDropSheet({
             type="button"
             onClick={onClose}
             aria-label="Close voice drop sheet"
-            className="rounded-full p-2 text-[#6E5B4B] hover:bg-[#E8DCCA]/60"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[#6E5B4B] hover:bg-[#E8DCCA]/60"
           >
             <X className="h-5 w-5" />
           </button>
@@ -247,7 +204,7 @@ export function VoiceDropSheet({
           <button
             type="button"
             onClick={() => setLanguage("unknown")}
-            className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+            className={`min-h-11 shrink-0 rounded-full border px-3 text-xs font-medium transition ${
               language === "unknown"
                 ? "border-[#C2522D] bg-[#C2522D]/12 text-[#9F3E1E]"
                 : "border-[#E8DCCA] bg-[#FFFBF4] text-[#6E5B4B]"
@@ -261,9 +218,9 @@ export function VoiceDropSheet({
               setLanguage((e.target.value || "unknown") as SupportedLang | "unknown")
             }
             aria-label="Pick spoken language"
-            className="flex-1 rounded-full border border-[#E8DCCA] bg-[#FFFBF4] px-3 py-1.5 text-xs font-medium text-[#231A14] focus:border-[#C2522D] focus:outline-none"
+            className="min-h-11 min-w-0 flex-1 rounded-full border border-[#E8DCCA] bg-[#FFFBF4] px-3 text-base font-medium text-[#231A14] focus:border-[#C2522D] focus:outline-none"
           >
-            <option value="">Or pick from 10 Indian languages...</option>
+            <option value="">Or choose a language</option>
             {LANGUAGE_LIST.map((l) => (
               <option key={l.code} value={l.code}>
                 {l.nativeLabel} ({l.label})
@@ -276,7 +233,11 @@ export function VoiceDropSheet({
         <div className="mb-3 grid grid-cols-2 gap-2.5">
           <button
             type="button"
-            onClick={recording ? stopRecording : startRecording}
+            onClick={() => {
+              if (!recording) return record();
+              stopTapped.current = true;
+              rec.stop();
+            }}
             disabled={submitting}
             className={`relative flex flex-col items-center justify-center gap-1.5 rounded-2xl border px-3 py-4 text-center transition ${
               recording
@@ -288,12 +249,13 @@ export function VoiceDropSheet({
               <>
                 <span className="absolute inset-0 rounded-2xl border-2 border-[#C2522D] animate-pulse-ring" />
                 <Square className="h-5 w-5 fill-current" />
-                <span className="text-xs font-semibold">Stop · 0:{String(seconds).padStart(2, "0")}</span>
+                <span className="text-xs font-semibold">Stop · {clock(rec.seconds)}</span>
               </>
             ) : (
               <>
                 <Mic className="h-5 w-5 text-[#C2522D]" />
-                <span className="text-xs font-semibold">Record (max 30s)</span>
+                <span className="text-xs font-semibold">{audio ? "Record again" : "Record"}</span>
+                <span className="text-[11px] text-[#6E5B4B]">Up to 2 minutes</span>
               </>
             )}
           </button>
@@ -317,12 +279,12 @@ export function VoiceDropSheet({
           />
         </div>
 
-        {audioPreviewUrl && (
+        {audio && audioPreviewUrl && (
           <div className="mb-3 rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] p-2.5">
             <p className="mb-1 text-[11px] font-medium text-[#2F6B55]">
-              Ready: {audioName} ({sourceLabel === "whatsapp" ? "WhatsApp clip" : "Mic recording"})
+              Ready: {audio.name} ({audio.from === "whatsapp" ? "WhatsApp clip" : clock(audio.seconds)})
             </p>
-            <audio src={audioPreviewUrl} controls className="h-8 w-full" />
+            <audio src={audioPreviewUrl} controls className="h-11 w-full" />
           </div>
         )}
 
@@ -340,7 +302,7 @@ export function VoiceDropSheet({
                     key={m.id}
                     type="button"
                     onClick={() => setMemberId(m.id)}
-                    className={`flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+                    className={`flex min-h-11 shrink-0 items-center gap-2 rounded-full border px-3 text-xs font-medium transition ${
                       active
                         ? "border-[#231A14] bg-[#231A14] text-[#FAF5EC]"
                         : "border-[#E8DCCA] bg-[#FFFBF4] text-[#231A14]"
@@ -365,13 +327,14 @@ export function VoiceDropSheet({
           value={demoText}
           onChange={(e) => setDemoText(e.target.value)}
           rows={2}
-          placeholder="Or type a quick Hinglish / Hindi / Kannada update to test Call Radar instantly..."
-          className="mb-3 w-full resize-none rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] px-3 py-2 text-sm text-[#231A14] placeholder:text-[#9A8572] focus:border-[#C2522D] focus:outline-none"
+          aria-label="Type a note"
+          placeholder="Or type a note"
+          className="mb-3 w-full resize-none rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] px-3 py-2 text-base text-[#231A14] placeholder:text-[#9A8572] focus:border-[#C2522D] focus:outline-none"
         />
 
-        {error && (
-          <p className="mb-3 rounded-xl bg-[#C2522D]/10 px-3 py-2 text-xs text-[#9F3E1E]">
-            {error}
+        {problem && (
+          <p role="alert" className="mb-3 rounded-xl bg-[#C2522D]/10 px-3 py-2 text-sm text-[#9F3E1E]">
+            {problem}
           </p>
         )}
 

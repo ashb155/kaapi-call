@@ -2,8 +2,10 @@
 
 import React, { useEffect, useState } from "react";
 import { Check, Link2, Loader2, Pencil, Plus, Trash2, Users, X } from "lucide-react";
+import { COUNTRIES } from "@/lib/countries";
 import { fetchAs } from "@/lib/drafts";
 import { LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
+import { phoneCheck, zonesIn } from "@/lib/member-form";
 import type { Session } from "@/lib/session";
 import type { FamilyMember, FamilyProfile, SupportedLang } from "@/lib/types";
 import { LinkBox } from "./LinkBox";
@@ -15,6 +17,12 @@ const ROLE_LABELS: Record<Role, string> = {
   caller: "Hears notes and sees who to call",
   elder: "Only sends voice notes",
 };
+
+const LABEL = "block text-sm font-semibold text-[#231A14]";
+const FIELD =
+  "mt-1 block min-h-12 w-full rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 text-base font-normal focus:border-[#2F6B55] focus:outline-none";
+const PHONE_HELP = "Start with + and the country code.";
+const zoneLabel = (zone: string) => zone.replaceAll("_", " ");
 
 interface FamilySheetProps {
   session: Session;
@@ -46,6 +54,8 @@ export function FamilySheet({
   const [relation, setRelation] = useState("");
   const [city, setCity] = useState("");
   const [phone, setPhone] = useState("");
+  const [country, setCountry] = useState("");
+  const [timezone, setTimezone] = useState("");
   const [preferredLang, setPreferredLang] = useState<SupportedLang>("en-IN");
   const [targetEveryDays, setTargetEveryDays] = useState<number>(4);
   const [voiceGender, setVoiceGender] = useState<"female" | "male">("female");
@@ -66,6 +76,14 @@ export function FamilySheet({
 
   if (!open) return null;
 
+  const formOpen = showAdd || editingId !== null;
+  // An old number that wouldn't pass must not stop someone changing another field
+  const phoneChanged = phone.trim() !== (members.find((m) => m.id === editingId)?.phone ?? "");
+  const checkedPhone = phoneCheck(phone, country);
+  const phoneRefused = phoneChanged && phone.trim() !== "" && !checkedPhone;
+  const nearZones = formOpen ? zonesIn(country) : [];
+  const allZones = formOpen ? (Intl.supportedValuesOf?.("timeZone") ?? []) : [];
+
   function resetForm() {
     setEditingId(null);
     setShowAdd(false);
@@ -73,6 +91,8 @@ export function FamilySheet({
     setRelation("");
     setCity("");
     setPhone("");
+    setCountry("");
+    setTimezone("");
     setPreferredLang("en-IN");
     setTargetEveryDays(4);
     setVoiceGender("female");
@@ -88,6 +108,8 @@ export function FamilySheet({
     setRelation(m.relation);
     setCity(m.city);
     setPhone(m.phone);
+    setCountry(m.country || "");
+    setTimezone(m.timezone || "");
     setPreferredLang(m.preferredLang);
     setTargetEveryDays(m.targetEveryDays || 4);
     setVoiceGender(m.voiceGender || "female");
@@ -117,6 +139,10 @@ export function FamilySheet({
       setError("Please enter a name.");
       return;
     }
+    if (phoneRefused) {
+      setError(PHONE_HELP);
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -124,7 +150,9 @@ export function FamilySheet({
         name: name.trim(),
         relation: relation.trim(),
         city: city.trim(),
-        phone: phone.trim(),
+        phone: checkedPhone?.number ?? (phoneChanged ? "" : undefined),
+        country,
+        timezone,
         preferredLang,
         targetEveryDays,
         voiceGender,
@@ -201,6 +229,13 @@ export function FamilySheet({
     }
   }
 
+  // Beside the form's Save button when the form is open, or it would be off the screen
+  const errorBox = error && (
+    <p role="alert" className="mb-3 rounded-xl bg-[#C2522D]/10 px-3 py-2 text-sm text-[#9F3E1E]">
+      {error}
+    </p>
+  );
+
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-[#231A14]/45 backdrop-blur-[2px] md:items-center md:p-4">
       <div className="no-scrollbar max-h-[88dvh] w-full max-w-[430px] overflow-y-auto rounded-t-3xl border border-[#E8DCCA] bg-[#FAF5EC] p-5 shadow-2xl md:rounded-3xl">
@@ -223,7 +258,7 @@ export function FamilySheet({
               onClose();
             }}
             aria-label="Close family circle"
-            className="rounded-full p-2 text-[#6E5B4B] hover:bg-[#E8DCCA]/60"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[#6E5B4B] hover:bg-[#E8DCCA]/60"
           >
             <X className="h-5 w-5" />
           </button>
@@ -238,24 +273,21 @@ export function FamilySheet({
             <input
               value={familyName}
               onChange={(e) => setFamilyName(e.target.value)}
-              className="flex-1 rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-1.5 text-sm font-medium focus:border-[#2F6B55] focus:outline-none"
+              aria-label="Family name"
+              className="min-h-11 min-w-0 flex-1 rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 text-base font-medium focus:border-[#2F6B55] focus:outline-none"
             />
             <button
               type="button"
               onClick={handleSaveFamilyName}
               disabled={savingFamily}
-              className="rounded-xl bg-[#231A14] px-3 py-1.5 text-xs font-semibold text-[#FAF5EC]"
+              className="min-h-11 rounded-xl bg-[#231A14] px-4 text-xs font-semibold text-[#FAF5EC]"
             >
               {savingFamily ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Save"}
             </button>
           </div>
         </div>
 
-        {error && (
-          <p className="mb-3 rounded-xl bg-[#C2522D]/10 px-3 py-2 text-xs text-[#9F3E1E]">
-            {error}
-          </p>
-        )}
+        {!formOpen && errorBox}
 
         {/* Member List */}
         <div className="space-y-2">
@@ -293,7 +325,7 @@ export function FamilySheet({
                     type="button"
                     onClick={() => startEdit(m)}
                     aria-label={`Edit ${m.name}`}
-                    className="rounded-lg p-1.5 text-[#6E5B4B] hover:bg-[#E8DCCA]/70"
+                    className="flex h-11 w-11 items-center justify-center rounded-lg text-[#6E5B4B] hover:bg-[#E8DCCA]/70"
                   >
                     <Pencil className="h-3.5 w-3.5" />
                   </button>
@@ -301,7 +333,7 @@ export function FamilySheet({
                     <button
                       type="button"
                       onClick={() => handleDeleteMember(m.id, m.name)}
-                      className="rounded-lg bg-[#C2522D] px-2 py-1 text-[10px] font-bold text-white"
+                      className="min-h-11 rounded-lg bg-[#C2522D] px-3 text-xs font-bold text-white"
                     >
                       Remove?
                     </button>
@@ -310,7 +342,7 @@ export function FamilySheet({
                       type="button"
                       onClick={() => setConfirmDeleteId(m.id)}
                       aria-label={`Delete ${m.name}`}
-                      className="rounded-lg p-1.5 text-[#8E7A68] hover:bg-[#C2522D]/10 hover:text-[#C2522D]"
+                      className="flex h-11 w-11 items-center justify-center rounded-lg text-[#8E7A68] hover:bg-[#C2522D]/10 hover:text-[#C2522D]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -325,7 +357,7 @@ export function FamilySheet({
                     type="button"
                     onClick={() => handleLink(m)}
                     disabled={linkBusy}
-                    className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold disabled:opacity-60 ${
+                    className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold disabled:opacity-60 ${
                       confirmResetId === m.id ? "bg-[#C2522D] text-white" : "bg-[#2F6B55]/12 text-[#2F6B55]"
                     }`}
                   >
@@ -366,36 +398,104 @@ export function FamilySheet({
         </div>
 
         {/* Add / Edit Form */}
-        {showAdd || editingId ? (
+        {formOpen ? (
           <div className="mt-4 space-y-2.5 rounded-2xl border border-[#2F6B55]/35 bg-[#FFFBF4] p-3.5">
             <p className="text-xs font-bold text-[#2F6B55]">
               {editingId ? "Edit family member" : "Add family member"}
             </p>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Name (e.g., Thatha / Nani / Rohan)"
-              className="w-full rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
-            />
+            <label className={LABEL}>
+              Name
+              <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" className={FIELD} />
+            </label>
             <div className="grid grid-cols-2 gap-2">
-              <input
-                value={relation}
-                onChange={(e) => setRelation(e.target.value)}
-                placeholder="Relation (e.g. Uncle)"
-                className="rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
-              />
-              <input
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                placeholder="City (e.g. Hubballi)"
-                className="rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
-              />
+              <label className={LABEL}>
+                Relation
+                <input
+                  value={relation}
+                  onChange={(e) => setRelation(e.target.value)}
+                  placeholder="Uncle"
+                  className={FIELD}
+                />
+              </label>
+              <label className={LABEL}>
+                City
+                <input
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  placeholder="Hubballi"
+                  className={FIELD}
+                />
+              </label>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <label className={LABEL}>
+              Country they live in
+              <select value={country} onChange={(e) => setCountry(e.target.value)} className={FIELD}>
+                <option value="">Not chosen</option>
+                {COUNTRIES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className={LABEL}>
+              Time zone
+              <select value={timezone} onChange={(e) => setTimezone(e.target.value)} className={FIELD}>
+                <option value="">Not chosen</option>
+                {timezone && !nearZones.includes(timezone) && (
+                  <option value={timezone}>{zoneLabel(timezone)}</option>
+                )}
+                {nearZones.length > 0 && (
+                  <optgroup label={COUNTRIES.find((c) => c.code === country)?.name}>
+                    {nearZones.map((z) => (
+                      <option key={z} value={z}>
+                        {zoneLabel(z)}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                <optgroup label="All time zones">
+                  {allZones
+                    .filter((z) => z !== timezone && !nearZones.includes(z))
+                    .map((z) => (
+                      <option key={z} value={z}>
+                        {zoneLabel(z)}
+                      </option>
+                    ))}
+                </optgroup>
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={() => setTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone)}
+              className="min-h-11 w-full rounded-xl border border-[#2F6B55]/50 px-3 text-sm font-semibold text-[#2F6B55]"
+            >
+              My time zone is the same
+            </button>
+            <label className={LABEL}>
+              Phone (optional)
+              <input
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+"
+                aria-describedby="phone-check"
+                className={FIELD}
+              />
+            </label>
+            <p
+              id="phone-check"
+              aria-live="polite"
+              className={`text-sm ${checkedPhone ? "font-semibold text-[#2F6B55]" : "text-[#6E5B4B]"}`}
+            >
+              {checkedPhone?.shown ?? (phoneRefused ? PHONE_HELP : "")}
+            </p>
+            <label className={LABEL}>
+              Language
               <select
                 value={preferredLang}
                 onChange={(e) => setPreferredLang(e.target.value as SupportedLang)}
-                className="rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
+                className={FIELD}
               >
                 {LANGUAGE_LIST.map((l) => (
                   <option key={l.code} value={l.code}>
@@ -403,62 +503,60 @@ export function FamilySheet({
                   </option>
                 ))}
               </select>
+            </label>
+            <label className={LABEL}>
+              How often to call
               <select
                 value={targetEveryDays}
                 onChange={(e) => setTargetEveryDays(Number(e.target.value))}
-                aria-label="Target call frequency"
-                className="rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
+                className={FIELD}
               >
-                <option value={2}>Call every 2 days</option>
-                <option value={3}>Call every 3 days</option>
-                <option value={4}>Call every 4 days</option>
-                <option value={7}>Call weekly (7d)</option>
-                <option value={14}>Call every 2 weeks</option>
+                <option value={2}>Every 2 days</option>
+                <option value={3}>Every 3 days</option>
+                <option value={4}>Every 4 days</option>
+                <option value={7}>Every week</option>
+                <option value={14}>Every 2 weeks</option>
               </select>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="Phone with country code"
-                className="rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
-              />
+            </label>
+            <label className={LABEL}>
+              Voice that reads for them
               <select
                 value={voiceGender}
                 onChange={(e) => setVoiceGender(e.target.value as "female" | "male")}
-                aria-label="Voice gender"
-                className="rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
+                className={FIELD}
               >
                 <option value="female">Female voice</option>
                 <option value="male">Male voice</option>
               </select>
-            </div>
-            <input
-              value={bio}
-              onChange={(e) => setBio(e.target.value)}
-              placeholder="Short note (loves cricket, morning walks...)"
-              className="w-full rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
-            />
+            </label>
+            <label className={LABEL}>
+              About them
+              <input
+                value={bio}
+                onChange={(e) => setBio(e.target.value)}
+                placeholder="Loves cricket, morning walks"
+                className={FIELD}
+              />
+            </label>
             {hasLinks && editingId !== session.memberId && (
-              <select
-                value={role}
-                onChange={(e) => setRole(e.target.value as Role)}
-                aria-label="What their private link lets them do"
-                className="w-full rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none"
-              >
-                <option value="" disabled>
-                  What can they do?
-                </option>
-                <option value="caller">{ROLE_LABELS.caller}</option>
-                <option value="elder">{ROLE_LABELS.elder}</option>
-              </select>
+              <label className={LABEL}>
+                What their private link lets them do
+                <select value={role} onChange={(e) => setRole(e.target.value as Role)} className={FIELD}>
+                  <option value="" disabled>
+                    Choose one
+                  </option>
+                  <option value="caller">{ROLE_LABELS.caller}</option>
+                  <option value="elder">{ROLE_LABELS.elder}</option>
+                </select>
+              </label>
             )}
+            {errorBox}
             <div className="flex gap-2 pt-1">
               <button
                 type="button"
                 onClick={handleSaveMember}
                 disabled={saving}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#2F6B55] py-2.5 text-xs font-semibold text-white"
+                className="flex flex-1 items-center justify-center gap-1.5 min-h-12 rounded-xl bg-[#2F6B55] text-sm font-semibold text-white"
               >
                 {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
                 {editingId ? "Save Changes" : "Add to Circle"}
@@ -466,7 +564,7 @@ export function FamilySheet({
               <button
                 type="button"
                 onClick={resetForm}
-                className="rounded-xl border border-[#E8DCCA] px-3 py-2.5 text-xs font-semibold text-[#6E5B4B]"
+                className="min-h-12 rounded-xl border border-[#E8DCCA] px-4 text-sm font-semibold text-[#6E5B4B]"
               >
                 Cancel
               </button>
