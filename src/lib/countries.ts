@@ -103,7 +103,7 @@ const INDIC_DIGIT = /[\u0966-\u096F\u09E6-\u09EF\u0A66-\u0A6F\u0AE6-\u0AEF\u0B66
 function tidy(raw: string): string {
   return raw
     .normalize("NFKC") // full-width plus and digits, non-breaking space and hyphen
-    .replace(/[\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, "") // direction marks
+    .replace(/[\u200B-\u200D\uFEFF\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, "") // zero-width and direction marks
     .replace(INDIC_DIGIT, (d) => String((d.charCodeAt(0) & 0x7f) - 0x66))
     .trim()
     .replace(/^\(\s*\+/, "+(");
@@ -136,17 +136,32 @@ export function normalisePhone(raw: string, countryCode: string): string | null 
   } else {
     const country = COUNTRIES.find((c) => c.code === countryCode);
     if (!country) return null;
+    // A typed 0 proves the number is local.
+    const typedZero = digits.startsWith("0");
     if (TRUNK_ZERO.has(country.code)) digits = digits.replace(/^0/, "");
     else if (country.dial === "+1") digits = digits.replace(/^1/, "");
     if (digits.startsWith("0") && country.code !== "IT") return null;
     const dial = country.dial.slice(1);
+    // Without that 0, "49 341 123456" could be local or already carry its code.
+    // Guessing could ring a stranger. Italy: only "39 0..." is in doubt, as
+    // mobiles start with 39 too.
+    const rest = digits.slice(dial.length);
+    if (
+      !typedZero &&
+      digits.startsWith(dial) &&
+      (country.code !== "IT" || rest.startsWith("0")) &&
+      fits(country.code, digits) &&
+      fits(country.code, rest)
+    ) {
+      return null;
+    }
     // Too long, but it is the chosen country's code and then a whole number.
     if (
       digits.length > LENGTHS[country.code][1] &&
       digits.startsWith(dial) &&
-      fits(country.code, digits.slice(dial.length))
+      fits(country.code, rest)
     ) {
-      digits = digits.slice(dial.length);
+      digits = rest;
     }
     if (!fits(country.code, digits)) return null;
     digits = dial + digits;

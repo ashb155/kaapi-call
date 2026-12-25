@@ -119,3 +119,26 @@ test("emergency numbers change only on purpose", () => {
   };
   assert.deepEqual(Object.fromEntries(COUNTRIES.map((c) => [c.code, c.emergency])), expected);
 });
+
+test("a number pasted without its + never gets the country code twice", () => {
+  const rows: [string, string, string | null][] = [
+    ["49 4131 12345", "DE", null],
+    ["49 341 123456", "DE", null],
+    ["64 9 123 4567", "NZ", null],
+    ["64 21 123 456", "NZ", null],
+    ["39 02 123456", "IT", null],
+    ["46 8 123 456", "SE", null],
+    ["60 3 123 4567", "MY", null],
+    ["82 2 1234 5678", "KR", null],
+    // A typed 0 proves it is local. An Italian mobile can start with 39.
+    ["06 491 2345", "NZ", "+6464912345"],
+    ["391 123 4567", "IT", "+393911234567"],
+  ];
+  for (const [raw, country, expected] of rows) {
+    assert.equal(normalisePhone(raw, country), expected, `${raw} + ${country}`);
+  }
+});
+
+test("zero-width characters are ignored", () => {
+  assert.equal(normalisePhone("\uFEFF+91\u200B98765\u200C432\u200D10", ""), "+919876543210");
+});
