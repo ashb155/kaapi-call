@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Accessibility, Images, Loader2, MessageCircleHeart, PhoneCall, Radio, Users } from "lucide-react";
+import { chooseEpisode } from "@/lib/choose-episode";
 import { SEED_EPISODE } from "@/lib/seed";
 import { isSupportedLang, LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
 import type {
@@ -42,8 +43,9 @@ export function KaapiCallApp() {
   const [notes, setNotes] = useState<VoiceNote[]>([]);
   const [nudges, setNudges] = useState<CallNudge[]>([]);
   const [reminders, setReminders] = useState<CallReminder[]>([]);
-  const [episode, setEpisode] = useState<WeeklyEpisode>(SEED_EPISODE);
   const [episodes, setEpisodes] = useState<WeeklyEpisode[]>([SEED_EPISODE]);
+  const [pickedEpisodeId, setPickedEpisodeId] = useState<string | null>(null);
+  const episode = chooseEpisode(episodes, pickedEpisodeId);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [stats, setStats] = useState<BackendStats | null>(null);
   // Kept here, not in the Group tab, so switching tabs doesn't lose a recording that failed to send
@@ -147,7 +149,6 @@ export function KaapiCallApp() {
       if (Array.isArray(d.notes)) setNotes(d.notes);
       if (Array.isArray(d.nudges)) setNudges(d.nudges);
       if (Array.isArray(d.reminders)) setReminders(d.reminders);
-      if (d.episode?.segments?.length) setEpisode(d.episode);
       if (Array.isArray(d.episodes) && d.episodes.length) setEpisodes(d.episodes);
       if (Array.isArray(d.memories)) setMemories(d.memories);
       if (d.stats) setStats(d.stats);
@@ -175,8 +176,15 @@ export function KaapiCallApp() {
   // The password is entered in another tab, so look again on coming back to this one
   useEffect(() => {
     if (!locked) return;
+    const lookAgain = () => {
+      if (document.visibilityState === "visible") hydrateFromBackend();
+    };
     window.addEventListener("focus", hydrateFromBackend);
-    return () => window.removeEventListener("focus", hydrateFromBackend);
+    document.addEventListener("visibilitychange", lookAgain);
+    return () => {
+      window.removeEventListener("focus", hydrateFromBackend);
+      document.removeEventListener("visibilitychange", lookAgain);
+    };
   }, [locked]);
 
   // Live updates can stop for good when the server restarts, so ask too while a note is being read
@@ -204,23 +212,34 @@ export function KaapiCallApp() {
     hydrateFromBackend();
 
     // Real-time Server-Sent Events sync across tabs / phones
-    const es = new EventSource("/api/events");
-    es.onopen = () => {
-      setLiveConnected(true);
-      hydrateFromBackend(); // catch up on anything missed while the phone was asleep
-    };
-    es.onerror = () => setLiveConnected(false);
-    es.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data) as { topic?: string };
-        if (msg.topic && msg.topic !== "connected") {
-          hydrateFromBackend();
+    let es: EventSource;
+    let reopen: number | undefined;
+    const connect = () => {
+      es = new EventSource("/api/events");
+      es.onopen = () => {
+        setLiveConnected(true);
+        hydrateFromBackend(); // catch up on anything missed while the phone was asleep
+      };
+      es.onerror = () => {
+        setLiveConnected(false);
+        // The browser retries a dropped connection itself, but gives up after an error answer
+        // such as a 401 or a 502. Only then is this one closed, so two are never open.
+        if (es.readyState === EventSource.CLOSED) reopen = window.setTimeout(connect, 5000);
+      };
+      es.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data) as { topic?: string };
+          if (msg.topic && msg.topic !== "connected") {
+            hydrateFromBackend();
+          }
+        } catch {
+          // ignore keepalives
         }
-      } catch {
-        // ignore keepalives
-      }
+      };
     };
+    connect();
     return () => {
+      window.clearTimeout(reopen);
       es.close();
     };
   }, []);
@@ -623,9 +642,9 @@ export function KaapiCallApp() {
                   seniorMode={seniorMode}
                   appMode={appMode}
                   onChangeLang={setDisplayLang}
-                  onSelectEpisode={(ep) => setEpisode(ep)}
+                  onSelectEpisode={(ep) => setPickedEpisodeId(ep.id)}
                   onEpisodeGenerated={(ep, archive) => {
-                    setEpisode(ep);
+                    setPickedEpisodeId(ep.id);
                     setEpisodes(archive);
                     hydrateFromBackend();
                     showToast("Fresh Sunday edition saved to archive!");
