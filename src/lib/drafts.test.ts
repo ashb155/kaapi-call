@@ -92,10 +92,10 @@ test("no page or component sends anything without saying whose it is", () => {
 
 test("every tab and sheet starts again for a new person", () => {
   const app = fs.readFileSync(path.join(__dirname, "..", "components", "KaapiCallApp.tsx"), "utf8");
-  const used = app.match(/<\w+(Tab|Sheet)\n/g) ?? [];
+  const used = app.match(/<\w+(Tab|Sheet)\r?\n/g) ?? [];
   const keyed = app.match(/<React\.Fragment key=\{session\.memberId\}>.*?<\/React\.Fragment>/gs) ?? [];
   assert.equal(used.length, 6);
-  assert.deepEqual(keyed.join().match(/<\w+(Tab|Sheet)\n/g), used);
+  assert.deepEqual(keyed.join().match(/<\w+(Tab|Sheet)\r?\n/g), used);
   // Two neighbours with the same key would leave the last person's sheet on screen
   assert.equal(app.split("key={session.memberId}").length - 1, keyed.length);
 });
