@@ -14,6 +14,11 @@ export function sameToken(a: string, b: string): boolean {
   return diff === 0;
 }
 
+/** SITE_PASSWORD without the stray spaces or newline a paste can add. Blank counts as not set. */
+export function cleanPassword(value: string | undefined): string | undefined {
+  return value?.trim() || undefined;
+}
+
 const PUBLIC_PATHS = ["/unlock", "/api/unlock", "/api/status", "/icon.svg", "/manifest.json", "/sw.js"];
 
 export function isPublicPath(pathname: string): boolean {
@@ -26,10 +31,10 @@ export async function siteAccess(input: {
   cookie: string | undefined;
   pathname: string;
 }): Promise<"allow" | "locked" | "misconfigured"> {
-  const { password, production, cookie, pathname } = input;
+  const { production, cookie, pathname } = input;
+  const password = cleanPassword(input.password);
   if (pathname === "/api/status") return "allow";
-  // A blank password counts as not set, so a live site is never open by accident.
-  if (!password?.trim()) return production ? "misconfigured" : "allow";
+  if (!password) return production ? "misconfigured" : "allow";
   if (isPublicPath(pathname)) return "allow";
   return cookie && sameToken(cookie, await siteToken(password)) ? "allow" : "locked";
 }
@@ -41,6 +46,7 @@ export function safeNextPath(next: string | null | undefined): string {
   const base = "http://site.invalid";
   const url = URL.canParse(next, base) ? new URL(next, base) : null;
   if (url?.origin !== base || url.pathname.startsWith("//")) return "/";
+  if (/^\/unlock\/?$/.test(url.pathname)) return "/"; // Or the right password leads back to the form.
   return url.pathname + url.search;
 }
 
@@ -54,12 +60,14 @@ export function clientAddress(forwardedFor: string | null): string {
 }
 
 // ponytail: kept in memory, so it resets on restart and covers one server. Move to the database if we run more.
-let tries: { address: string; at: number }[] = [];
+let failures: { address: string; at: number }[] = [];
 
-/** Counts one password try. False when over 10 a minute for an address, or 60 a minute in total. */
-export function allowTry(address: string, now = Date.now()): boolean {
-  tries = tries.filter((t) => now - t.at < 60_000);
-  if (tries.length >= 60 || tries.filter((t) => t.address === address).length >= 10) return false;
-  tries.push({ address, at: now });
-  return true;
+/** True after 10 wrong passwords in a minute from this address, or 600 in a minute from everyone. */
+export function isLimited(address: string, now = Date.now()): boolean {
+  failures = failures.filter((f) => now - f.at < 60_000);
+  return failures.length >= 600 || failures.filter((f) => f.address === address).length >= 10;
+}
+
+export function recordFailure(address: string, now = Date.now()): void {
+  failures.push({ address, at: now });
 }

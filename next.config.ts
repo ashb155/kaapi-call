@@ -6,8 +6,10 @@ const nextConfig: NextConfig = {
   },
   serverExternalPackages: ["node:sqlite"],
   experimental: {
-    // With middleware on, Next cuts request bodies at 10 MB by default. Uploads may be 15 MB.
-    middlewareClientMaxBodySize: "50mb",
+    // Just above the 15 MB upload cap in src/lib/storage.ts, and no higher: with middleware on, Next
+    // holds each body in memory up to this size, even for visitors without the password.
+    // Longer bodies are cut short, so raise both together.
+    middlewareClientMaxBodySize: "16mb",
   },
 };
 
