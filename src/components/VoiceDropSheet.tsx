@@ -17,7 +17,7 @@ import {
 import { longest, whyStopped } from "@/lib/note-length";
 import { useUnsent } from "@/lib/phone-store";
 import type { Session } from "@/lib/session";
-import { TOO_BIG, type FamilyMember, type SupportedLang, type VoiceNote } from "@/lib/types";
+import { MAX_TYPED, TOO_BIG, typedTooLong, type FamilyMember, type SupportedLang, type VoiceNote } from "@/lib/types";
 import { clock, recordClip, RECORDER_ERRORS, useRecorder, useRest } from "@/lib/use-recorder";
 import { ListenHere } from "./AfterCall";
 import { Problem, useProblem } from "./Message";
@@ -133,6 +133,11 @@ export function VoiceDropSheet({
     }
     if (!speaker) {
       problemWith("Choose who is speaking first.");
+      return;
+    }
+    // Before a recording is stored with these words: after that they can't be made shorter
+    if (text.length > MAX_TYPED[session.kind]) {
+      problemWith(typedTooLong(session.kind), audio?.id ?? "words");
       return;
     }
     rec.stop(); // a microphone still waiting for permission must not start recording during the send
