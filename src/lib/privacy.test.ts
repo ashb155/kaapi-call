@@ -37,7 +37,7 @@ beforeEach(() => {
       return Response.json({ choices: [{ message: { content } }] });
     }
     if (u.endsWith("/systemone")) {
-      return Response.json({ answers: { worry: { noul: 0.9 }, over: { noul: 0.1 }, call: { noul: 0.9 } } });
+      return Response.json({ answers: { worry: { noul: 0.9 }, over: { noul: 0.1 }, call: { noul: 0.9 }, body: { noul: 0 } } });
     }
     if (u.endsWith("/translate")) return Response.json({ translated_text: `[${body.target_language_code}] ${body.input}` });
     if (u.endsWith("/text-to-speech")) return Response.json({ audios: [Buffer.from("fake wav").toString("base64")] });
@@ -536,40 +536,6 @@ test("a caller can't lock themselves out", async () => {
   assert.equal((await call("api/members/[id]", { ...me, method: "DELETE" })).status, 400);
   assert.equal((await call("api/members/[id]", { ...me, method: "PATCH", json: { role: "elder" } })).status, 400);
   assert.equal((await call("api/state", { cookie: a.cookie })).status, 200);
-});
-
-test("the sample: each visitor has their own session, any sample person can speak, and it gives out no links", async () => {
-  const visit = async () => cookieFrom(await call("api/families", { json: { sample: true } }));
-  const [one, two] = [await visit(), await visit()];
-  assert.notEqual(one, two);
-  const state = await getState(one); // still works after the second visitor came in
-  assert.equal(state.session.kind, "sample");
-  assert.ok(state.episodes.length > 0 && state.memories.length > 0);
-  // An open page can tell that the next visitor has come, though both are the same person
-  const [again, next] = [await getState(one), await getState(two)];
-  assert.equal(next.session.memberId, state.session.memberId);
-  assert.deepEqual([again.visit === state.visit, next.visit === state.visit], [true, false]);
-  assert.ok(!one.includes(state.visit)); // and it isn't part of the link
-  assert.ok(!state.radar.some((c: { memberId: string }) => c.memberId === state.session.memberId));
-
-  const asAjji = await call("api/voice-note", { cookie: one, form: { file: recording(), memberId: "ajji", sourceLabel: "mic" } });
-  assert.equal((await asAjji.json()).note.memberId, "ajji");
-  const { a } = await twoFamilies();
-  const outside = await call("api/voice-note", { cookie: one, form: { file: recording(), memberId: a.me, sourceLabel: "mic" } });
-  assert.equal(outside.status, 404);
-
-  for (const reset of [false, true]) {
-    assert.equal((await call("api/links", { cookie: one, json: { memberId: "ajji", reset } })).status, 403);
-  }
-  const role = { cookie: one, method: "PATCH", json: { role: "elder" }, params: { id: "ajji" } };
-  assert.equal((await call("api/members/[id]", role)).status, 403);
-  for (const answer of [
-    call("api/episode", { cookie: one, json: {} }),
-    call("api/memory", { cookie: one, form: { title: "x" } }),
-    call("api/ask", { cookie: one, json: { question: "x" } }),
-  ]) {
-    assert.equal((await answer).status, 403);
-  }
 });
 
 test("Range: the last bytes, a middle part, and one that isn't there", async () => {

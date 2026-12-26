@@ -3,9 +3,9 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { emitLiveUpdate } from "./events";
 import { decideRadar, type NoteReading, type RadarCard } from "./radar";
-import { SEED_EPISODE, SEED_EPISODE_KN, SEED_FAMILY, SEED_MEMORIES, SEED_NOTES, SEED_READINGS } from "./seed";
+import { SEED_EPISODE, SEED_EPISODE_KN, SEED_FAMILY, SEED_MEMORIES, SEED_NOTES } from "./seed";
 import type { Session } from "./session";
-import { getDataRoot } from "./storage";
+import { deleteMediaByUrl, getDataRoot } from "./storage";
 import type {
   BackendStats,
   CallLogEntry,
@@ -23,8 +23,22 @@ import type {
 } from "./types";
 import { eveningFor, isSameLocalDay, isTimeZone, repeatsAround } from "./when";
 
-/** The made-up family. In a database from before private links it is the only one. */
+/**
+ * The made-up family that visitors once shared. In a database from before private links it is the only one, and
+ * may hold a real family's recordings. Nobody new enters it, and it is never deleted.
+ */
 export const SAMPLE_FAMILY_ID = "fam-kaapi-default";
+
+// Now each visitor gets a copy of their own. Only this file makes ids that begin like this.
+const COPY = "sample-";
+const IS_COPY = `kind = 'sample' AND id GLOB '${COPY}*'`;
+const HOUR_MS = 3600_000;
+const COPY_MS = 24 * HOUR_MS; // how long a copy lasts
+const COPIES_A_DAY = 200;
+/** What samples may use of Sarvam in 24 hours: one copy, and all of them together. SAMPLE_NOTES_A_DAY changes the 40. */
+const SAMPLE_SHARE = { notes: { copy: 10, day: 40 }, characters: { copy: 8000, day: 40_000 } };
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+
 const SAMPLE_ZONE = "Asia/Kolkata"; // all of them live in India
 
 let _db: DatabaseSync | null = null;
@@ -40,6 +54,7 @@ function getDb(): DatabaseSync {
   addKannadaShow(db);
   _db = db;
   failInterrupted(db);
+  deleteEndedCopies(db);
   return db;
 }
 
@@ -217,6 +232,14 @@ function initSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL
     );
 
+    -- What samples used of Sarvam. A row stays when its note or its family is deleted, because it was paid for.
+    CREATE TABLE IF NOT EXISTS sample_costs (
+      family_id TEXT NOT NULL,
+      at TEXT NOT NULL,
+      what TEXT NOT NULL, -- 'notes' or 'characters'
+      amount INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS call_reminders (
       id TEXT PRIMARY KEY,
       family_id TEXT NOT NULL,
@@ -282,7 +305,6 @@ function initSchema(db: DatabaseSync): void {
   try {
     // Empty for a note nobody has judged. It counts as asking for a call.
     db.exec("ALTER TABLE voice_notes ADD COLUMN reading_json TEXT;");
-    seedReadings(db);
   } catch {
     // Column already exists
   }
@@ -302,34 +324,26 @@ function daysSinceIso(iso: string): number {
   return Math.max(0, Math.floor(diffMs / 86400000));
 }
 
-/** The sample notes never went through the AI, so their readings are written by hand like the notes. */
-function seedReadings(db: DatabaseSync): void {
-  const update = db.prepare("UPDATE voice_notes SET reading_json = ? WHERE family_id = ? AND id = ?");
-  for (const [noteId, reading] of Object.entries(SEED_READINGS)) {
-    update.run(JSON.stringify(reading), SAMPLE_FAMILY_ID, noteId);
-  }
+function seedIfEmpty(db: DatabaseSync): void {
+  if (db.prepare("SELECT 1 FROM families WHERE id = ?").get(SAMPLE_FAMILY_ID)) return;
+  insertSample(db, SAMPLE_FAMILY_ID, "");
+  insertEpisode(db, SAMPLE_FAMILY_ID, SEED_EPISODE);
 }
 
-function seedIfEmpty(db: DatabaseSync): void {
-  const row = db
-    .prepare("SELECT COUNT(*) as cnt FROM families WHERE id = ?")
-    .get(SAMPLE_FAMILY_ID) as { cnt: number };
-  if (row && Number(row.cnt) > 0) return;
-
-  const now = new Date().toISOString();
+/** One sample family. `own` goes in front of every id in it, so that two of them share none. */
+function insertSample(db: DatabaseSync, familyId: string, own: string): void {
   db.prepare(
-    "INSERT INTO families (id, code, name, created_at, kind) VALUES (?, ?, ?, ?, 'sample')"
-  ).run(SAMPLE_FAMILY_ID, "KAAPI-2026", "Our Family Circle", now);
+    "INSERT INTO families (id, code, name, created_at, kind) VALUES (?, ?, 'Sample family', ?, 'sample')"
+  ).run(familyId, crypto.randomUUID(), ago(0));
 
   const insertMember = db.prepare(`
-    INSERT INTO members (id, family_id, name, relation, city, phone, preferred_lang, avatar_initials, accent_color, bio, last_called_at, voice_gender, timezone, country)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO members (id, family_id, name, relation, city, phone, preferred_lang, avatar_initials, accent_color, bio, last_called_at, target_every_days, voice_gender, timezone, country)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'IN')
   `);
   for (const m of SEED_FAMILY) {
-    const lastCalledAt = new Date(Date.now() - m.lastCalledDaysAgo * 86400000).toISOString();
     insertMember.run(
-      m.id,
-      SAMPLE_FAMILY_ID,
+      own + m.id,
+      familyId,
       m.name,
       m.relation,
       m.city,
@@ -338,24 +352,24 @@ function seedIfEmpty(db: DatabaseSync): void {
       m.avatarInitials,
       m.accentColor,
       m.bio,
-      lastCalledAt,
-      m.voiceGender || "female",
-      SAMPLE_ZONE,
-      "IN"
+      ago(m.lastCalledDaysAgo * 24 * HOUR_MS),
+      m.targetEveryDays ?? 4,
+      m.voiceGender ?? "female",
+      SAMPLE_ZONE
     );
   }
 
   const insertNote = db.prepare(`
-    INSERT INTO voice_notes (id, family_id, member_id, created_at, duration_sec, language, original_transcript, english_summary, translations_json, mood, urgency, source_label, audio_url, source_mode)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO voice_notes (id, family_id, member_id, created_at, duration_sec, language, original_transcript, english_summary, translations_json, mood, urgency, source_label, audio_url, source_mode, reading_json)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   for (const n of SEED_NOTES) {
     insertNote.run(
-      n.id,
-      SAMPLE_FAMILY_ID,
-      n.memberId,
-      n.createdAt,
-      n.durationSec,
+      own + n.id,
+      familyId,
+      own + n.memberId,
+      ago(n.hoursAgo * HOUR_MS),
+      n.durationSec ?? 0,
       n.language,
       n.originalTranscript,
       n.englishSummary,
@@ -363,14 +377,11 @@ function seedIfEmpty(db: DatabaseSync): void {
       n.mood,
       n.urgency,
       n.sourceLabel,
-      null,
-      n.sourceMode
+      n.audioUrl ?? null,
+      n.sourceMode,
+      JSON.stringify(n.reading)
     );
   }
-
-  seedReadings(db);
-
-  insertEpisode(db, SAMPLE_FAMILY_ID, SEED_EPISODE);
 
   const insertMem = db.prepare(`
     INSERT INTO memories (id, family_id, title, year_label, place_label, member_id, image_url, illustration_key, extracted_text, doc_ai_status, interview_prompt_json, story_language, story_transcript, story_translations_json, story_audio_url, created_at, source_mode)
@@ -378,12 +389,12 @@ function seedIfEmpty(db: DatabaseSync): void {
   `);
   for (const mem of SEED_MEMORIES) {
     insertMem.run(
-      mem.id,
-      SAMPLE_FAMILY_ID,
+      own + mem.id,
+      familyId,
       mem.title,
       mem.yearLabel,
       mem.placeLabel,
-      mem.memberId,
+      own + mem.memberId,
       null,
       mem.illustrationKey ?? null,
       mem.extractedText ?? null,
@@ -393,12 +404,46 @@ function seedIfEmpty(db: DatabaseSync): void {
       mem.storyTranscript ?? null,
       mem.storyTranslations ? JSON.stringify(mem.storyTranslations) : null,
       null,
-      mem.createdAt,
+      ago(mem.hoursAgo * HOUR_MS),
       mem.sourceMode
     );
   }
 
-  seedDefaultReminders(db);
+  insertSampleReminders(db, familyId, own);
+}
+
+const ENDED = `${IS_COPY} AND created_at < ?`;
+
+/**
+ * Deletes the copies that ended, with their files. Nothing else can match: a real family's kind isn't 'sample',
+ * and the old shared one's id doesn't begin like a copy's. A file that anybody else uses stays.
+ * It waits 10 minutes after the end, so a note that was just arriving or being read is finished with first.
+ */
+function deleteEndedCopies(db: DatabaseSync): void {
+  const end = ago(COPY_MS + 10 * 60_000);
+  try {
+    const files = db
+      .prepare(
+        `WITH ended AS (SELECT id FROM families WHERE ${ENDED}),
+         used AS (
+           SELECT family_id, audio_url AS url FROM voice_notes
+           UNION ALL SELECT family_id, audio_url FROM recaps
+           UNION ALL SELECT family_id, image_url FROM memories
+           UNION ALL SELECT family_id, story_audio_url FROM memories
+           UNION ALL SELECT family_id, audio_url FROM tts_cache
+         )
+         SELECT DISTINCT url FROM used mine
+         WHERE url IS NOT NULL AND family_id IN ended
+           AND NOT EXISTS (SELECT 1 FROM used u WHERE u.url = mine.url AND u.family_id NOT IN ended)
+           AND NOT EXISTS (SELECT 1 FROM episodes e WHERE instr(e.segments_json, mine.url) > 0 AND e.family_id NOT IN ended)`
+      )
+      .all(end) as { url: string }[];
+    files.forEach(({ url }) => deleteMediaByUrl(url)); // before the rows, so a crash in between leaves none behind
+    db.prepare(`DELETE FROM tts_cache WHERE family_id IN (SELECT id FROM families WHERE ${ENDED})`).run(end);
+    db.prepare(`DELETE FROM families WHERE ${ENDED}`).run(end); // and with it every row that names it
+  } catch (err) {
+    console.error("Ended samples could not be deleted:", err instanceof Error ? err.name : err); // the next visitor tries again
+  }
 }
 
 /**
@@ -416,12 +461,7 @@ function addKannadaShow(db: DatabaseSync): void {
   db.exec("PRAGMA user_version = 1");
 }
 
-function seedDefaultReminders(db: DatabaseSync): void {
-  const existing = db
-    .prepare("SELECT COUNT(*) as cnt FROM call_reminders WHERE family_id = ?")
-    .get(SAMPLE_FAMILY_ID) as { cnt: number };
-  if (Number(existing?.cnt || 0) > 0) return;
-
+function insertSampleReminders(db: DatabaseSync, familyId: string, own: string): void {
   const now = new Date();
   const at = (days: number, hour: number, minute: number) =>
     new Date(eveningFor(SAMPLE_ZONE, days, now).getTime() + (hour * 60 + minute - (18 * 60 + 30)) * 60000);
@@ -432,43 +472,23 @@ function seedDefaultReminders(db: DatabaseSync): void {
 
   const insertRem = db.prepare(`
     INSERT INTO call_reminders (id, family_id, member_id, title, due_at, recurrence, status, source, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, 'pending', 'auto', ?)
   `);
-  const createdAt = now.toISOString();
-  insertRem.run(
-    "rem-ajji-evening",
-    SAMPLE_FAMILY_ID,
-    "ajji",
-    "Ask Ajji how her knee feels after the rain",
-    next(18, 30).toISOString(),
-    "once",
-    "pending",
-    "auto",
-    createdAt
-  );
-  insertRem.run(
-    "rem-diya-night",
-    SAMPLE_FAMILY_ID,
-    "diya",
-    "2-min hype call for Diya's Monday jury",
-    next(21, 15).toISOString(),
-    "once",
-    "pending",
-    "auto",
-    createdAt
-  );
-  insertRem.run(
-    "rem-sunday-ritual",
-    SAMPLE_FAMILY_ID,
-    "amma",
-    "Weekly Kaapi & Call: listen to Sunday Radio together",
-    sundayMorning.toISOString(),
-    "weekly",
-    "pending",
-    "auto",
-    createdAt
-  );
+  for (const [id, memberId, title, due, recurrence] of [
+    ["rem-ajji-evening", "ajji", "Ask Ajji if the dizziness has stopped", next(18, 30), "once"],
+    ["rem-papa-night", "papa", "Pick the dupatta colour with Papa", next(21, 15), "once"],
+    ["rem-sunday-ritual", "amma", "Weekly Kaapi & Call: listen to Sunday Radio together", sundayMorning, "weekly"],
+  ] as const) {
+    insertRem.run(own + id, familyId, own + memberId, title, due.toISOString(), recurrence, now.toISOString());
+  }
 }
+
+/** The two shows, the same for every copy, so nothing of them is stored in one. Only who a part is about is its own. */
+const sampleShows = (own: string): WeeklyEpisode[] =>
+  [SEED_EPISODE, SEED_EPISODE_KN].map((show) => ({
+    ...show,
+    segments: show.segments.map((part) => (part.memberId ? { ...part, memberId: own + part.memberId } : part)),
+  }));
 
 type StoredReading = NoteReading & Pick<VoiceNote, "quoteTranslations">;
 const readingOf = (r: Record<string, unknown>): StoredReading | null =>
@@ -613,7 +633,8 @@ export function getFullState(familyId: string, me?: string): {
   const epRows = db
     .prepare("SELECT * FROM episodes WHERE family_id = ? ORDER BY created_at DESC LIMIT 12")
     .all(familyId) as Array<Record<string, unknown>>;
-  const episodes: WeeklyEpisode[] = epRows.map((r) => ({
+  const isCopy = famRow.kind === "sample" && familyId.startsWith(COPY);
+  const episodes: WeeklyEpisode[] = isCopy ? sampleShows(`${familyId}-`) : epRows.map((r) => ({
     id: String(r.id),
     editionLabel: String(r.edition_label),
     title: String(r.title),
@@ -806,17 +827,57 @@ export function createFamily(input: {
   return { familyId, memberId: member.id };
 }
 
-/** Who a visitor to the sample family is: Diya, or whoever is first if she was removed. */
-export function getSampleVisitor(): { familyId: string; memberId: string } {
-  const members = getMembers(SAMPLE_FAMILY_ID);
-  const visitor = members.find((m) => m.id === "diya") ?? members[0];
-  return { familyId: SAMPLE_FAMILY_ID, memberId: visitor.id };
+/** A sample family of the visitor's own, in which they are Diya. Null once a day's copies have been made. */
+export function createSampleCopy(): { familyId: string; memberId: string } | null {
+  const db = getDb();
+  deleteEndedCopies(db);
+  const { made } = db
+    .prepare(`SELECT COUNT(*) AS made FROM families WHERE ${IS_COPY} AND created_at >= ?`)
+    .get(ago(24 * HOUR_MS)) as { made: number };
+  if (made >= COPIES_A_DAY) return null;
+
+  const familyId = COPY + crypto.randomUUID();
+  db.exec("BEGIN");
+  try {
+    insertSample(db, familyId, `${familyId}-`);
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+  return { familyId, memberId: `${familyId}-diya` };
 }
+
+/** Counts what a sample is about to use. If it is too much it counts nothing, and says whose share is used up. */
+export function spendInSample(familyId: string, what: keyof typeof SAMPLE_SHARE, amount: number): "copy" | "day" | null {
+  const db = getDb();
+  db.prepare("DELETE FROM sample_costs WHERE at < ?").run(ago(24 * HOUR_MS));
+  const used = db
+    .prepare(
+      `SELECT COALESCE(SUM(amount), 0) AS day, COALESCE(SUM(CASE WHEN family_id = ? THEN amount END), 0) AS copy
+       FROM sample_costs WHERE what = ?`
+    )
+    .get(familyId, what) as { day: number; copy: number };
+  const share = { ...SAMPLE_SHARE[what] };
+  const set = process.env.SAMPLE_NOTES_A_DAY?.trim();
+  if (what === "notes" && set && Number(set) >= 0) share.day = Number(set);
+  if (used.copy + amount > share.copy) return "copy";
+  if (used.day + amount > share.day) return "day";
+  db.prepare("INSERT INTO sample_costs (family_id, at, what, amount) VALUES (?, ?, ?, ?)").run(familyId, ago(0), what, amount);
+  return null;
+}
+
+/** What the database says, whatever a request claims. */
+export const isSampleFamily = (familyId: string): boolean =>
+  getDb().prepare("SELECT 1 FROM families WHERE id = ? AND kind = 'sample'").get(familyId) !== undefined;
+
+/** A sample's token says that it is one, so that its visitor can still be told it ended once it is deleted. */
+export const isSampleToken = (token: string) => token.startsWith(COPY);
 
 const hashToken = (token: string) => crypto.createHash("sha256").update(token).digest("hex");
 
 function insertLink(db: DatabaseSync, familyId: string, memberId: string): string {
-  const token = crypto.randomBytes(32).toString("base64url");
+  const token = (familyId.startsWith(COPY) ? COPY : "") + crypto.randomBytes(32).toString("base64url");
   // Copied from the person's own row, so nobody can get a link into a family they aren't in
   const added = db
     .prepare(
@@ -846,16 +907,17 @@ export function resetLink(familyId: string, memberId: string): string {
   return token;
 }
 
-/** Whose link this is, or null if it was reset, its person was removed, or it never existed. */
+/** Whose link this is, or null if it was reset, its person was removed, its sample ended, or it never existed. */
 export function sessionForToken(token: string): Session | null {
   const r = getDb()
     .prepare(
       `SELECT l.family_id, l.member_id, m.role, f.kind FROM links l
        JOIN members m ON m.id = l.member_id AND m.family_id = l.family_id
        JOIN families f ON f.id = l.family_id
-       WHERE l.token_hash = ? AND m.role IN ('caller', 'elder')`
+       WHERE l.token_hash = ? AND m.role IN ('caller', 'elder')
+         AND l.family_id NOT IN (SELECT id FROM families WHERE ${ENDED})`
     )
-    .get(hashToken(token)) as Record<string, string> | undefined;
+    .get(hashToken(token), ago(COPY_MS)) as Record<string, string> | undefined;
   return r
     ? {
         familyId: r.family_id,
@@ -866,7 +928,10 @@ export function sessionForToken(token: string): Session | null {
     : null;
 }
 
-/** True only if one of this family's own notes, recaps, photos, stories or AI clips uses the file. */
+/** The owner of the sample's own words read aloud. They are the same for every copy, so they are made once. */
+export const SHARED_CLIPS = "shared-sample-clips";
+
+/** True only if one of this family's own notes, recaps, photos, stories or AI clips uses the file. Samples also share some clips. */
 export function mediaBelongsTo(familyId: string, url: string): boolean {
   return Boolean(
     getDb()
@@ -875,6 +940,8 @@ export function mediaBelongsTo(familyId: string, url: string): boolean {
          UNION ALL SELECT 1 FROM recaps WHERE family_id = ?1 AND audio_url = ?2
          UNION ALL SELECT 1 FROM memories WHERE family_id = ?1 AND (image_url = ?2 OR story_audio_url = ?2)
          UNION ALL SELECT 1 FROM tts_cache WHERE family_id = ?1 AND audio_url = ?2
+         UNION ALL SELECT 1 FROM tts_cache WHERE family_id = '${SHARED_CLIPS}' AND audio_url = ?2
+           AND EXISTS (SELECT 1 FROM families WHERE id = ?1 AND kind = 'sample')
          LIMIT 1`
       )
       .get(familyId, url)
@@ -1022,10 +1089,11 @@ export function failVoiceNote(
   if (Number(failed.changes) > 0) emitLiveUpdate(familyId, "notes");
 }
 
-// Only a failed or stuck note can restart, so a double tap starts it once.
-export function restartVoiceNote(familyId: string, id: string): boolean {
+// Only a failed or stuck note can restart, so a double tap starts it once. `may` is asked only when it would.
+export function restartVoiceNote(familyId: string, id: string, may: () => boolean = () => true): boolean {
   const db = getDb();
   failStuck(db);
+  if (getVoiceNote(familyId, id)?.status !== "failed" || !may()) return false;
   const res = db
     .prepare(
       `UPDATE voice_notes SET status = 'processing', fail_reason = NULL, processing_started_at = ?
@@ -1151,10 +1219,11 @@ export function settleRecap(
   return true;
 }
 
-// Only a failed or stuck recap can restart, so a double tap starts it once
-export function restartRecap(familyId: string, id: string): boolean {
+// Only a failed or stuck recap can restart, so a double tap starts it once. `may` is asked only when it would.
+export function restartRecap(familyId: string, id: string, may: () => boolean = () => true): boolean {
   const db = getDb();
   failStuck(db);
+  if (getRecap(familyId, id)?.status !== "failed" || !may()) return false;
   const res = db
     .prepare(
       `UPDATE recaps SET status = 'processing', fail_reason = NULL, processing_started_at = ?
@@ -1171,7 +1240,7 @@ export function dismissRecap(familyId: string, id: string): void {
   const res = getDb()
     .prepare(
       `UPDATE recaps SET status = 'ready', fail_reason = NULL
-       WHERE family_id = ? AND id = ? AND status = 'failed' AND fail_reason = 'no_speech'`
+       WHERE family_id = ? AND id = ? AND status = 'failed' AND fail_reason IN ('no_speech', 'too_long')`
     )
     .run(familyId, id);
   if (Number(res.changes) > 0) emitLiveUpdate(familyId, "calls");

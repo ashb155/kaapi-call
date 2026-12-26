@@ -321,6 +321,7 @@ export function FamilySheet({
                       {m.id === session.memberId && " (you)"}
                     </p>
                     <p className="truncate text-[11px] text-[#6E5B4B]">
+                      {!hasLinks && <strong className="text-[#6B4212]">Sample · </strong>}
                       {[
                         m.relation,
                         m.city,

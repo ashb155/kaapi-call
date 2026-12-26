@@ -2,7 +2,8 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Mic, Square } from "lucide-react";
-import { fetchAs, oneAtATime, useGone } from "@/lib/drafts";
+import { fetchAs, oneAtATime, useGone, whyFailed } from "@/lib/drafts";
+import { longest, TOO_LONG, whyStopped } from "@/lib/note-length";
 import { useUnsent } from "@/lib/phone-store";
 import {
   boxOf,
@@ -15,14 +16,16 @@ import {
   writeWords,
   type RecapBox,
 } from "@/lib/recap-box";
+import type { Session } from "@/lib/session";
 import type { CallLogEntry, CallRecap, CallReminder, FamilyMember } from "@/lib/types";
-import { clock, NOTE_SECONDS, recordClip, useRecorder, useRest, whyItStopped } from "@/lib/use-recorder";
+import { clock, recordClip, useRecorder, useRest } from "@/lib/use-recorder";
 import { Problem, useProblem } from "./Message";
 import { BUTTON, firstName, Listen, QUIET } from "./RadarCard";
 import { OnlyHere, RemoveButton } from "./RemoveButton";
 
 const FAILED: Record<NonNullable<CallRecap["failReason"]>, string> = {
   no_speech: "We couldn't hear any words. The recording is kept.",
+  too_long: `${TOO_LONG} It is kept.`,
   no_key: "We can't read recordings right now. The recording is kept.",
   service: "We couldn't read this. It is kept.",
   interrupted: "We couldn't read this. It is kept.",
@@ -77,10 +80,10 @@ export function Recaps({
     try {
       const res = await fetchAs(meId, `/api/calls/recap/${id}/${how}`, { method: "POST" });
       const data = await res.json();
-      if (!res.ok) throw new Error();
+      if (!res.ok) throw new Error(data.error);
       onData(data);
-    } catch {
-      setError("That didn't work. Please try again.");
+    } catch (err) {
+      setError(whyFailed(err, "That didn't work."));
     }
   }
   return (
@@ -93,10 +96,12 @@ export function Recaps({
           {recap.status === "processing" && <p className="text-sm text-[#4E3F33]">Saved. Reading it now.</p>}
           {recap.status === "failed" && (
             <>
-              <button type="button" onClick={() => change(recap.id, "retry")} className={`${BUTTON} bg-[#9F3E1E] text-white`}>
-                Try again
-              </button>
-              {recap.failReason === "no_speech" && (
+              {recap.failReason !== "too_long" && (
+                <button type="button" onClick={() => change(recap.id, "retry")} className={`${BUTTON} bg-[#9F3E1E] text-white`}>
+                  Try again
+                </button>
+              )}
+              {(recap.failReason === "no_speech" || recap.failReason === "too_long") && (
                 <button type="button" onClick={() => change(recap.id, "dismiss")} className={QUIET}>
                   Dismiss
                 </button>
@@ -113,6 +118,7 @@ export function Recaps({
 
 interface AfterCallProps {
   meId: string;
+  kind: Session["kind"];
   call: CallLogEntry;
   member?: FamilyMember;
   onData: Parameters<typeof Recaps>[0]["onData"];
@@ -121,11 +127,11 @@ interface AfterCallProps {
 }
 
 /** Shown once a call is logged, apart from the card, because the card may have gone by then. */
-export function AfterCall({ meId, call, member, onData, onClose, onSay }: AfterCallProps) {
+export function AfterCall({ meId, kind, call, member, onData, onClose, onSay }: AfterCallProps) {
   useUnsent();
   const box = boxOf(meId, call.id);
   const { text = "", audio = null, audioId = "", items = [], saving = false, problem = null, refused = null } = box ?? {};
-  const rec = useRecorder({ maxSeconds: NOTE_SECONDS });
+  const rec = useRecorder({ maxSeconds: longest(kind) });
   const recording = rec.state === "recording";
   const [resting, rest] = useRest();
   const [undoing, setUndoing] = useState(false);
@@ -150,7 +156,7 @@ export function AfterCall({ meId, call, member, onData, onClose, onSay }: AfterC
     keepRecording(meId, call, clip.blob); // sent with Save, so words can still be typed beside it
     rest();
     if (gone.current) onSay("Not saved yet. The recording is kept on Radar.");
-    else if (!stopTapped.current) setError(whyItStopped(clip.seconds));
+    else if (!stopTapped.current) setError(whyStopped(kind, clip.seconds));
   }
 
   function save() {
@@ -276,7 +282,7 @@ export function AfterCall({ meId, call, member, onData, onClose, onSay }: AfterC
               className={`${recording ? `${BUTTON} bg-[#9F3E1E] text-white` : QUIET} w-full`}
             >
               {recording ? <Square className="h-3.5 w-3.5 fill-current" /> : <Mic className="h-4 w-4" />}
-              {rec.finishing ? "Finishing" : recording ? `Stop recording (${clock(rec.seconds)})` : "Say it instead"}
+              {rec.finishing ? "Finishing" : recording ? `Stop recording (${clock(rec.seconds)})` : `Say it instead${kind === "sample" ? " (up to 25 seconds)" : ""}`}
             </button>
           )}
         </>

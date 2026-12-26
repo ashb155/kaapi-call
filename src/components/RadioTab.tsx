@@ -15,7 +15,7 @@ import {
 import { LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
 import { playRadioChime, speakFallback } from "@/lib/audio";
 import { canUse } from "@/lib/features";
-import { fetchAs, newId } from "@/lib/drafts";
+import { fetchAs, newId, whyFailed } from "@/lib/drafts";
 import { sendNote } from "@/lib/note-box";
 import { recordingNow } from "@/lib/phone-store";
 import type { Session } from "@/lib/session";
@@ -399,8 +399,8 @@ export function RadioTab({
             language: displayLang,
           });
           if (sent) onQuickReplySaved("Voice reply sent to Call Radar & next Sunday's show!");
-        } catch {
-          setError("Your reply wasn't sent. Open Notes to send it again.");
+        } catch (err) {
+          setError(`${whyFailed(err, "Your reply wasn't sent.")} It is kept in Notes.`);
           if (leftTabRef.current) onNotSent();
         } finally {
           setReplySaving(false);

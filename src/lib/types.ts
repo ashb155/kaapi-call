@@ -64,7 +64,7 @@ export interface VoiceNote {
   audioUrl?: string; // local objectURL or base64 data url for session playback
   sourceMode: "live" | "demo";
   status: NoteStatus;
-  failReason?: "no_key" | "no_speech" | "service" | "interrupted";
+  failReason?: "no_key" | "no_speech" | "too_long" | "service" | "interrupted";
   processingStartedAt?: string; // ISO string; also tells one try from the next
   quoteTranslations?: Partial<Record<SupportedLang, string>>; // of the one sentence Radar quotes
 }

@@ -1,19 +1,41 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createFamily, createLink, getSampleVisitor } from "@/lib/db";
+import { createFamily, createLink, createSampleCopy } from "@/lib/db";
 import { isSupportedLang } from "@/lib/languages";
 import { NO_STORE, readJson, setSessionCookie } from "@/lib/session";
+import { clientAddress } from "@/lib/site-password";
 import { isTimeZone } from "@/lib/when";
+
+// ponytail: kept in memory, so a restart forgets it and it covers one server. Move it to the database if we run more.
+let made: { by: string; at: number }[] = [];
+
+/** True once `most` were made from this address in the last hour. If not, this one counts. */
+function tooMany(req: NextRequest, what: "sample" | "family", most: number): boolean {
+  const from = req.headers.get("x-forwarded-for");
+  if (!from) return false; // Next always sets it, so only our own tests get here
+  const by = `${what} ${clientAddress(from)}`;
+  made = made.filter((m) => Date.now() - m.at < 3600_000);
+  if (made.filter((m) => m.by === by).length >= most) return true;
+  made.push({ by, at: Date.now() });
+  return false;
+}
+
+const refuse = (error: string) =>
+  NextResponse.json({ error }, { status: 429, headers: { "Cache-Control": NO_STORE } });
 
 const shortText = (value: unknown) => (typeof value === "string" ? value.trim().slice(0, 60) : "");
 
-/** Starts a real family, or gives this visitor their own way into the sample. Public: there is no session yet. */
+/** Starts a real family, or makes this visitor a sample family of their own. Public: there is no session yet. */
 export async function POST(req: NextRequest) {
   try {
     const body = await readJson(req);
     if (body instanceof NextResponse) return body;
-    let person: { familyId: string; memberId: string };
+    let person: { familyId: string; memberId: string } | null;
     if (body.sample === true) {
-      person = getSampleVisitor();
+      if (tooMany(req, "sample", 20)) {
+        return refuse("Many samples were opened from this connection. Please try again in an hour.");
+      }
+      person = createSampleCopy();
+      if (!person) return refuse("All the samples for today have been opened. Please try again tomorrow.");
     } else {
       const name = shortText(body.familyName);
       const memberName = shortText(body.myName);
@@ -23,6 +45,9 @@ export async function POST(req: NextRequest) {
           { error: "Enter a family name, your name and your language." },
           { status: 400 }
         );
+      }
+      if (tooMany(req, "family", 5)) {
+        return refuse("Many families were started from this connection. Please try again in an hour.");
       }
       person = createFamily({ name, memberName, preferredLang, timezone: isTimeZone(body.timezone) ? body.timezone : "" });
     }

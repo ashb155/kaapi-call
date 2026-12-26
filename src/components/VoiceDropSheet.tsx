@@ -14,10 +14,11 @@ import {
   waitingNotes,
   type UnsentRecording,
 } from "@/lib/note-box";
+import { longest, whyStopped } from "@/lib/note-length";
 import { useUnsent } from "@/lib/phone-store";
 import type { Session } from "@/lib/session";
 import { TOO_BIG, type FamilyMember, type SupportedLang, type VoiceNote } from "@/lib/types";
-import { clock, NOTE_SECONDS, recordClip, RECORDER_ERRORS, useRecorder, useRest, whyItStopped } from "@/lib/use-recorder";
+import { clock, recordClip, RECORDER_ERRORS, useRecorder, useRest } from "@/lib/use-recorder";
 import { ListenHere } from "./AfterCall";
 import { Problem, useProblem } from "./Message";
 import { OnlyHere, RemoveButton } from "./RemoveButton";
@@ -44,7 +45,7 @@ export function VoiceDropSheet({
   const meId = session.memberId;
   const [memberId, setMemberId] = useState("");
   const [language, setLanguage] = useState<SupportedLang | "unknown">("unknown");
-  const rec = useRecorder({ maxSeconds: NOTE_SECONDS });
+  const rec = useRecorder({ maxSeconds: longest(session.kind) });
   const recording = rec.state === "recording";
   const [resting, rest] = useRest();
   useUnsent();
@@ -109,7 +110,7 @@ export function VoiceDropSheet({
     // This also runs when the sheet has gone
     take({ audioBlob: clip.blob, filename: "voice-note.webm", sourceLabel: "mic", durationSec: clip.seconds });
     if (!openNow.current) onNotSent();
-    else if (!stopTapped.current || clip.seconds >= NOTE_SECONDS) setNotice(whyItStopped(clip.seconds));
+    else if (!stopTapped.current || clip.seconds >= longest(session.kind)) setNotice(whyStopped(session.kind, clip.seconds));
   }
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -268,7 +269,7 @@ export function VoiceDropSheet({
                 <>
                   <Mic className="h-5 w-5 text-[#C2522D]" />
                   <span className="text-xs font-semibold">Record</span>
-                  <span className="text-[11px] text-[#6E5B4B]">Up to 2 minutes</span>
+                  <span className="text-[11px] text-[#6E5B4B]">Up to {session.kind === "sample" ? "25 seconds" : "2 minutes"}</span>
                 </>
               )}
             </button>
@@ -297,7 +298,7 @@ export function VoiceDropSheet({
         {canChoose && (
           <>
             <label className="mb-1.5 block text-xs font-semibold text-[#6E5B4B]">
-              Who is speaking?
+              Who is speaking?{session.kind === "sample" && " They are all sample people."}
             </label>
             <div className="no-scrollbar mb-4 flex gap-2 overflow-x-auto pb-1">
               {members.map((m) => {

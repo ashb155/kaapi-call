@@ -51,6 +51,9 @@ function warnFailed(task: string, model: string, err: unknown): void {
   console.warn(`${task}: ${model} failed (${why})`);
 }
 
+/** Sarvam's quick route refused a recording over 30 seconds, and the caller doesn't want the batch job. */
+export class TooLong extends Error {}
+
 export interface SttResult {
   transcript: string;
   languageCode: string;
@@ -60,7 +63,8 @@ export async function transcribeAudio(
   file: Blob,
   filename: string,
   languageCode: SupportedLang | "unknown" = "unknown",
-  mode: "codemix" | "transcribe" | "translate" = "codemix"
+  mode: "codemix" | "transcribe" | "translate" = "codemix",
+  shortOnly = false
 ): Promise<SttResult> {
   const model = process.env.SARVAM_STT_MODEL || "saaras:v4";
   const formData = new FormData();
@@ -85,6 +89,7 @@ export async function transcribeAudio(
     if (res.status !== 400 || !errText.includes("exceeds the maximum limit of 30 seconds")) {
       throw new Error(`Saaras STT failed (${res.status}): ${errText.slice(0, 240)}`);
     }
+    if (shortOnly) throw new TooLong();
     const jobParameters = { model, language_code: languageCode, mode };
     data = await transcribeLong(file, filename, jobParameters, deadline);
   }

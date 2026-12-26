@@ -1,6 +1,7 @@
 import { after, NextResponse } from "next/server";
-import { getFullState, getMemberById } from "@/lib/db";
+import { getFullState, getMemberById, getNoteSentBy } from "@/lib/db";
 import { receiveNote } from "@/lib/process-note";
+import { overBudget } from "@/lib/sample-budget";
 import { hasSarvamKey } from "@/lib/sarvam";
 import { phoneId, privateRoute } from "@/lib/session";
 import { MAX_UPLOAD_BYTES, TOO_BIG } from "@/lib/types";
@@ -32,8 +33,15 @@ export const POST = privateRoute({ who: "anyone", body: "form" }, async ({ sessi
       return NextResponse.json({ error: "Family member not found" }, { status: 404 });
     }
 
+    const id = phoneId(formData.get("id"));
+    // One that arrived before and is sent again after a lost answer isn't new
+    if (!(id && getNoteSentBy(session.familyId, session.memberId, id))) {
+      const over = overBudget(session, "notes", { words: typedText, audio });
+      if (over) return over;
+    }
+
     const { note, done } = await receiveNote(session.familyId, session.memberId, {
-      id: phoneId(formData.get("id")),
+      id,
       audio,
       filename: audio instanceof File ? audio.name : "voice-note.webm",
       memberId,

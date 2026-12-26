@@ -25,14 +25,15 @@ import {
   waitingNotes,
   type UnsentRecording,
 } from "@/lib/note-box";
+import { longest, TOO_LONG, whyStopped } from "@/lib/note-length";
 import { useUnsent } from "@/lib/phone-store";
 import { translateOnce } from "@/lib/translate-once";
 import type { Session } from "@/lib/session";
 import { TOO_BIG, type FamilyMember, type SupportedLang, type VoiceNote } from "@/lib/types";
-import { clock, NOTE_SECONDS, recordClip, RECORDER_ERRORS, useRecorder, useRest, whyItStopped } from "@/lib/use-recorder";
+import { clock, recordClip, RECORDER_ERRORS, useRecorder, useRest } from "@/lib/use-recorder";
 import { ListenHere } from "./AfterCall";
 import { Problem, useProblem } from "./Message";
-import { QUIET } from "./RadarCard";
+import { QUIET, SAMPLE_TAG, SAMPLE_VOICE } from "./RadarCard";
 import { OnlyHere, RemoveButton } from "./RemoveButton";
 
 interface GroupChatTabProps {
@@ -92,7 +93,7 @@ export function GroupChatTab({
   const waiting = waitingNotes(meId);
   const [senderId, setSenderId] = useState(meId);
   const [text, setText] = useDraft(meId, "group");
-  const rec = useRecorder({ maxSeconds: NOTE_SECONDS });
+  const rec = useRecorder({ maxSeconds: longest(session.kind) });
   const recording = rec.state === "recording";
   const [resting, rest] = useRest();
   const [sending, setSending] = useState(false);
@@ -205,7 +206,7 @@ export function GroupChatTab({
     if (stopTapped.current) return sendRecording(recording);
     keepNote(recording);
     if (leftTabRef.current) onNotSent();
-    else problemWith(`${whyItStopped(clip.seconds)} Tap Send below.`, recording.id);
+    else problemWith(`${whyStopped(session.kind, clip.seconds)} Tap Send below.`, recording.id);
   }
 
   function handleFileAttach(e: React.ChangeEvent<HTMLInputElement>) {
@@ -326,6 +327,8 @@ export function GroupChatTab({
           const showTranslation = displayLang !== note.language && translated !== note.originalTranscript;
           const couldNotTranslate =
             notTranslated[cacheKey] && !dynamicTranslations[cacheKey] && !note.translations[displayLang];
+          // Nobody's own voice, so it says so
+          const aiVoice = !note.audioUrl ? "AI voice" : note.sourceMode === "demo" ? SAMPLE_VOICE : null;
           const isPlayingOrig = speakingId === `${note.id}-orig`;
           const isPlayingTr = speakingId === `${note.id}-tr`;
 
@@ -362,6 +365,7 @@ export function GroupChatTab({
                       <span className="text-[11px] font-bold text-[#231A14]">
                         {member?.name.split(" ")[0] || "Family"}
                       </span>
+                      {note.sourceMode === "demo" && <span className={SAMPLE_TAG}>Sample</span>}
                       <span className="text-[10px] text-[#6E5B4B]">{member?.city || ""}</span>
                       {String(note.language) !== "unknown" && (
                         <span className="rounded bg-[#FAF5EC] px-1.5 py-0.5 text-[9px] font-semibold text-[#6E5B4B]">
@@ -400,7 +404,8 @@ export function GroupChatTab({
                         type="button"
                         onClick={() => playBubble(note, false)}
                         className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#C2522D] text-white"
-                        title="Play original voice"
+                        title={aiVoice ? `Play. ${aiVoice}` : "Play original voice"}
+                        aria-label={aiVoice ? `Play. ${aiVoice}` : "Play original voice"}
                       >
                         {isPlayingOrig ? (
                           <Square className="h-3.5 w-3.5 fill-current" />
@@ -424,6 +429,7 @@ export function GroupChatTab({
                           {note.durationSec}s
                         </span>
                       )}
+                      {aiVoice && <span className="max-w-24 text-xs text-[#6E5B4B]">{aiVoice}</span>}
                     </div>
                   )}
 
@@ -436,14 +442,19 @@ export function GroupChatTab({
                   )}
                   {note.status === "failed" && (
                     <div className="flex items-center justify-between gap-2 text-xs text-[#9F3E1E]">
-                      <span>We couldn&apos;t read this one.{note.audioUrl && " Tap to listen."}</span>
-                      <button
-                        type="button"
-                        onClick={() => onRetryNote(note.id)}
-                        className="shrink-0 min-h-11 rounded-xl bg-[#C2522D] px-3 text-xs font-semibold text-white"
-                      >
-                        Try again
-                      </button>
+                      <span>
+                        {note.failReason === "too_long" ? TOO_LONG : "We couldn't read this one."}
+                        {note.audioUrl && " Tap to listen."}
+                      </span>
+                      {note.failReason !== "too_long" && (
+                        <button
+                          type="button"
+                          onClick={() => onRetryNote(note.id)}
+                          className="shrink-0 min-h-11 rounded-xl bg-[#C2522D] px-3 text-xs font-semibold text-white"
+                        >
+                          Try again
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -512,7 +523,7 @@ export function GroupChatTab({
         {/* Speak as anyone, in the sample only */}
         {session.kind === "sample" && (
           <div className="no-scrollbar mb-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            <span className="shrink-0 text-[10px] font-semibold text-[#6E5B4B]">As:</span>
+            <span className="shrink-0 text-xs font-semibold text-[#6E5B4B]">Sample people. Speak as:</span>
             {members.map((m) => {
               const active = m.id === senderId;
               return (
@@ -594,6 +605,9 @@ export function GroupChatTab({
             </form>
           );
         })}
+        {session.kind === "sample" && (
+          <p className="mb-1.5 text-xs text-[#6E5B4B]">In a sample you can record up to 25 seconds.</p>
+        )}
         {othersNotes(meId) && (
           <p className="mb-2 rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] px-2.5 py-1.5 text-sm text-[#231A14]">
             Someone else&apos;s recording is waiting on this phone. Open their link here to send it.

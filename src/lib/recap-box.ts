@@ -1,6 +1,5 @@
-import { forgetDrafts, hasWords, newId, sendForm, whyFailed } from "./drafts";
-import { forgetNotes } from "./note-box";
-import { redraw, store, type KeptRow } from "./phone-store";
+import { hasWords, newId, sendForm, whyFailed } from "./drafts";
+import { isOver, redraw, store, type KeptRow } from "./phone-store";
 import type { CallLogEntry, CallReminder } from "./types";
 
 // What someone has said about one call and the server hasn't confirmed. It lives here and not in the form,
@@ -96,20 +95,9 @@ export function flushWords(): void {
   unwritten.clear();
 }
 
-/** The sample's visitors are all one person. The next one starts with nothing that the last one left. */
-export function forgetVisitor(meId: string): void {
-  forgetNotes(meId);
-  forgetDrafts(meId);
-  for (const [key, box] of boxes) {
-    if (box.meId !== meId) continue;
-    boxes.delete(key);
-    store([], [wordsId(box), box.audioId, ...box.items.map((i) => i.id)]);
-  }
-  redraw();
-}
-
 /** One that is in the form already is never replaced: it goes with the next save too. */
 export function keepRecording(meId: string, call: CallLogEntry, audio: Blob): void {
+  if (isOver(meId)) return; // a microphone that finished late
   const box = change(meId, call, (box) => {
     if (box.audio) box.items.push({ id: box.audioId, text: "", audio: box.audio });
     box.audio = audio;
@@ -139,6 +127,16 @@ export function removeRecording(meId: string, call: CallLogEntry): void {
     box.audioId = "";
   });
   store([], [audioId]);
+}
+
+/** Their sample is over. */
+export function forgetRecaps(meId: string): void {
+  for (const [key, box] of boxes) {
+    if (box.meId !== meId) continue;
+    boxes.delete(key);
+    store([], [wordsId(box), box.audioId, ...box.items.map((i) => i.id)].filter(Boolean));
+  }
+  redraw();
 }
 
 export function restoreRecaps(rows: KeptRow[]): void {

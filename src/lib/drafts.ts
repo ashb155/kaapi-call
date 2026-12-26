@@ -14,7 +14,6 @@ export function saveDraft(meId: string, field: string, text: string): void {
   drafts.set(`${meId}:${field}`, text);
 }
 
-/** The sample's next visitor starts with nothing. */
 export function forgetDrafts(meId: string): void {
   for (const key of drafts.keys()) if (key.startsWith(`${meId}:`)) drafts.delete(key);
 }
@@ -72,8 +71,20 @@ export function fetchAs(meId: string, url: string, init: RequestInit = {}): Prom
 export const hasWords = (saved: string, typed: string): boolean =>
   saved.replaceAll("\r", "").startsWith(typed.replaceAll("\r", ""));
 
+const underWay = new Set<Promise<unknown>>();
+/** Settles when everything that is being sent now has arrived or failed. */
+export const sendsEnded = () => Promise.allSettled(underWay);
+
 /** Posts a form as `fetchAs` does, and gives the answer or throws why there is none, with the server's code. */
-export async function sendForm(meId: string, url: string, form: FormData, audio?: Blob | null) {
+export function sendForm(...args: Parameters<typeof post>) {
+  const sending = post(...args);
+  const done = () => void underWay.delete(sending);
+  underWay.add(sending);
+  sending.then(done, done);
+  return sending;
+}
+
+async function post(meId: string, url: string, form: FormData, audio?: Blob | null) {
   const stop = new AbortController();
   // Long enough for a slow phone to send it. After that, trying again is better than waiting.
   const timer = setTimeout(() => stop.abort(), 60_000 + (audio?.size ?? 0) / 50);

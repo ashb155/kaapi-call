@@ -18,8 +18,7 @@ before(async () => {
   const features = require.resolve("./features");
   require.cache[features] = { id: features, filename: features, loaded: true, exports: { canUse: () => true } } as never;
   db = await import("./db");
-  const { familyId, memberId } = db.getSampleVisitor();
-  cookie = db.createLink(familyId, memberId, "caller");
+  cookie = db.createLink(db.SAMPLE_FAMILY_ID, "diya", "caller");
 });
 
 beforeEach(() => {
