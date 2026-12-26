@@ -45,6 +45,7 @@ export interface CallReminder {
   recurrence: "once" | "daily" | "weekly";
   status: "pending" | "done" | "snoozed";
   source: "manual" | "recap" | "auto";
+  callerId: string; // whose recap it came from, "" when it isn't from one or we didn't keep it
   createdAt: string;
 }
 
@@ -58,30 +59,19 @@ export interface VoiceNote {
   englishSummary: string; // "" when the AI could not summarise it
   translations: Partial<Record<SupportedLang, string>>;
   mood: MoodTag | "";
-  urgency: UrgencyLevel;
+  urgency: UrgencyLevel; // "today" when this note is why its speaker is on my Radar
   sourceLabel: "mic" | "whatsapp";
   audioUrl?: string; // local objectURL or base64 data url for session playback
   sourceMode: "live" | "demo";
   status: NoteStatus;
   failReason?: "no_key" | "no_speech" | "service" | "interrupted";
   processingStartedAt?: string; // ISO string; also tells one try from the next
+  quoteTranslations?: Partial<Record<SupportedLang, string>>; // of the one sentence Radar quotes
 }
 
+/** The old AI-written card. The server never sends one now; two components still name the type. */
 export interface CallNudge {
   id: string;
-  memberId: string;
-  urgency: UrgencyLevel;
-  headline: string;
-  reason: string;
-  bestWindow: string;
-  starters: Partial<Record<SupportedLang, string[]>> & {
-    "en-IN": string[];
-    "hi-IN": string[];
-    "kn-IN": string[];
-  };
-  linkedNoteId?: string;
-  calledToday?: boolean;
-  sourceMode: "live" | "demo";
 }
 
 export interface EpisodeSegment {
@@ -96,12 +86,25 @@ export interface EpisodeSegment {
   audioBase64?: string;
 }
 
+/** What was said about a call afterwards: typed, spoken or both. */
+export interface CallRecap {
+  id: string;
+  text: string; // exactly what was typed and said, "" when neither gave words
+  audioUrl?: string;
+  createdAt: string;
+  triedAt: string; // when we last started reading it
+  status: NoteStatus;
+  failReason?: VoiceNote["failReason"];
+}
+
 export interface CallLogEntry {
   id: string;
   memberId: string;
-  nudgeId?: string;
+  callerId: string; // "" for a call logged before we kept this
+  outcome: "spoke" | "no_answer";
   calledAt: string;
-  note?: string;
+  note?: string; // every recap's words together
+  recaps: CallRecap[];
 }
 
 export interface FamilyProfile {

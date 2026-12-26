@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MADE_UP_NOTES } from "./radar-notes.fixture";
-import { decideRadar, splitSentences } from "./radar";
+import { callingFirst, decideRadar, splitSentences } from "./radar";
 import type { NoteReading, RadarInput, RadarNote } from "./radar";
 
 const NOW = new Date("2026-12-26T12:00:00.000Z");
@@ -129,10 +129,58 @@ test("an unread note is wants_call with unread true", () => {
   assert.deepEqual([notUnderstood.group, notUnderstood.unread], ["wants_call", false]);
 });
 
-test("a note still being read gives no card of its own and hides nothing", () => {
-  const processing = note("a", null, { id: "processing", status: "processing", createdAt: daysAgo(0.1) });
-  assert.equal(radar({ notes: [processing] })[0].group, "good");
-  assert.equal(radar({ notes: [processing, note("a", WORRY_NOW)] })[0].noteId, "note-a");
+test("a note being read is never all good, and doesn't push a worry down", () => {
+  const listening = note("a", null, { id: "new", status: "processing", transcript: "", createdAt: daysAgo(0.1) });
+  const [card] = radar({ notes: [listening] });
+  assert.deepEqual([card.group, card.listening, card.unread, card.noteId], ["wants_call", true, false, "new"]);
+  const [worry] = radar({ notes: [listening, note("a", WORRY_NOW)] });
+  assert.deepEqual([worry.noteId, worry.listening], ["note-a", false]);
+  assert.deepEqual(worry.more.map((m) => [m.noteId, m.listening]), [["new", true]]);
+  // Tried again: it waits exactly where it waited when it couldn't be read
+  const place = (status: RadarNote["status"]) =>
+    order({
+      members: [member("a"), member("b")],
+      notes: [note("a", WANTS_CALL), note("b", null, { status, createdAt: daysAgo(2) })],
+    });
+  assert.deepEqual(place("processing"), ["b", "a"]);
+  assert.deepEqual(place("processing"), place("failed"));
+  assert.equal(radar({ notes: [listening], calls: [spoke("a", daysAgo(0))] })[0].group, "good");
+});
+
+test("every other uncleared note is on the card: worries now, then past, then unread, then the rest", () => {
+  const at = (days: number, id: string, over: Partial<RadarNote> = {}) => ({ id, createdAt: daysAgo(days), ...over });
+  const [card] = radar({
+    notes: [
+      note("a", WANTS_CALL, at(6, "wants")),
+      note("a", null, at(5, "unread", { status: "failed", transcript: "" })),
+      note("a", null, at(5.5, "listening", { status: "processing", transcript: "" })),
+      note("a", WORRY_PAST, at(4, "past", { transcript: "I had a fever." })),
+      note("a", CALM, at(3, "calm")),
+      note("a", WORRY_NOW, at(1, "fell", { transcript: "I fell in the bathroom." })),
+      note("a", WORRY_NOW, at(2, "chest", { transcript: "My chest hurts." })),
+      note("a", WORRY_NOW, at(9, "cleared")),
+    ],
+    calls: [spoke("a", daysAgo(8))],
+  });
+  assert.deepEqual([card.noteId, card.quote, card.callNow], ["chest", "My chest hurts.", true]);
+  assert.deepEqual(card.more.map((m) => m.noteId), ["fell", "past", "listening", "unread", "wants"]);
+  assert.deepEqual(card.more.map((m) => m.quote), ["I fell in the bathroom.", "I had a fever.", null, null, "First from a."]);
+  assert.deepEqual(card.more.map((m) => [m.group, m.callNow, m.unread]), [
+    ["worry", true, false], ["worry", false, false], ["wants_call", false, false], ["wants_call", false, true], ["wants_call", false, false],
+  ]);
+});
+
+test("an older past worry never hides a newer one happening now, and nobody else's note is on the card", () => {
+  const [a, b] = radar({
+    members: [member("a"), member("b")],
+    notes: [
+      note("a", WORRY_PAST, { id: "past", createdAt: daysAgo(5) }),
+      note("a", WORRY_NOW, { id: "now", createdAt: daysAgo(1) }),
+      note("b", WANTS_CALL),
+    ],
+  });
+  assert.deepEqual([a.noteId, a.callNow, a.more.map((m) => m.noteId)], ["now", true, ["past"]]);
+  assert.deepEqual([b.noteId, b.more], ["note-b", []]);
 });
 
 test("I never appear in my own Radar", () => {
@@ -230,6 +278,29 @@ test("sentences split in every script, and are never rewritten", () => {
     ["", []],
   ];
   for (const [text, expected] of cases) assert.deepEqual(splitSentences(text), expected);
+});
+
+test("the person being called goes first, but never above a worry or a note nobody has read", () => {
+  const card = (memberId: string, reading: NoteReading | null | undefined, status: RadarNote["status"] = "ready") =>
+    radar({ members: [member(memberId)], notes: reading === undefined ? [] : [note(memberId, reading, { status })] })[0];
+  const [now, past, wants, good, thatha] = [card("now", WORRY_NOW), card("past", WORRY_PAST), card("wants", WANTS_CALL), card("good", undefined), card("thatha", undefined)];
+  const [failed, listening, unjudged] = [card("failed", null, "failed"), card("listening", null, "processing"), card("unjudged", null)];
+  const ids = (cards: typeof now[], who: string | null = "thatha") => callingFirst(cards, who).map((c) => c.memberId).join(" ");
+
+  assert.equal(ids([wants, good, thatha]), "thatha wants good");
+  assert.equal(ids([now, past, wants, thatha, good]), "now past thatha wants good");
+  for (const unread of [failed, listening, unjudged]) {
+    assert.equal(ids([wants, unread, good, thatha]), `wants ${unread.memberId} thatha good`); // the rest keep their places
+  }
+  // A worry or an unread note of their own doesn't take them past somebody else's
+  assert.equal(ids([now, past, wants], "past"), "now past wants");
+  assert.equal(ids([wants, failed], "failed"), "failed wants");
+  // An unread note behind one that was read counts too
+  const both = { ...wants, more: [{ ...failed, noteId: "n" }] };
+  assert.equal(ids([both, thatha]), "wants thatha");
+  // Nobody, or somebody who isn't here
+  assert.equal(ids([wants, thatha], null), "wants thatha");
+  assert.equal(ids([wants, thatha], "gone"), "wants thatha");
 });
 
 test("the made-up notes cover what we need", () => {

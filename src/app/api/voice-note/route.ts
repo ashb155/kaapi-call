@@ -3,6 +3,7 @@ import { getFullState, getMemberById } from "@/lib/db";
 import { receiveNote } from "@/lib/process-note";
 import { hasSarvamKey } from "@/lib/sarvam";
 import { privateRoute } from "@/lib/session";
+import { MAX_UPLOAD_BYTES, TOO_BIG } from "@/lib/storage";
 
 export const POST = privateRoute({ who: "anyone", body: "form" }, async ({ session, body: formData }) => {
   try {
@@ -14,6 +15,10 @@ export const POST = privateRoute({ who: "anyone", body: "form" }, async ({ sessi
         { error: "The recording was empty. Please try again." },
         { status: 400 }
       );
+    }
+
+    if (audio && audio.size > MAX_UPLOAD_BYTES) {
+      return NextResponse.json({ error: TOO_BIG }, { status: 413 });
     }
 
     // A note belongs to whoever's link is open. A caller may upload a WhatsApp clip that someone else
@@ -48,11 +53,11 @@ export const POST = privateRoute({ who: "anyone", body: "form" }, async ({ sessi
       mode: hasSarvamKey() ? "live" : "demo",
       note,
       notes: state.notes,
-      nudges: state.nudges,
+      radar: state.radar,
       stats: state.stats,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Could not save the voice note";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("Could not save the voice note:", err instanceof Error ? err.name : err);
+    return NextResponse.json({ error: "The note wasn't saved. Please try again." }, { status: 500 });
   }
 });

@@ -1,43 +1,35 @@
 import { NextResponse } from "next/server";
 import { getCachedTtsUrl, getMemberById, setCachedTtsUrl } from "@/lib/db";
-import { hasSarvamKey, synthesizeSpeech } from "@/lib/sarvam";
+import { isSupportedLang } from "@/lib/languages";
+import { firstVoice, hasSarvamKey, synthesizeSpeechDetailed } from "@/lib/sarvam";
 import { hashTtsKey, saveCachedTtsWav } from "@/lib/storage";
 import { privateRoute } from "@/lib/session";
-import type { SupportedLang } from "@/lib/types";
+
+const MAX_CHARS = 10_000; // over 10 minutes of speech
 
 export const POST = privateRoute({ body: "json" }, async ({ session, body }) => {
   try {
-    const {
-      text,
-      language = "en-IN",
-      pace = 0.96,
-      gender,
-      memberId,
-    } = body as {
-      text?: string;
-      language?: SupportedLang;
-      pace?: number;
-      gender?: "female" | "male";
-      memberId?: string;
-    };
-
-    const trimmed = text?.trim() || "";
-    if (!trimmed) {
-      return NextResponse.json({ error: "Text is required" }, { status: 400 });
+    const { language = "en-IN", gender, memberId } = body as Record<string, string | undefined>;
+    const text = typeof body.text === "string" ? body.text.trim() : "";
+    const pace = typeof body.pace === "number" ? body.pace : 0.96;
+    if (!text) return NextResponse.json({ error: "There is nothing to read aloud." }, { status: 400 });
+    if (text.length > MAX_CHARS) {
+      return NextResponse.json({ error: "This is too long to read aloud." }, { status: 400 });
+    }
+    if (!isSupportedLang(language)) {
+      return NextResponse.json({ error: "We can't read that language aloud yet." }, { status: 400 });
     }
 
-    // Resolve voice gender from explicit param or member profile in SQLite
+    // The voice asked for, or else the one chosen for that person
     const member = memberId ? getMemberById(session.familyId, memberId) : null;
     if (memberId && !member) {
       return NextResponse.json({ error: "Family member not found" }, { status: 404 });
     }
     const resolvedGender: "female" | "male" =
-      gender === "male" || gender === "female"
-        ? gender
-        : member?.voiceGender || "female";
+      gender === "male" || gender === "female" ? gender : member?.voiceGender || "female";
 
-    // Cache key includes gender so male & female WAVs never collide
-    const hash = hashTtsKey(session.familyId, trimmed, language, pace, resolvedGender);
+    const voice = firstVoice(language, resolvedGender);
+    const hash = hashTtsKey(session.familyId, text, language, pace, voice);
     const cachedUrl = getCachedTtsUrl(session.familyId, hash);
     if (cachedUrl) {
       return NextResponse.json({
@@ -54,22 +46,20 @@ export const POST = privateRoute({ body: "json" }, async ({ session, body }) => 
         cached: false,
         gender: resolvedGender,
         audioUrl: null,
-        message: "Demo Mode — add SARVAM_API_KEY in .env.local for cached Bulbul voices.",
+        message: "Demo Mode. Add SARVAM_API_KEY in .env.local for AI voices.",
       });
     }
 
-    const base64Wav = await synthesizeSpeech(trimmed, language, pace, resolvedGender);
-    const saved = saveCachedTtsWav(hash, base64Wav);
-    setCachedTtsUrl(session.familyId, hash, language, trimmed, saved.url);
-
-    return NextResponse.json({
-      mode: "live",
-      cached: false,
-      gender: resolvedGender,
-      audioUrl: saved.url,
-    });
+    const spoken = await synthesizeSpeechDetailed(text, language, pace, resolvedGender);
+    let audioUrl = `data:audio/wav;base64,${spoken.audio}`;
+    // The backup voice is played but never saved, or it would be reused as if it were the real one
+    if (spoken.model === voice.model && spoken.speaker === voice.speaker) {
+      audioUrl = saveCachedTtsWav(hash, spoken.audio).url;
+      setCachedTtsUrl(session.familyId, hash, language, text, audioUrl);
+    }
+    return NextResponse.json({ mode: "live", cached: false, gender: resolvedGender, audioUrl });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "TTS failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("Could not read text aloud:", err instanceof Error ? err.name : err);
+    return NextResponse.json({ error: "We couldn't read that aloud. Please try again." }, { status: 500 });
   }
 });

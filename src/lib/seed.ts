@@ -1,5 +1,5 @@
+import type { NoteReading } from "./radar";
 import type {
-  CallNudge,
   FamilyMember,
   MemoryItem,
   VoiceNote,
@@ -160,80 +160,34 @@ export const SEED_NOTES: VoiceNote[] = [
   },
 ];
 
-export const SEED_NUDGES: CallNudge[] = [
-  {
-    id: "nudge-ajji",
-    memberId: "ajji",
-    urgency: "today",
-    headline: "Ajji mentioned her knee aches after the rain",
-    reason: "It's been 6 days since your last call, and she sounded a little tired in her Mysuru voice note.",
-    bestWindow: "Today · 6:30 PM (after her evening walk)",
-    linkedNoteId: "note-ajji-1",
-    starters: {
-      "en-IN": [
-        "Heard Mysuru smelled wonderful after the rain — how is your knee feeling today?",
-        "Amma made avarekalu upma today, tell me your secret step for the tempering!",
-      ],
-      "hi-IN": [
-        "सुना मैसूर में बारिश के बाद बहुत अच्छी खुशबू आई — आज आपका पैर कैसा है?",
-        "अम्मा ने आज अवरेकालु उपमा बनाया, आपका तड़का वाला सीक्रेट बताइए न!",
-      ],
-      "kn-IN": [
-        "ಮೈಸೂರಿನಲ್ಲಿ ಮಳೆ ಬಂತಂತೆ, ಇವತ್ತು ಕಾಲು ನೋವು ಹೇಗಿದೆ ಅಜ್ಜಿ?",
-        "ಅಮ್ಮ ಇವತ್ತು ಅವರೆಕಾಳು ಉಪ್ಪಿಟ್ಟು ಮಾಡಿದ್ರಂತೆ, ನಿಮ್ಮ ಒಗ್ಗರಣೆ ಸೀಕ್ರೆಟ್ ಹೇಳಿ!",
-      ],
+/** What Radar needs to know about each sample note. Written by hand, like the notes. */
+export const SEED_READINGS: Record<string, NoteReading & Pick<VoiceNote, "quoteTranslations">> = {
+  "note-ajji-1": {
+    worry: "now",
+    wantsCall: true,
+    quoteIndex: 1,
+    quoteTranslations: {
+      "en-IN": "My leg aches a little, but are you all doing well?",
+      "hi-IN": "पैर में थोड़ा दर्द है, पर तुम सब ठीक हो न?",
     },
-    sourceMode: "demo",
   },
-  {
-    id: "nudge-diya",
-    memberId: "diya",
-    urgency: "today",
-    headline: "Diya's jury got moved up — quick hype call?",
-    reason: "She's stressed about Monday morning's presentation and surviving on cutting chai.",
-    bestWindow: "Today · 9:15 PM (post-studio break)",
-    linkedNoteId: "note-diya-1",
-    starters: {
-      "en-IN": [
-        "Two-minute vent break — show me one slide you're proud of, no advice unless you want it.",
-        "Have you eaten actual dinner or just chai today? Ordering you something right now.",
-      ],
-      "hi-IN": [
-        "दो मिनट का ब्रेक — बस एक स्लाइड दिखा दो जो तुम्हें सबसे अच्छी लगी, कोई ज्ञान नहीं दूँगा!",
-        "आज असली खाना खाया या सिर्फ चाय? बोलो अभी कुछ ऑर्डर कर देता हूँ।",
-      ],
-      "kn-IN": [
-        "ಎರಡು ನಿಮಿಷ ಬ್ರೇಕ್ ತಗೋ — ನಿಂಗೆ ಇಷ್ಟವಾದ ಒಂದು ಸ್ಲೈಡ್ ತೋರಿಸು, ಸಾಕು!",
-        "ಇವತ್ತು ಸರಿಯಾಗಿ ಊಟ ಮಾಡಿದ್ದೀಯಾ ಇಲ್ಲ ಬರಿ ಚಾಯ್ ಆ? ಈಗಲೇ ಆರ್ಡರ್ ಮಾಡ್ಲಾ?",
-      ],
+  "note-papa-1": {
+    worry: "none",
+    wantsCall: true,
+    quoteIndex: 2,
+    quoteTranslations: {
+      "en-IN": "Should I pick up a Sanganeri dupatta for Amma?",
+      "kn-IN": "ಅಮ್ಮನಿಗೆ ಸಾಂಗಾನೇರಿ ದುಪಟ್ಟಾ ತರಲಾ?",
     },
-    sourceMode: "demo",
   },
-  {
-    id: "nudge-papa",
-    memberId: "papa",
-    urgency: "soon",
-    headline: "Help Papa pick Amma's Sanganeri dupatta",
-    reason: "Wrapping up his Jaipur site trip and flying/training back Saturday. Last called 4 days ago.",
-    bestWindow: "Tomorrow · 8:00 AM (before site visit)",
-    linkedNoteId: "note-papa-1",
-    starters: {
-      "en-IN": [
-        "Send a quick photo of two dupattas — I'll pick before Amma finds out!",
-        "Is Jaipur morning fog slowing down the Saturday train?",
-      ],
-      "hi-IN": [
-        "दो दुपट्टों की फोटो भेज दो — अम्मा को पता चलने से पहले मैं चुन लूँगा!",
-        "जयपुर की ठंड में शनिवार वाली ट्रेन टाइम पर है न?",
-      ],
-      "kn-IN": [
-        "ಎರಡು ದುಪಟ್ಟಾ ಫೋಟೋ ಕಳಿಸಿ — ಅಮ್ಮಂಗೆ ಗೊತ್ತಾಗೋ ಮುಂಚೆ ನಾನೇ ಸೆಲೆಕ್ಟ್ ಮಾಡ್ತೀನಿ!",
-        "ಜೈಪುರದಲ್ಲಿ ಚಳಿ ಹೇಗಿದೆ? ಶನಿವಾರ ಟ್ರೈನ್ ಟೈಮ್‌ಗೆ ಇದೆಯಾ?",
-      ],
-    },
-    sourceMode: "demo",
+  "note-diya-1": {
+    worry: "now",
+    wantsCall: false,
+    quoteIndex: 1,
+    quoteTranslations: {},
   },
-];
+  "note-amma-1": { worry: "none", wantsCall: false, quoteIndex: null },
+};
 
 export const SEED_EPISODE: WeeklyEpisode = {
   id: "ep-sunday-52",

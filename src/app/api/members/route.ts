@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { checkContact } from "@/lib/contact";
 import { getFullState, insertMember } from "@/lib/db";
 import { privateRoute } from "@/lib/session";
 import type { SupportedLang } from "@/lib/types";
@@ -9,7 +10,6 @@ export const POST = privateRoute({ body: "json" }, async ({ session, body: sent 
       name?: string;
       relation?: string;
       city?: string;
-      phone?: string;
       preferredLang?: SupportedLang;
       targetEveryDays?: number;
       voiceGender?: "female" | "male";
@@ -23,12 +23,14 @@ export const POST = privateRoute({ body: "json" }, async ({ session, body: sent 
     if (body.role && body.role !== "caller" && body.role !== "elder") {
       return NextResponse.json({ error: "Choose what this person can do." }, { status: 400 });
     }
+    const contact = checkContact(sent);
+    if (typeof contact === "string") return NextResponse.json({ error: contact }, { status: 400 });
 
     const member = insertMember(session.familyId, {
+      ...contact,
       name: body.name,
       relation: body.relation,
       city: body.city,
-      phone: body.phone,
       preferredLang: body.preferredLang || "en-IN",
       targetEveryDays: body.targetEveryDays,
       voiceGender: body.voiceGender,
@@ -37,9 +39,9 @@ export const POST = privateRoute({ body: "json" }, async ({ session, body: sent 
     });
 
     const state = getFullState(session.familyId, session.memberId);
-    return NextResponse.json({ member, members: state.members, stats: state.stats });
+    return NextResponse.json({ member, members: state.members, radar: state.radar, stats: state.stats });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Could not add family member";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("Could not add family member:", err instanceof Error ? err.name : err);
+    return NextResponse.json({ error: "They weren't added. Please try again." }, { status: 500 });
   }
 });

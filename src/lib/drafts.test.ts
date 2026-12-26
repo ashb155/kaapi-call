@@ -2,7 +2,17 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { canSend, draftOf, fetchAs, holdAudio, onlyWhile, saveDraft, whyFailed, type UnsentRecording } from "./drafts";
+import {
+  canSend,
+  draftOf,
+  fetchAs,
+  holdAudio,
+  oneAtATime,
+  onlyWhile,
+  saveDraft,
+  whyFailed,
+  type UnsentRecording,
+} from "./drafts";
 
 test("typed words stay with whoever typed them", () => {
   saveDraft("asha", "drop", "Amma fell yesterday");
@@ -122,4 +132,15 @@ test("every tab and sheet starts again for a new person", () => {
   assert.deepEqual(keyed.join().match(/<\w+(Tab|Sheet)\r?\n/g), used);
   // Two neighbours with the same key would leave the last person's sheet on screen
   assert.equal(app.split("key={session.memberId}").length - 1, keyed.length);
+});
+
+test("three taps in the same instant do one thing, and a later tap works again", async () => {
+  const guard = oneAtATime();
+  let done = 0;
+  const tap = () => guard(async () => { await Promise.resolve(); done++; });
+  await Promise.all([tap(), tap(), tap()]);
+  assert.equal(done, 1);
+  await assert.rejects(guard(async () => { throw new Error("no network"); }));
+  await tap();
+  assert.equal(done, 2);
 });

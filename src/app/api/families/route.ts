@@ -2,17 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createFamily, createLink, getSampleVisitor } from "@/lib/db";
 import { isSupportedLang } from "@/lib/languages";
 import { NO_STORE, readJson, setSessionCookie } from "@/lib/session";
-
-/** The name if Intl knows it, or "" for unknown. An offset such as +05:30 isn't a place, so it doesn't count. */
-function knownTimeZone(value: unknown): string {
-  if (typeof value !== "string" || !/^[A-Za-z]/.test(value)) return "";
-  try {
-    new Intl.DateTimeFormat("en", { timeZone: value });
-    return value;
-  } catch {
-    return "";
-  }
-}
+import { isTimeZone } from "@/lib/when";
 
 const shortText = (value: unknown) => (typeof value === "string" ? value.trim().slice(0, 60) : "");
 
@@ -34,7 +24,7 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      person = createFamily({ name, memberName, preferredLang, timezone: knownTimeZone(body.timezone) });
+      person = createFamily({ name, memberName, preferredLang, timezone: isTimeZone(body.timezone) ? body.timezone : "" });
     }
     const token = createLink(person.familyId, person.memberId, "caller");
     // A real family's first person gets their link here, once: it is the only way back in

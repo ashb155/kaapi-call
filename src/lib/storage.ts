@@ -2,10 +2,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-export type MediaCategory = "notes" | "memories" | "stories" | "tts";
+export type MediaCategory = "notes" | "recaps" | "memories" | "stories" | "tts";
 
 export const ALLOWED_CATEGORIES: readonly MediaCategory[] = [
   "notes",
+  "recaps",
   "memories",
   "stories",
   "tts",
@@ -69,11 +70,14 @@ export function inferExtension(blob: Blob, filename?: string): string {
   return ".bin";
 }
 
+export const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+export const TOO_BIG = "That recording is too big. Send one under 15 MB.";
+
 export async function saveUploadedMedia(
   category: Exclude<MediaCategory, "tts">,
   blob: Blob,
   filename?: string,
-  maxBytes = 15 * 1024 * 1024
+  maxBytes = MAX_UPLOAD_BYTES
 ): Promise<{ url: string; relativePath: string; sizeBytes: number }> {
   if (blob.size <= 0) {
     throw new Error("Uploaded file is empty");
@@ -97,17 +101,20 @@ export async function saveUploadedMedia(
   };
 }
 
-/** Includes the family, so two families never share a clip even for the same words. */
+/**
+ * Includes the family, so two families never share a clip even for the same words, and the model and
+ * voice, so changing either makes new clips.
+ */
 export function hashTtsKey(
   familyId: string,
   text: string,
   language: string,
   pace: number,
-  gender: "female" | "male" = "female"
+  voice: { model: string; speaker: string }
 ): string {
   return crypto
     .createHash("sha256")
-    .update(`${familyId}|${language}|${gender}|${pace.toFixed(2)}|${text.trim()}`)
+    .update(`${familyId}|${language}|${voice.model}|${voice.speaker}|${pace.toFixed(2)}|${text.trim()}`)
     .digest("hex")
     .slice(0, 24);
 }

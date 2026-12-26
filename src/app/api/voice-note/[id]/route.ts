@@ -18,17 +18,17 @@ export const DELETE = privateRoute({}, async ({ session, params: { id } }) => {
     if (!result.deleted) {
       return NextResponse.json({ error: "Voice note not found" }, { status: 404 });
     }
-    if (result.audioUrl) deleteMediaByUrl(result.audioUrl);
+    result.urls.forEach(deleteMediaByUrl);
 
     const state = getFullState(session.familyId, session.memberId);
     return NextResponse.json({
       deleted: true,
       notes: state.notes,
-      nudges: state.nudges,
+      radar: state.radar,
       stats: state.stats,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Could not delete voice note";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("Could not delete voice note:", err instanceof Error ? err.name : err);
+    return NextResponse.json({ error: "The note wasn't deleted. Please try again." }, { status: 500 });
   }
 });

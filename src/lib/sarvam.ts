@@ -96,8 +96,8 @@ export async function transcribeAudio(
 }
 
 // The app calls a note interrupted after 5 minutes (300 s). Worst case for one note:
-// transcription 180 s (first request and batch job together) + chat 2 x 25 s
-// + translation 45 s (the languages run side by side) = 275 s.
+// transcription 180 s (first request and batch job together) + 105 s for the longest of the jobs
+// that follow it side by side = 285 s. process-note.ts adds them up.
 const TRANSCRIBE_LIMIT_MS = 180_000;
 const POLL_MS = 5000;
 
@@ -234,7 +234,7 @@ export async function translateText(
   const deadline = Date.now() + TRANSLATE_LIMIT_MS;
   let out = "";
   // One piece at a time, so a long note in several languages stays within 60 requests a minute
-  for (const { piece, gap } of splitForTranslation(trimmed)) {
+  for (const { piece, gap } of splitText(trimmed, PIECE_MAX)) {
     out += (await translatePiece(piece, sourceLang, targetLang, deadline)) + gap;
   }
   return out;
@@ -245,11 +245,11 @@ const PIECE_MAX = 1000;
 const TRANSLATE_LIMIT_MS = 45_000;
 
 /** Cuts after a sentence, else at a space, else between characters. Only spaces are dropped. */
-function splitForTranslation(text: string): Array<{ piece: string; gap: string }> {
+function splitText(text: string, max: number): Array<{ piece: string; gap: string }> {
   const pieces: Array<{ piece: string; gap: string }> = [];
   let rest = text;
-  while (rest.length > PIECE_MAX) {
-    const cut = cutPoint(rest);
+  while (rest.length > max) {
+    const cut = cutPoint(rest, max);
     const piece = rest.slice(0, cut).trimEnd();
     const after = rest.slice(piece.length);
     const space = after.slice(0, after.length - after.trimStart().length);
@@ -260,33 +260,33 @@ function splitForTranslation(text: string): Array<{ piece: string; gap: string }
   return pieces;
 }
 
-/** Where the next piece ends: above 0 and at most PIECE_MAX. */
-function cutPoint(text: string): number {
-  const head = text.slice(0, PIECE_MAX + 1);
+/** Where the next piece ends: above 0 and at most `max`. */
+function cutPoint(text: string, max: number): number {
+  const head = text.slice(0, max + 1);
   const lastEnd = (pattern: RegExp) => {
     let end = 0;
     for (const m of head.matchAll(pattern)) {
       const at = m.index + m[0].length;
-      if (at <= PIECE_MAX) end = at;
+      if (at <= max) end = at;
     }
     return end;
   };
   // A sentence end in the first half would make needlessly many pieces
   const sentence = lastEnd(/[.!?](?=\s)|[\u0964\u0965\n]/g);
-  if (sentence > PIECE_MAX / 2) return sentence;
+  if (sentence > max / 2) return sentence;
   const space = lastEnd(/\s/g);
   if (space) return space;
 
   // No space at all: keep vowel signs and emoji whole, and never cut after a virama or joiner
   let whole = 0;
-  for (const { index } of new Intl.Segmenter().segment(text.slice(0, PIECE_MAX + 20))) {
-    if (index > PIECE_MAX) break;
+  for (const { index } of new Intl.Segmenter().segment(text.slice(0, max + 20))) {
+    if (index > max) break;
     if (!/[\u094d\u09cd\u0a4d\u0acd\u0b4d\u0bcd\u0c4d\u0ccd\u0d4d\u200c\u200d]$/.test(text.slice(0, index))) {
       whole = index;
     }
   }
   // Only a single "character" longer than a whole piece gets here
-  return whole || (/[\ud800-\udbff]/.test(text[PIECE_MAX - 1]) ? PIECE_MAX - 1 : PIECE_MAX);
+  return whole || (/[\ud800-\udbff]/.test(text[max - 1]) ? max - 1 : max);
 }
 
 /** One piece, on the first model and then the backup. */
@@ -407,16 +407,35 @@ export async function chatCompletionJson<T>(
   throw new Error(lastError);
 }
 
-export async function synthesizeSpeech(
-  text: string,
-  targetLang: SupportedLang,
-  pace = 0.96,
-  gender: "female" | "male" = "female"
-): Promise<string> {
-  return (await synthesizeSpeechDetailed(text, targetLang, pace, gender)).audio;
+/** The model and voice we ask for first. A clip from any other pair is the backup. */
+export function firstVoice(lang: SupportedLang, gender: "female" | "male"): { model: string; speaker: string } {
+  const meta = LANGUAGES[lang];
+  const model = process.env.SARVAM_TTS_MODEL || "bulbul:v4-flash";
+  if (model.includes("v3")) return { model, speaker: gender === "male" ? meta.v3MaleSpeaker : meta.v3Speaker };
+  return { model, speaker: gender === "male" ? meta.v4MaleSpeaker : meta.v4Speaker };
 }
 
-/** The same speech, with the model and voice that really made it. */
+const SPEECH_MAX = 2500; // characters in one request, for both models
+
+/** Joins base64 WAV clips made with the same settings into one. */
+function joinWavs(clips: string[]): string {
+  if (clips.length === 1) return clips[0];
+  const samples: Buffer[] = [];
+  let head: Buffer | undefined;
+  for (const clip of clips) {
+    const wav = Buffer.from(clip, "base64");
+    const data = wav.indexOf("data", 12);
+    if (wav.toString("latin1", 0, 4) !== "RIFF" || data < 0) throw new Error("Bulbul TTS returned no WAV");
+    head ??= Buffer.from(wav.subarray(0, data + 8));
+    samples.push(wav.subarray(data + 8, data + 8 + wav.readUInt32LE(data + 4)));
+  }
+  const size = samples.reduce((sum, s) => sum + s.length, 0);
+  head!.writeUInt32LE(size, head!.length - 4);
+  head!.writeUInt32LE(head!.length - 8 + size, 4);
+  return Buffer.concat([head!, ...samples]).toString("base64");
+}
+
+/** The whole text as speech, with the model and voice that really made it. */
 export async function synthesizeSpeechDetailed(
   text: string,
   targetLang: SupportedLang,
@@ -424,19 +443,16 @@ export async function synthesizeSpeechDetailed(
   gender: "female" | "male" = "female"
 ): Promise<{ audio: string; model: string; speaker: string }> {
   const meta = LANGUAGES[targetLang];
-  const clipped = text.trim().slice(0, 1800);
-  if (!clipped) throw new Error("Empty text for TTS");
+  const trimmed = text.trim();
+  if (!trimmed) throw new Error("Empty text for TTS");
+  const pieces = splitText(trimmed, SPEECH_MAX).map(({ piece }) => piece);
 
-  const primaryModel = process.env.SARVAM_TTS_MODEL || "bulbul:v4-flash";
-  const v4Speaker = gender === "male" ? meta.v4MaleSpeaker : meta.v4Speaker;
-  const v3Speaker = gender === "male" ? meta.v3MaleSpeaker : meta.v3Speaker;
-
-  const speak = async (model: string, speaker: string) => {
+  const speakPiece = async (piece: string, model: string, speaker: string) => {
     const res = await fetch(`${SARVAM_BASE}/text-to-speech`, {
       method: "POST",
       headers: getHeaders(true),
       body: JSON.stringify({
-        text: clipped,
+        text: piece,
         language_code: targetLang,
         model,
         speaker,
@@ -448,16 +464,23 @@ export async function synthesizeSpeechDetailed(
     if (!res.ok) throw await httpFailure("Bulbul TTS failed", res);
     const data = (await res.json()) as { audios?: string[] };
     if (!data.audios?.[0]) throw new SarvamFailure("Bulbul TTS returned empty audio", "empty answer");
-    return { audio: data.audios[0], model, speaker };
+    return data.audios[0];
   };
+  // One voice for the whole text, so the backup starts again from the beginning
+  const speak = async (model: string, speaker: string) => ({
+    audio: joinWavs(await Promise.all(pieces.map((piece) => speakPiece(piece, model, speaker)))),
+    model,
+    speaker,
+  });
 
+  const first = firstVoice(targetLang, gender);
   try {
     // Bulbul v4 Flash with native regional gender-matched speaker
-    return await speak(primaryModel, primaryModel.includes("v3") ? v3Speaker : v4Speaker);
+    return await speak(first.model, first.speaker);
   } catch (err) {
-    warnFailed("Speech", primaryModel, err);
+    warnFailed("Speech", first.model, err);
     // Graceful fallback to Bulbul v3 with verified classic gender-matched speaker
-    return speak("bulbul:v3", v3Speaker);
+    return speak("bulbul:v3", gender === "male" ? meta.v3MaleSpeaker : meta.v3Speaker);
   }
 }
 

@@ -6,13 +6,12 @@ import { useEffect, useRef, useState } from "react";
 /** Something recorded that the server hasn't confirmed. */
 export interface UnsentRecording {
   meId: string; // whose link was open when it was made
-  memberId: string; // who is speaking, or who was called for a recap. "" when nobody has said yet.
+  memberId: string; // who is speaking. "" when nobody has said yet.
   audioBlob: Blob;
   filename: string;
   sourceLabel: "mic" | "whatsapp";
   durationSec: number;
   text?: string; // words typed with it
-  recap?: boolean; // about a call, not a voice note
 }
 
 export function canSend(recording: UnsentRecording, meId: string): boolean {
@@ -91,6 +90,24 @@ export function useGone() {
     };
   }, []);
   return gone;
+}
+
+/** For something new. The server saves an id once, so it can be sent again after a lost answer. */
+export const newId = () => // not randomUUID, which browsers only have on https
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+
+/** Runs one thing at a time and ignores the rest. Two quick taps can both arrive before a button is drawn as disabled. */
+export function oneAtATime() {
+  let busy = false;
+  return async (fn: () => Promise<void>): Promise<void> => {
+    if (busy) return;
+    busy = true;
+    try {
+      await fn();
+    } finally {
+      busy = false;
+    }
+  };
 }
 
 /** fetch that says whose page or draft this is. The server refuses if someone else's link is open by now. */
