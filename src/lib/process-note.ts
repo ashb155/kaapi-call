@@ -21,14 +21,17 @@ const URGENCIES: UrgencyLevel[] = ["today", "soon", "calm"];
 const SYSTEM_PROMPT = `You are the warm, empathetic producer of "Kaapi & Call", a private Indian family radio and Call Radar app.
 Analyze a family member's voice note and respond with STRICT JSON ONLY (no markdown, no explanation):
 {
-  "englishSummary": "1 concise warm sentence summarizing what they shared",
+  "englishSummary": "1 concise warm sentence summarizing ONLY what the transcript actually says",
   "mood": "warm" | "tired" | "celebrating" | "worried" | "nostalgic",
   "urgency": "today" | "soon" | "calm",
-  "nudgeHeadline": "short affectionate reason to call (max 10 words)",
-  "nudgeReason": "1 brief sentence explaining why a call helps right now",
-  "bestWindow": "e.g. Today · 7:00 PM (after evening walk)",
-  "startersEn": ["natural non-awkward conversation starter 1", "natural starter 2"]
-}`;
+  "nudgeHeadline": "short affectionate reason to call based strictly on the note (max 10 words)",
+  "nudgeReason": "1 brief sentence grounded only in the transcript (never invent naps, tea, weather, events, or timing not mentioned)",
+  "bestWindow": "timing implied by the note (e.g. 'Today · Right away' or 'This evening'), or empty string if no timing is mentioned",
+  "startersEn": ["natural non-awkward conversation starter grounded in the note", "natural starter 2"]
+}
+Rules:
+- NEVER invent details, routines, health issues, naps, tea, or plans that are not explicitly in the transcript.
+- Use the sender's name/relation accurately and keep tone warm and simple.`;
 
 const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 

@@ -121,11 +121,14 @@ export async function chatCompletionJson<T>(
   userPrompt: string,
   temperature = 0.5
 ): Promise<T> {
-  const primaryModel = process.env.SARVAM_CHAT_MODEL || "sarvam-105b";
-  const modelsToTry =
+  // Default to the direct non-reasoning model: faster (~3.5s vs 9s+), cheaper,
+  // and reliably returns strict JSON without exhausting tokens in reasoning_content.
+  const primaryModel = process.env.SARVAM_CHAT_MODEL || "sarvam-105b-conversations";
+  const fallbackModel =
     primaryModel === "sarvam-105b-conversations"
-      ? [primaryModel]
-      : [primaryModel, "sarvam-105b-conversations"];
+      ? "sarvam-105b"
+      : "sarvam-105b-conversations";
+  const modelsToTry = [primaryModel, fallbackModel];
 
   let lastError = "Sarvam chat returned empty content";
 

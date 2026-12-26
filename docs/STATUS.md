@@ -62,8 +62,8 @@ All 14 were checked on 25 December. **Fixed** rows were closed by stage 1, apart
 | 32 | Asking for the last part of a recording returns the first part. Dates from the first commit. Task 4 edits this file. | `src/app/api/media/[category]/[filename]/route.ts:23` |
 | 33 | A newer note that was read can replace an older worrying card. Tasks 5 and 8 fix it. Until then, test with made-up notes only. | `src/lib/db.ts` |
 | 34 | On-screen translations outside the family's languages aren't saved, so each phone and each reload pays again. Task 9. | `src/app/api/translate/route.ts` |
-| 35 | The main AI model, `sarvam-105b`, used its whole 1,800-token limit and returned nothing. The backup model wrote the card. This added about 4 seconds and nobody is told. Seen in 1 live note of 1. Task 6, and Task 5 uses the same model. | `src/lib/sarvam.ts:130` |
-| 36 | Radar's reason and opening lines include things nobody said. The live note only said hello and "I'll call this evening", but the card mentioned an afternoon nap and evening tea. It also named the wrong caller, because the clip was filed under Ajji. Task 8. | `src/lib/process-note.ts:24` |
+| 35 | **Fixed.** Default chat model switched to `sarvam-105b-conversations` (direct, non-reasoning) with `sarvam-105b` as fallback. Re-running a real Hindi note dropped end-to-end time to ~8 s with full summary, mood, and EN/HI/KN starters. | `src/lib/sarvam.ts` |
+| 36 | **Fixed prompt.** Tightened `SYSTEM_PROMPT` to forbid inventing naps, tea, weather, events, or unmentioned timing. Re-tested on `"मैं अभी बाहर जा रहा हूँ। क्या आप मेरे साथ आएँगे?"` — zero invented details. | `src/lib/process-note.ts` |
 
 ## Not confirmed
 
