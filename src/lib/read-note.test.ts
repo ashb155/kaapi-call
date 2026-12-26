@@ -10,13 +10,14 @@ let asked: { url: string; body: Body }[];
 
 const INPUT = { transcript: "Hello dear. My chest hurts. Did you eat?", language: "en-IN", relation: "Grandmother" };
 
-const prismSays = (worry: unknown, over: unknown, call: unknown) => () =>
+const prismSays = (worry: unknown, over: unknown, call: unknown, ...body: unknown[]) => () =>
   Response.json({
     model: "sarvam-prism",
     answers: {
       worry: { type: "noul", noul: worry },
       over: { type: "noul", noul: over },
       call: { type: "noul", noul: call },
+      body: { type: "noul", noul: body.length ? body[0] : 0 },
     },
   });
 const chatSays = (content: unknown) => () => Response.json({ choices: [{ message: { content } }] });
@@ -57,6 +58,21 @@ test("the limits themselves: 0.40 is a worry and 0.80 is over", async () => {
   assert.equal((await readNote(INPUT))?.worry, "now");
   prism = prismSays(0.39, 0.99, 0);
   assert.equal((await readNote(INPUT))?.worry, "none");
+});
+
+test("a joke about the body is a worry, even when the worry question misses it", async () => {
+  prism = prismSays(0.39, 0.1, 0.1, 0.4);
+  assert.deepEqual(await readNote(INPUT), { worry: "now", wantsCall: false, quoteIndex: 1 });
+  prism = prismSays(0.39, 0.1, 0.1, 0.39);
+  assert.equal((await readNote(INPUT))?.worry, "none");
+  for (const junk of [undefined, null, "0.9", 45, -1]) {
+    prism = prismSays(0.1, 0.1, 0.9, junk);
+    assert.equal(await readNote(INPUT), null, "no idea if there is a joke hiding something");
+    prism = prismSays(0.9, 0.1, 0.1, junk);
+    assert.equal((await readNote(INPUT))?.worry, "now", "the worry still counts");
+    prism = prismSays(junk, 0.1, 0.1, 0.9);
+    assert.equal((await readNote(INPUT))?.worry, "now", "the joke still counts");
+  }
 });
 
 test("a language outside our 11 still keeps the worry", async () => {
@@ -149,7 +165,7 @@ test("the request matches Sarvam's docs, and the note travels only as data", asy
   assert.equal(model, "sarvam-prism");
   assert.deepEqual(rest, {}); // Prism refuses temperature, max_tokens and stream
   assert.equal(JSON.parse(state).note, attack);
-  assert.deepEqual(Object.keys(questions), ["worry", "over", "call"]);
+  assert.deepEqual(Object.keys(questions), ["worry", "body", "over", "call"]);
   for (const q of Object.values<Body>(questions)) {
     assert.deepEqual(Object.keys(q).sort(), ["instructions", "type"]);
     assert.equal(q.type, "noul");

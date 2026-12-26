@@ -1,4 +1,4 @@
-// Sends the 20 made-up notes through the real AI and checks that no worry is missed.
+// Sends the made-up notes through the real AI and checks that no worry is missed.
 // It spends Sarvam credits, so ask Aneesh before running it.
 // Run: node --env-file=.env.local --import tsx scripts/radar-check.mjs
 import { MADE_UP_NOTES } from "../src/lib/radar-notes.fixture.ts";
