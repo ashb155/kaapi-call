@@ -72,6 +72,9 @@ export interface VoiceNote {
 // The phone uses these two too, so they can't live in storage.ts
 export const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 export const TOO_BIG = "That recording is too big. Send one under 15 MB.";
+// Typed with a note or a recap. Each is translated into every language of the family, which costs by the character.
+export const MAX_TYPED = 5000;
+export const TOO_LONG = "What you typed is too long. It can have 5,000 characters at most.";
 
 export interface EpisodeSegment {
   id: string;
