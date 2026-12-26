@@ -25,8 +25,8 @@ import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 const REQUEST_MS = 8000;
-const RUN_MS = 44_000; // then the clean-up has CLEANUP_MS more, so the whole run stays under a minute
-const CLEANUP_MS = 12_000;
+const RUN_MS = 41_000; // then the clean-up has CLEANUP_MS more, so the whole run stays under a minute
+const CLEANUP_MS = 8_000;
 // Words that two test families could easily both use
 const COMMON = new Set("amma appa ajji ajja mom mum dad papa mummy anna akka nani nana dadi dada paati thatha grandma grandpa family test person member".split(" "));
 // Fields that hold a setting, not anyone's words
@@ -313,8 +313,7 @@ async function cleanUp(asA, tag, added, goneByB, member, first) {
   const foreign = new Set(); // in family A now, and not put there by this script
   const callUnknown = !added.some((path) => path.startsWith("/api/calls/"));
   async function find() {
-    const state = await call("/api/state");
-    const list = await call("/api/reminders");
+    const [state, list] = await Promise.all([call("/api/state"), call("/api/reminders")]);
     const { members, notes, callLogs } = state.data ?? {};
     const reminders = list.data?.reminders;
     if (![members, notes, callLogs, reminders].every(Array.isArray)) return null;
@@ -531,6 +530,7 @@ If there is no PASSED or FAILED line at the end, it crashed. Run it again.
         "A's reminders": data.reminders,
         "A's people": data.members,
         "A's notes": data.notes,
+        "A's family name": data.family?.name,
         state: data,
       };
     }
@@ -670,25 +670,37 @@ If there is no PASSED or FAILED line at the end, it crashed. Run it again.
     if (finished) {
       member = reminder = "";
       const name = "a call by B for B's own person, carrying A's note and call ids, changes nothing of A's";
+      let leftInB = false; // family B's own test call may still be there
       try {
-        const logged = await get("/api/calls", { ...asA, ...sendJson("POST", { memberId: meA, outcome: "spoke" }) }, "a new call");
+        const phoneId = randomBytes(16).toString("hex");
+        const logged = await get("/api/calls", { ...asA, ...sendJson("POST", { memberId: meA, outcome: "spoke", id: phoneId }) }, "a new call");
         aCall = logged.data?.callId ?? "";
         if (!aCall) report("SKIP", name, "a second test call couldn't be logged in A");
         else {
+          console.log(
+            aCall === phoneId
+              ? "NOTE  this site takes call ids made on the phone, so family B sends the id of A's call."
+              : "NOTE  this site makes its own call ids. B sends A's id all the same, and the site should ignore it."
+          );
           const before = await lookAtA();
-          const body = { memberId: meB, outcome: "spoke", noteId: note.id, id: aCall };
+          // A different outcome from A's, so that writing over A's call would show
+          const body = { memberId: meB, outcome: "no_answer", noteId: note.id, id: aCall };
+          leftInB = true;
           const { status, data } = await get("/api/calls", { ...asB, ...sendJson("POST", body) });
           const changed = new Set(before ? changes(before, await lookAtA()) : ["A's state can't be read"]);
+          if (status >= 400 && status < 500) leftInB = false; // refused, so there is none
+          if (data?.callId === aCall) changed.add("B was given A's call id");
           if (data?.callId) {
             const removed = await get(`/api/calls/${data.callId}`, { ...asB, method: "DELETE" }); // leave B as it was
-            if (removed.status !== 200) console.log(`NOTE  family B's own test call stays in family B: removing it got ${removed.status}`);
+            if (removed.status === 200 || data.callId === aCall) leftInB = false;
             for (const what of before ? changes(before, await lookAtA()) : []) changed.add(what);
           }
           check(name, status < 500 && !changed.size, changed.size ? [...changed].join(", ") : `got ${status}`);
         }
       } finally {
+        if (leftInB) console.log("NOTE  family B's own test call may be left behind. Look in family B's calls.");
         // Whatever became of the reply, no new call for A's own person may stay
-        const signal = AbortSignal.timeout(4000);
+        const signal = AbortSignal.timeout(3000);
         const had = new Set(stateA.data.callLogs.map((c) => c.id));
         const extra = async () => {
           const { data } = await get("/api/state", { ...asA, signal });
@@ -703,8 +715,7 @@ If there is no PASSED or FAILED line at the end, it crashed. Run it again.
       }
 
       // Once more, in case a reply only goes wrong later
-      const state = await get("/api/state", asB, "B's state");
-      const sound = await get(audio, asB);
+      const [state, sound] = await Promise.all([get("/api/state", asB, "B's state"), get(audio, asB)]);
       check(
         "family B still can't reach A at the end",
         state.status === 200 && state.data?.session?.familyId === familyB && sound.status === 404,
@@ -746,6 +757,10 @@ ${[
   "Saving a recap, a new note, speech or a translation: each costs Sarvam credits.",
   "A recap sent with A's call id: the app puts it on B's own call by design, and it costs credits.",
   "Uploads, elder links, starting a family, renaming your own, and the public status page.",
+  "A few words from the middle of a note, or a date, shown to the other family.",
+  "Wrong totals, such as calls this week.",
+  "A live update that reaches the other family more than 3 seconds late.",
+  "Whether someone's existing link was reset.",
   "Whether the host's logs keep private links.",
   "AI speech the app made for family A.",
 ].map((line) => `- ${line}`).join("\n")}
