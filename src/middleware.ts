@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isSampleToken, sessionForToken } from "@/lib/db";
 import { SESSION_COOKIE } from "@/lib/session";
-import { SITE_COOKIE, siteAccess } from "@/lib/site-password";
+import { SITE_COOKIE, isDemoPasswordShown, siteAccess } from "@/lib/site-password";
 import { TOO_BIG } from "@/lib/types";
 
 export const config = { runtime: "nodejs" }; // so that it can look a private link up in the database
@@ -26,6 +26,10 @@ export async function middleware(req: NextRequest) {
   const link = req.cookies.get(SESSION_COOKIE)?.value;
   const mine = access === "locked" && link ? sessionForToken(link) : null;
   if (mine?.kind === "real" && !PASSWORD_ONLY.test(pathname)) return pass(req);
+  // In a public demo anyone may open a sample, and use the one they opened. Its own limits hold. The routes say when it
+  // has ended, and /api/families asks for the password itself before it starts a real family.
+  const demo = access === "locked" && isDemoPasswordShown(process.env.SHOW_DEMO_PASSWORD);
+  if (demo && (PASSWORD_ONLY.test(pathname) || (link && isSampleToken(link)))) return pass(req);
   const badLink = Boolean(link) && !mine && !isSampleToken(link!); // a sample has no family to ask for a new one
 
   const headers = { "Cache-Control": "no-store" };

@@ -3,7 +3,7 @@ import { checkText } from "@/lib/contact";
 import { createFamily, createLink, createSampleCopy } from "@/lib/db";
 import { isSupportedLang } from "@/lib/languages";
 import { NO_STORE, readJson, setSessionCookie } from "@/lib/session";
-import { clientAddress } from "@/lib/site-password";
+import { SITE_COOKIE, clientAddress, siteAccess } from "@/lib/site-password";
 import { isTimeZone } from "@/lib/when";
 
 // ponytail: kept in memory, so a restart forgets it and it covers one server. Move it to the database if we run more.
@@ -11,9 +11,8 @@ let made: { by: string; at: number }[] = [];
 
 /** True once `most` were made from this address in the last hour. If not, this one counts. */
 function tooMany(req: NextRequest, what: "sample" | "family", most: number): boolean {
-  const from = req.headers.get("x-forwarded-for");
-  if (!from) return false; // Next always sets it, so only our own tests get here
-  const by = `${what} ${clientAddress(from)}`;
+  if (!req.headers.has("x-forwarded-for")) return false; // Next always sets it, so only our own tests get here
+  const by = `${what} ${clientAddress(req.headers)}`;
   made = made.filter((m) => Date.now() - m.at < 3600_000);
   if (made.filter((m) => m.by === by).length >= most) return true;
   made.push({ by, at: Date.now() });
@@ -38,6 +37,16 @@ export async function POST(req: NextRequest) {
       person = createSampleCopy();
       if (!person) return refuse("All the samples for today have been opened. Please try again tomorrow.");
     } else {
+      // With the demo on, the gate lets everyone come this far. A real family has no spending limit.
+      const access = await siteAccess({
+        password: process.env.SITE_PASSWORD,
+        production: process.env.NODE_ENV === "production",
+        cookie: req.cookies.get(SITE_COOKIE)?.value,
+        pathname: "/api/families",
+      });
+      if (access !== "allow") {
+        return NextResponse.json({ error: "Enter the site password first. Only samples are open to everyone." }, { status: 401 });
+      }
       const name = text(body.familyName);
       const memberName = text(body.myName);
       const preferredLang = text(body.language);

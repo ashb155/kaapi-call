@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { LANGUAGE_LIST } from "@/lib/languages";
 import { forgetSamples } from "@/lib/sample-leftovers";
 import { LinkBox } from "./LinkBox";
@@ -14,17 +14,22 @@ const BUTTON =
 /**
  * `signedIn`: this phone already opens a real family. `children` is the box that says which one.
  * `sampleFirst`: they came for the sample, so its button is at the top.
+ * `openNow`: they already tapped Open demo. `mayStart`: false when only the password can start a real family.
  * `openedAs`: whose link this phone opens. `sampleOver`: it was a sample's, and that has ended.
  */
 export function StartForm({
   signedIn,
   sampleFirst,
+  openNow = false,
+  mayStart = true,
   openedAs,
   sampleOver,
   children,
 }: {
   signedIn: boolean;
   sampleFirst: boolean;
+  openNow?: boolean;
+  mayStart?: boolean;
   openedAs: string | null;
   sampleOver: boolean;
   children?: React.ReactNode;
@@ -33,9 +38,12 @@ export function StartForm({
   const [myLink, setMyLink] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const opening = useRef(false); // React runs effects twice while developing
 
   useEffect(() => {
     forgetSamples(openedAs, sampleOver);
+    if (openNow && !opening.current) open({ sample: true });
+    opening.current = true;
   }, []);
 
   async function open(body: Record<string, unknown>) {
@@ -109,6 +117,7 @@ export function StartForm({
     <>
       {children}
       {sampleFirst && sample}
+      {mayStart ? (
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -149,6 +158,14 @@ export function StartForm({
           Start your family
         </button>
       </form>
+      ) : (
+        <p className="mt-8 text-base">
+          Were you given the password?{" "}
+          <a href="/unlock?next=/start" className="font-semibold text-[#9F3E1E] underline">
+            Start your own family
+          </a>
+        </p>
+      )}
       {!sampleFirst && problem}
       {!sampleFirst && sample}
     </>

@@ -149,9 +149,20 @@ test("a path that only starts like /unlock is still followed", () => {
 });
 
 test("the address is the one the nearest proxy added, not one the visitor sent", () => {
-  assert.equal(clientAddress("1.1.1.1, 2.2.2.2,  3.3.3.3"), "3.3.3.3");
-  assert.equal(clientAddress("3.3.3.3"), "3.3.3.3");
-  assert.equal(clientAddress(null), "unknown");
+  const from = (h: Record<string, string>) => clientAddress(new Headers(h));
+  assert.equal(from({ "x-forwarded-for": "1.1.1.1, 2.2.2.2,  3.3.3.3" }), "3.3.3.3");
+  assert.equal(from({ "x-forwarded-for": "3.3.3.3" }), "3.3.3.3");
+  assert.equal(from({}), "unknown");
+  // Only Render is known to sit behind Cloudflare, which overwrites this one. Anywhere else a visitor could make it up.
+  const both = { "x-forwarded-for": "9.9.9.9, 10.0.0.1", "cf-connecting-ip": "4.4.4.4" };
+  assert.equal(from(both), "10.0.0.1");
+  process.env.RENDER = "true";
+  try {
+    assert.equal(from(both), "4.4.4.4");
+    assert.equal(from({ "x-forwarded-for": "3.3.3.3" }), "3.3.3.3");
+  } finally {
+    delete process.env.RENDER;
+  }
 });
 
 test("10 wrong tries block that address only", () => {
@@ -256,18 +267,13 @@ test("a limited address is refused before its body is read", async () => {
   assert.equal(seen.bytes, 0);
 });
 
-test("demo=1 unlocks without sending the password only when SHOW_DEMO_PASSWORD is enabled", async () => {
+test("the demo button never gives the password's cookie, whatever a form says", async () => {
   const prev = process.env.SHOW_DEMO_PASSWORD;
   try {
-    delete process.env.SHOW_DEMO_PASSWORD;
-    const blocked = await unlock("demo-off", "demo=1&next=%2F%3Ftab%3Dradio");
-    assert.equal(blocked.headers.get("location"), "/unlock?error=wrong&next=%2F%3Ftab%3Dradio");
-    assert.equal(blocked.headers.get("set-cookie"), null);
-
     process.env.SHOW_DEMO_PASSWORD = "true";
-    const allowed = await unlock("demo-on", "demo=1&next=%2F%3Ftab%3Dradio");
-    assert.equal(allowed.headers.get("location"), "/?tab=radio");
-    assert.match(allowed.headers.get("set-cookie") ?? "", /^kc_site=[0-9a-f]{64};/);
+    const res = await unlock("demo-on", "demo=1&next=%2F");
+    assert.equal(res.headers.get("location"), "/unlock?error=wrong&next=%2F");
+    assert.equal(res.headers.get("set-cookie"), null);
   } finally {
     if (prev === undefined) delete process.env.SHOW_DEMO_PASSWORD;
     else process.env.SHOW_DEMO_PASSWORD = prev;

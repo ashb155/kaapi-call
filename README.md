@@ -4,7 +4,7 @@
 
 Built for the **Sarvam AI Year-End Hackathon 2026** (*Resolution 06 · Call Family More*).
 
-**Live demo:** [https://kaapi-call.onrender.com](https://kaapi-call.onrender.com) — click **Open demo** on `/unlock` (no password or sign-up needed). *(Hosted on Render Free: first visit after inactivity may take ~30–60s to wake up, and test entries reset to the seeded family on restart.)*
+**Live demo:** [https://kaapi-call.onrender.com](https://kaapi-call.onrender.com) — click **Open demo** (no password or sign-up needed). You get a made-up family of your own, deleted after 24 hours. *(Hosted on Render Free: first visit after inactivity may take ~30–60s to wake up, and test entries reset to the seeded family on restart.)*
 
 ---
 
@@ -114,7 +114,7 @@ SQLite (`data/kaapi-and-call.db`) and uploaded media (`data/media/`) need a **pe
 2. Render asks for two values: `SARVAM_API_KEY` and `SITE_PASSWORD`. Paste them there and nowhere else.
 3. Leave Render's edge caching off, so it never keeps a copy of a family's recordings.
 4. When the deploy finishes, open the `https://` address and enter the password.
-5. Before you share the link, check which `X-Forwarded-For` entry is the visitor. The app uses the last one to limit wrong passwords. On one phone, using mobile data, enter a wrong password 11 times until it says "Too many tries". Within a minute, enter a wrong password on a second phone that is on Wi-Fi. "That password isn't right" means the last entry is the visitor. "Too many tries" means it is Render's own proxy and everyone shares one limit, so `clientAddress` in `src/lib/site-password.ts` needs a different entry.
+5. On Render the app takes a visitor's address from `CF-Connecting-IP`, which Render's Cloudflare writes. To check that before you share the link: on one phone, using mobile data, enter a wrong password 11 times until it says "Too many tries". Within a minute, enter a wrong password on a second phone that is on Wi-Fi. It has to say "That password isn't right". On another host the app uses the last entry of `X-Forwarded-For`: see `clientAddress` in `src/lib/site-password.ts`.
 
 Render asks for these values only when the Blueprint is first created. If the service already exists, add `SITE_PASSWORD` yourself under **Environment**.
 
@@ -122,7 +122,7 @@ Render asks for these values only when the Blueprint is first created. If the se
 
 - Give a judge the address ending in `/try`. One tap makes a sample family of their own. It is deleted, with its recordings, 24 hours after it was made, when the next one is made or the server starts.
 - To cap what samples cost, each takes 10 new notes, recaps and retries, and all together take 40 a day. Set `SAMPLE_NOTES_A_DAY` to change the 40. Reading aloud and translating stop at 8,000 characters a day in one sample and 40,000 in all. A recording in a sample is 30 seconds long at most. Real families don't share these limits.
-- One address can open 20 samples and start 5 families an hour, counted by the same `X-Forwarded-For` entry as in step 5 above.
+- One address can open 20 samples and start 5 families an hour, counted by the same address as in step 5 above.
 
 ### The shared password
 
@@ -133,7 +133,7 @@ Render asks for these values only when the Blueprint is first created. If the se
 - To change it, edit it under **Environment** in Render and let the service redeploy. Every phone that used the old one then has to enter the new one. Private links keep working.
 - If it's missing on the live site, every page answers 503 instead of opening.
 - On your own computer you can leave it out.
-- For a public hackathon demo, set `SHOW_DEMO_PASSWORD=true` alongside `SITE_PASSWORD` to show a one-click **Open demo** button on `/unlock` without exposing the password.
+- For a public demo, set `SHOW_DEMO_PASSWORD=true` alongside `SITE_PASSWORD`. The password page then has an **Open demo** button that opens a private sample family, with its limits. It never gives out the password or its cookie, and starting a real family still needs the password.
 
 ### Why phones need https
 

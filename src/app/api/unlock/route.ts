@@ -3,7 +3,6 @@ import {
   SITE_COOKIE,
   cleanPassword,
   clientAddress,
-  isDemoPasswordShown,
   isLimited,
   recordFailure,
   safeNextPath,
@@ -40,7 +39,7 @@ async function readForm(req: NextRequest): Promise<URLSearchParams | null> {
 }
 
 export async function POST(req: NextRequest) {
-  const address = clientAddress(req.headers.get("x-forwarded-for"));
+  const address = clientAddress(req.headers);
   if (isLimited(address)) return goTo("/unlock?error=slow");
 
   const form = await readForm(req);
@@ -56,8 +55,7 @@ export async function POST(req: NextRequest) {
   if (!password) return goTo(next); // Development only: middleware answers 503 in production.
 
   const token = await siteToken(password);
-  const demoAllowed = form.get("demo") === "1" && isDemoPasswordShown(process.env.SHOW_DEMO_PASSWORD);
-  const typed = demoAllowed ? token : await siteToken(form.get("password") ?? "");
+  const typed = await siteToken(form.get("password") ?? "");
 
   // Checked again with no await before the count, so tries sent all at once can't slip past the limit.
   if (isLimited(address)) return goTo("/unlock?error=slow");

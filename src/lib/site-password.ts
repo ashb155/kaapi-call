@@ -19,7 +19,7 @@ export function cleanPassword(value: string | undefined): string | undefined {
   return value?.trim() || undefined;
 }
 
-/** Opt-in flag to show the demo password and a one-click "Open demo" button on /unlock. */
+/** Opt-in flag for a public demo: anyone may open a sample family of their own, without the password. */
 export function isDemoPasswordShown(value: string | undefined): boolean {
   return /^(1|true|yes)$/i.test(value?.trim() ?? "");
 }
@@ -57,12 +57,14 @@ export function safeNextPath(next: string | null | undefined): string {
 }
 
 /**
- * The last entry in X-Forwarded-For is the one the nearest proxy (Render's) added.
+ * The last entry in X-Forwarded-For is the one the nearest proxy added.
  * Earlier entries can be sent by the visitor, so trusting them would let a forged
- * header dodge the limit. If Render adds an inner proxy, visitors share a limit.
+ * header dodge the limit. Behind two proxies that would be the inner one, and visitors share a limit.
  */
-export function clientAddress(forwardedFor: string | null): string {
-  return forwardedFor?.split(",").at(-1)?.trim() || "unknown";
+export function clientAddress(headers: Headers): string {
+  // Render sits behind Cloudflare, which always writes the visitor's own address here
+  const seen = process.env.RENDER === "true" && headers.get("cf-connecting-ip");
+  return seen || headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || "unknown";
 }
 
 // ponytail: kept in memory, so it resets on restart and covers one server. Move to the database if we run more.

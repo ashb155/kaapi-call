@@ -351,6 +351,39 @@ test("a judge who comes back after their sample ended is not told to ask their f
   assert.equal((await (await go("/api/state")).json()).code, undefined);
 });
 
+test("with the demo on, anyone can open a sample, and only the password starts a real family", async (t) => {
+  const { NextRequest } = await import("next/server");
+  const { middleware } = await import("../middleware");
+  const { siteToken } = await import("./site-password");
+  const { SITE_PASSWORD, SHOW_DEMO_PASSWORD } = process.env;
+  t.after(() => {
+    for (const [k, v] of Object.entries({ SITE_PASSWORD, SHOW_DEMO_PASSWORD })) v === undefined ? delete process.env[k] : (process.env[k] = v);
+  });
+  process.env.SITE_PASSWORD = "made-up-password-1";
+  process.env.SHOW_DEMO_PASSWORD = "true";
+  const passes = async (path: string, cookie = "") =>
+    (await middleware(new NextRequest(`http://localhost:3000${path}`, { headers: { host: "localhost:3000", cookie } }))).headers.get("x-middleware-next") === "1";
+  const family = { familyName: "Alpha", myName: "Asha", language: "en-IN" };
+
+  for (const path of ["/start", "/try", "/api/families"]) assert.ok(await passes(path), path);
+  for (const path of ["/", "/elder", "/api/state", "/api/voice-note"]) assert.ok(!(await passes(path)), path);
+  const v = await visit(); // no password
+  for (const path of ["/", "/api/state", "/api/voice-note"]) assert.ok(await passes(path, `kc_session=${v.cookie}`), path);
+  setAge(v.familyId, 24.01); // the route itself says that it ended, and the page offers a new one
+  assert.ok(await passes("/api/state", `kc_session=${v.cookie}`));
+
+  const before = families().length;
+  for (const cookie of ["", `kc_site=${"0".repeat(64)}`, `kc_session=${v.cookie}`]) {
+    await saidNo(await call("api/families", { json: family, headers: { cookie } }), /site password/, 401);
+  }
+  assert.equal(families().length, before);
+  const kc_site = await siteToken("made-up-password-1");
+  assert.equal((await call("api/families", { json: family, headers: { cookie: `kc_site=${kc_site}` } })).status, 200);
+
+  delete process.env.SHOW_DEMO_PASSWORD;
+  for (const path of ["/start", "/try", "/api/families", "/"]) assert.ok(!(await passes(path, `kc_session=${v.cookie}`)), path);
+});
+
 test("10 new notes in a copy, also when some are deleted; then it can still be looked at", async () => {
   const { cookie, familyId } = await visit();
   for (let i = 0; i < 10; i++) {

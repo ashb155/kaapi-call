@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { StartForm } from "@/components/StartForm";
 import { getFullState, isSampleToken, sessionForToken } from "@/lib/db";
 import { SESSION_COOKIE } from "@/lib/session";
+import { SITE_COOKIE, siteAccess } from "@/lib/site-password";
 
 export default async function StartPage({
   searchParams,
@@ -12,6 +13,13 @@ export default async function StartPage({
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   const session = token ? sessionForToken(token) : null;
   const sampleOver = token !== undefined && !session && isSampleToken(token);
+  // In a public demo this page is open to all, but only the password starts a real family
+  const access = await siteAccess({
+    password: process.env.SITE_PASSWORD,
+    production: process.env.NODE_ENV === "production",
+    cookie: (await cookies()).get(SITE_COOKIE)?.value,
+    pathname: "/start",
+  });
   const ended = sample === "ended" || sampleOver; // the first can be an old link, while another sample is open
 
   return (
@@ -33,7 +41,9 @@ export default async function StartPage({
         )}
         <StartForm
           signedIn={session?.kind === "real"}
-          sampleFirst={ended || sample === "new"}
+          mayStart={access === "allow"}
+          sampleFirst={ended || sample === "new" || sample === "now" || access !== "allow"}
+          openNow={sample === "now" && !session}
           openedAs={session?.memberId ?? null}
           sampleOver={sampleOver}
         >

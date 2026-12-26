@@ -34,18 +34,14 @@ export default async function UnlockPage({
               : "Enter the password you were given."}
         </p>
 
-        {/* Plain forms, so unlocking works without JavaScript and inside WhatsApp's browser. */}
+        {/* A sample of their own, without the password. The form below works without JavaScript, also in WhatsApp's browser. */}
         {showDemoButton && (
-          <form method="post" action="/api/unlock" className="mt-6">
-            <input type="hidden" name="next" value={nextPath} />
-            <input type="hidden" name="demo" value="1" />
-            <button
-              type="submit"
-              className="min-h-12 w-full rounded-xl bg-[#C2522D] px-4 text-base font-semibold text-white outline-offset-2 hover:bg-[#9F3E1E] focus-visible:outline-2 focus-visible:outline-[#231A14]"
-            >
-              Open demo
-            </button>
-          </form>
+          <a
+            href="/start?sample=now"
+            className="mt-6 flex min-h-12 w-full items-center justify-center rounded-xl bg-[#C2522D] px-4 text-base font-semibold text-white outline-offset-2 hover:bg-[#9F3E1E] focus-visible:outline-2 focus-visible:outline-[#231A14]"
+          >
+            Open demo
+          </a>
         )}
 
         <form method="post" action="/api/unlock" className={showDemoButton ? "mt-6" : "mt-8"}>
