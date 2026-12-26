@@ -115,9 +115,10 @@ export function speakFallback(
   utter.rate = rate;
 
   const voices = window.speechSynthesis.getVoices();
+  const prefix = lang === "od-IN" ? "or" : lang.split("-")[0]; // Odia is "or" to a browser
   const matched =
     voices.find((v) => v.lang.toLowerCase().startsWith(lang.toLowerCase())) ||
-    voices.find((v) => v.lang.toLowerCase().startsWith(lang.split("-")[0].toLowerCase())) ||
+    voices.find((v) => v.lang.toLowerCase().startsWith(prefix)) ||
     voices.find((v) => v.lang.toLowerCase().includes("en-in"));
   if (matched) utter.voice = matched;
 
@@ -143,8 +144,7 @@ export function speakFallback(
     if (onFail && !window.speechSynthesis.speaking) failed();
   }, 3000);
 
-  const prefix = lang.split("-")[0];
-  if (onFail && voices.length && !voices.some((v) => v.lang.toLowerCase().startsWith(prefix === "od" ? "or" : prefix))) {
+  if (onFail && voices.length && !voices.some((v) => v.lang.toLowerCase().startsWith(prefix))) {
     window.setTimeout(failed, 0); // it would read these letters in another language's voice, or not at all
   } else {
     window.speechSynthesis.speak(utter);

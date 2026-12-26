@@ -98,6 +98,12 @@ export const SHOW_TEXT: Record<SupportedLang, Record<"intro" | "next" | "outro" 
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 const MAX_CLIPS = 3;
+const DAY = 24 * 60 * 60 * 1000; // a phone's clock can be behind the server's, and a new note still counts
+
+/** Whether everything in a show may still be heard: nothing deleted, nobody removed, and the same language. */
+export const stillWhole = (show: WeeklyEpisode, lang: SupportedLang, notes: VoiceNote[], members: FamilyMember[]): boolean =>
+  show.language === lang &&
+  show.segments.every((s) => !s.recording || (notes.some((n) => n.audioUrl === s.audioUrl) && members.some((m) => m.id === s.memberId)));
 
 export function familyShow(
   notes: VoiceNote[],
@@ -109,7 +115,7 @@ export function familyShow(
   const newest = notes
     .filter((n) => {
       const age = now.getTime() - Date.parse(n.createdAt);
-      return n.status === "ready" && n.sourceMode === "live" && n.audioUrl && names.has(n.memberId) && age >= 0 && age <= WEEK;
+      return n.status === "ready" && n.sourceMode === "live" && n.audioUrl && names.has(n.memberId) && age >= -DAY && age <= WEEK;
     })
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   // The newest from each person first, then whatever is newest of the rest

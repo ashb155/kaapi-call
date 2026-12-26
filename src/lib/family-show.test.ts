@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { familyShow, SHOW_TEXT } from "./family-show";
+import { stillWhole, familyShow, SHOW_TEXT } from "./family-show";
 import { LANGUAGE_LIST } from "./languages";
 import type { FamilyMember, VoiceNote } from "./types";
 
@@ -31,8 +31,17 @@ const show = (notes: VoiceNote[], lang: VoiceNote["language"] = "hi-IN", members
   familyShow(notes, members, lang, NOW);
 const played = (notes: VoiceNote[]) => show(notes)?.segments.filter((s) => s.recording).map((s) => s.audioUrl!.slice(17, -5));
 
-test("only the last 7 days, and nothing from the future", () => {
-  assert.deepEqual(played([note("edge", "a", 7), note("old", "b", 7.001), note("next", "c", -0.01)]), ["edge"]);
+test("only the last 7 days, and a phone clock that is behind loses nothing", () => {
+  assert.deepEqual(played([note("edge", "a", 7), note("old", "b", 7.001), note("next", "c", -0.01), note("odd", "d", -2)]), ["edge", "next"]);
+});
+
+test("a show goes on when a note comes in, and not when one of its notes or people is gone", () => {
+  const [one, two] = [note("one", "a", 2), note("two", "b", 1)];
+  const now = show([one, two])!;
+  assert.ok(stillWhole(now, now.language, [note("new", "c", 0), two, one], family));
+  assert.ok(!stillWhole(now, now.language, [two], family));
+  assert.ok(!stillWhole(now, now.language, [one, two], family.filter((m) => m.id !== "b")));
+  assert.ok(!stillWhole(now, "ta-IN", [one, two], family));
 });
 
 test("one per person first, then the next newest, played oldest first, 3 at most", () => {

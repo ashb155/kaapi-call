@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
 import { playRadioChime, speakFallback } from "@/lib/audio";
+import { stillWhole } from "@/lib/family-show";
 import { canUse } from "@/lib/features";
 import { fetchAs, newId, whyFailed } from "@/lib/drafts";
 import { sendNote } from "@/lib/note-box";
@@ -33,6 +34,7 @@ interface RadioTabProps {
   episodes: WeeklyEpisode[];
   members: FamilyMember[];
   notes: VoiceNote[];
+  quiet: boolean; // a voice note is being made, and the show would be heard in it
   displayLang: SupportedLang;
   seniorMode: boolean;
   appMode: "live" | "demo";
@@ -55,10 +57,11 @@ function formatSec(sec: number): string {
 
 export function RadioTab({
   session,
-  episode,
+  episode: latest,
   episodes,
   members: _members,
   notes,
+  quiet,
   displayLang,
   seniorMode,
   appMode,
@@ -78,6 +81,10 @@ export function RadioTab({
   const [duration, setDuration] = useState(0);
   const [bars, setBars] = useState<number[]>(() => Array(BAR_COUNT).fill(18));
   const isReal = session.kind === "real";
+  // A new note makes a new show. Whoever is listening hears this one out first, unless part of it was deleted.
+  const heldRef = useRef(latest);
+  if (!(playing && isReal && stillWhole(heldRef.current, latest.language, notes, _members))) heldRef.current = latest;
+  const episode = heldRef.current;
 
   // One player for the whole show. Safari only lets a player make sound that was first started by a tap.
   const audioElRef = useRef<HTMLAudioElement | null>(null);
@@ -116,6 +123,10 @@ export function RadioTab({
     setActiveIdx(0);
     setError(null);
   }, [episode.id]);
+
+  useEffect(() => {
+    if (quiet) stopShow();
+  }, [quiet]);
 
   function stopVisualizerLoop() {
     if (rafRef.current) {
@@ -317,11 +328,15 @@ export function RadioTab({
     }
   }
 
+  function stopShow() {
+    setPlaying(false);
+    playingRef.current = false;
+    stopAllAudio();
+  }
+
   function handlePlayPause() {
     if (playing) {
-      setPlaying(false);
-      playingRef.current = false;
-      stopAllAudio();
+      stopShow();
     } else {
       if (activeIdx === 0) playRadioChime();
       playSegmentAt(activeIdx); // at once, or Safari no longer counts it as the tap
@@ -380,12 +395,14 @@ export function RadioTab({
       setReplyRecording(false);
       return;
     }
+    stopShow(); // or the show would be in the reply
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (leftTabRef.current) {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
+      stopShow(); // it may have been started while the phone asked about the microphone
       const rec = new MediaRecorder(stream);
       replyChunksRef.current = [];
       rec.ondataavailable = (ev) => {
@@ -531,7 +548,8 @@ export function RadioTab({
           <button
             type="button"
             onClick={handlePlayPause}
-            className={`flex flex-1 items-center justify-center gap-2.5 rounded-xl bg-[#C2522D] font-semibold text-white transition hover:bg-[#AE4725] ${
+            disabled={replyRecording}
+            className={`disabled:opacity-50 flex flex-1 items-center justify-center gap-2.5 rounded-xl bg-[#C2522D] font-semibold text-white transition hover:bg-[#AE4725] ${
               seniorMode ? "py-4 text-lg" : "py-3.5 text-sm"
             }`}
           >
@@ -551,7 +569,8 @@ export function RadioTab({
             type="button"
             onClick={() => playSegmentAt((activeIdx + 1) % episode.segments.length)}
             aria-label="Next segment"
-            className="flex h-[50px] w-[50px] items-center justify-center rounded-xl border border-white/15 bg-white/10 text-[#FFF8EE] hover:bg-white/20"
+            disabled={replyRecording}
+            className="disabled:opacity-50 flex h-[50px] w-[50px] items-center justify-center rounded-xl border border-white/15 bg-white/10 text-[#FFF8EE] hover:bg-white/20"
           >
             <SkipForward className="h-5 w-5" />
           </button>
@@ -689,6 +708,7 @@ export function RadioTab({
               key={seg.id}
               type="button"
               onClick={() => playSegmentAt(idx)}
+              disabled={replyRecording}
               className={`flex w-full items-center justify-between gap-3 rounded-2xl border px-3.5 py-3 text-left transition ${
                 isActive
                   ? "border-[#C2522D]/50 bg-[#FFFBF4]"

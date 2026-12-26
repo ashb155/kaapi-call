@@ -807,6 +807,7 @@ export function KaapiCallApp() {
                   episodes={shows}
                   members={members}
                   notes={notes}
+                  quiet={dropOpen}
                   displayLang={displayLang}
                   seniorMode={seniorMode}
                   appMode={appMode}
