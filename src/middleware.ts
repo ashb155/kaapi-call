@@ -25,7 +25,9 @@ export async function middleware(req: NextRequest) {
   if (isApi) {
     return NextResponse.json({ error: "Enter the site password first." }, { status: 401, headers });
   }
-  const unlock = new URL("/unlock", req.url);
+  // Behind a proxy, req.url holds the server's own address, so use the one the visitor opened
+  const site = `${req.nextUrl.protocol}//${req.headers.get("host")}`;
+  const unlock = new URL("/unlock", req.headers.has("host") && URL.canParse(site) ? site : req.url);
   unlock.searchParams.set("next", pathname + search);
   return NextResponse.redirect(unlock, { status: 303, headers });
 }
