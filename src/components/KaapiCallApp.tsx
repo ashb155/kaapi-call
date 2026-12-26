@@ -579,6 +579,9 @@ export function KaapiCallApp() {
             Saaras v4
           </span>
           <span className="rounded-full border border-[#E4D5BF] bg-[#FFFBF4]/70 px-2 py-0.5">
+            Prism
+          </span>
+          <span className="rounded-full border border-[#E4D5BF] bg-[#FFFBF4]/70 px-2 py-0.5">
             105B
           </span>
           <span className="rounded-full border border-[#E4D5BF] bg-[#FFFBF4]/70 px-2 py-0.5">

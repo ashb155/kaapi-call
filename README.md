@@ -4,6 +4,8 @@
 
 Built for the **Sarvam AI Year-End Hackathon 2026** (*Resolution 06 · Call Family More*).
 
+**Live demo:** [https://kaapi-call.onrender.com](https://kaapi-call.onrender.com) — click **Open demo** on `/unlock` (no password or sign-up needed). *(Hosted on Render Free: first visit after inactivity may take ~30–60s to wake up, and test entries reset to the seeded family on restart.)*
+
 ---
 
 ## Why Kaapi & Call?
@@ -124,6 +126,7 @@ Render asks for these values only when the Blueprint is first created. If the se
 - To change it, edit it under **Environment** in Render and let the service redeploy. Every phone then has to enter the new one.
 - If it's missing on the live site, every page answers 503 instead of opening.
 - On your own computer you can leave it out.
+- For a public hackathon demo, set `SHOW_DEMO_PASSWORD=true` alongside `SITE_PASSWORD` to show a one-click **Open demo** button on `/unlock` without exposing the password.
 
 ### Why phones need https
 
