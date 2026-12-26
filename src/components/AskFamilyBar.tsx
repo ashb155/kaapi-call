@@ -90,7 +90,9 @@ export function AskFamilyBar({ meId, members, notes, reminders, displayLang, sen
 
   async function talk() {
     if (recording) return recorder.stop();
+    if (loading) return; // a second tap on Stop would throw the answer away
     startOver();
+    document.querySelectorAll("audio").forEach((a) => a.pause()); // or a playing note is heard in the question
     const clip = await recordClip(recorder);
     // Left the tab or the app: the recording is dropped, not sent
     if (clip && !clip.brief && !gone.current && !document.hidden) ask(clip.blob);
@@ -133,7 +135,7 @@ export function AskFamilyBar({ meId, members, notes, reminders, displayLang, sen
 
   const text = ASK_TEXT[displayLang];
   const spoke = members.filter((m) => m.id !== meId && notes.some((n) => n.memberId === m.id)).slice(0, 2);
-  const suggestions = notes.length ? [...spoke.map((m) => text.lastSaid.replace("{name}", firstName(m))), text.whoToday] : [];
+  const suggestions = notes.length ? [...new Set([...spoke.map((m) => text.lastSaid.replace("{name}", () => firstName(m))), text.whoToday])] : [];
   const big = seniorMode ? "text-base" : "text-xs";
 
   return (
@@ -157,9 +159,10 @@ export function AskFamilyBar({ meId, members, notes, reminders, displayLang, sen
         <button
           type="button"
           onClick={talk}
+          disabled={loading}
           title={recording ? "Stop" : "Ask by voice"}
           aria-label={recording ? "Stop recording" : "Ask by voice"}
-          className={`flex h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-xl px-2 text-[11px] ${FOCUS} ${
+          className={`flex h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-xl px-2 text-[11px] disabled:opacity-60 ${FOCUS} ${
             recording ? "bg-[#C2522D] text-white" : "bg-[#FAF5EC] text-[#C2522D] hover:bg-[#C2522D]/12"
           }`}
         >
@@ -254,7 +257,7 @@ export function AskFamilyBar({ meId, members, notes, reminders, displayLang, sen
               </div>
             </div>
 
-            {shown.language !== displayLang && (
+            {shown.language === "en-IN" && displayLang !== "en-IN" && (
               <p className="mb-1 text-[11px] text-[#6E5B4B]">This answer is in English.</p>
             )}
             <p lang={LANGUAGES[shown.language].browserLocale} className={`leading-relaxed text-[#231A14] ${big}`}>
