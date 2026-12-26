@@ -12,17 +12,28 @@ import {
   Volume2,
 } from "lucide-react";
 import { LANGUAGES } from "@/lib/languages";
-import { playAudioUrl, readAudioDuration, speakFallback } from "@/lib/audio";
-import { canSend, fetchAs, useDraft, useGone, whyFailed, type UnsentRecording } from "@/lib/drafts";
+import { playAudioUrl, speakFallback } from "@/lib/audio";
+import { fetchAs, newId, useDraft, useGone, whyFailed } from "@/lib/drafts";
+import {
+  dropNote,
+  isSending,
+  keepNote,
+  othersNotes,
+  sendNote,
+  sendWords,
+  tooBig,
+  waitingNotes,
+  type UnsentRecording,
+} from "@/lib/note-box";
+import { useUnsent } from "@/lib/phone-store";
 import { translateOnce } from "@/lib/translate-once";
 import type { Session } from "@/lib/session";
-import type {
-  CallNudge,
-  FamilyMember,
-  SupportedLang,
-  VoiceNote,
-} from "@/lib/types";
+import { TOO_BIG, type FamilyMember, type SupportedLang, type VoiceNote } from "@/lib/types";
 import { clock, NOTE_SECONDS, recordClip, RECORDER_ERRORS, useRecorder, useRest, whyItStopped } from "@/lib/use-recorder";
+import { ListenHere } from "./AfterCall";
+import { Problem, useProblem } from "./Message";
+import { QUIET } from "./RadarCard";
+import { OnlyHere, RemoveButton } from "./RemoveButton";
 
 interface GroupChatTabProps {
   session: Session;
@@ -30,12 +41,10 @@ interface GroupChatTabProps {
   notes: VoiceNote[];
   displayLang: SupportedLang;
   seniorMode: boolean;
-  onMessageCreated: (notes: VoiceNote[], nudges: CallNudge[], toastMsg: string) => void;
+  onMessageCreated: (notes: VoiceNote[], msg: string) => void;
   onDeleteNote: (noteId: string) => void;
   onRetryNote: (noteId: string) => void;
-  unsent: UnsentRecording[];
-  onNotSent: (recording: UnsentRecording) => void;
-  onSentAgain: (recording: UnsentRecording) => void;
+  onNotSent: () => void; // a recording is kept, and this tab can't say so because it has closed
   onOpenDrop: () => void;
   onJumpToRadio?: () => void; // left out when there is no radio
 }
@@ -74,13 +83,13 @@ export function GroupChatTab({
   onMessageCreated,
   onDeleteNote,
   onRetryNote,
-  unsent,
   onNotSent,
-  onSentAgain,
   onOpenDrop,
   onJumpToRadio,
 }: GroupChatTabProps) {
   const meId = session.memberId;
+  useUnsent();
+  const waiting = waitingNotes(meId);
   const [senderId, setSenderId] = useState(meId);
   const [text, setText] = useDraft(meId, "group");
   const rec = useRecorder({ maxSeconds: NOTE_SECONDS });
@@ -89,12 +98,19 @@ export function GroupChatTab({
   const [sending, setSending] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [confirmNoteId, setConfirmNoteId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError, tries] = useProblem();
+  const [failedId, setFailedId] = useState(""); // the recording `error` is about, or "words", if it is about one
+  function problemWith(text: string, about = "") {
+    setError(text);
+    setFailedId(about);
+  }
   const [dynamicTranslations, setDynamicTranslations] = useState<Record<string, string>>({});
   const [notTranslated, setNotTranslated] = useState<Record<string, boolean>>({});
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const composer = useRef<HTMLDivElement | null>(null);
   const stopTapped = useRef(false);
+  const recordButton = useRef<HTMLButtonElement | null>(null);
   const leftTabRef = useGone();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
@@ -106,7 +122,17 @@ export function GroupChatTab({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [chronological.length]);
+    composer.current?.scrollIntoView({ behavior: "smooth", block: "end" }); // with the Send of what wasn't sent
+  }, [chronological.length, waiting.length, failedId]);
+
+  function translate(note: VoiceNote, again = false) {
+    const cacheKey = `${note.id}:${displayLang}`;
+    setNotTranslated((prev) => ({ ...prev, [cacheKey]: false }));
+    const from = String(note.language) === "unknown" ? "auto" : note.language;
+    translateOnce(note.originalTranscript, from, displayLang, again)
+      .then((translated) => setDynamicTranslations((prev) => ({ ...prev, [cacheKey]: translated })))
+      .catch(() => setNotTranslated((prev) => ({ ...prev, [cacheKey]: true })));
+  }
 
   // On-demand live translation when user picks any of the 10 Indian languages
   useEffect(() => {
@@ -119,18 +145,7 @@ export function GroupChatTab({
     );
     if (missing.length === 0) return;
 
-    missing.slice(0, 6).forEach((note) => {
-      const cacheKey = `${note.id}:${displayLang}`;
-      translateOnce(
-        note.originalTranscript,
-        String(note.language) === "unknown" ? "auto" : note.language,
-        displayLang
-      )
-        .then((translated) => {
-          setDynamicTranslations((prev) => ({ ...prev, [cacheKey]: translated }));
-        })
-        .catch(() => setNotTranslated((prev) => ({ ...prev, [cacheKey]: true })));
-    });
+    missing.slice(0, 6).forEach((note) => translate(note));
   }, [displayLang, notes]);
 
   useEffect(() => {
@@ -139,46 +154,35 @@ export function GroupChatTab({
     };
   }, []);
 
-  // Sends one recording, or the typed text when there is none
-  async function sendPayload(recording?: UnsentRecording, speakerId = recording?.memberId ?? "") {
-    const cleanText = text.trim();
-    if (!recording && !cleanText) return;
-    const from = recording ? memberMap.get(speakerId) : sender;
-    if (!from) {
-      if (recording) onNotSent(recording);
-      setError("Choose who is speaking first. The recording is kept.");
-      return;
-    }
-
+  async function sendText() {
+    if (!text.trim()) return;
     setSending(true);
     setError(null);
     rec.clear();
     try {
-      const fd = new FormData();
-      if (recording) fd.append("file", recording.audioBlob, recording.filename);
-      fd.append("memberId", from.id);
-      fd.append("demoText", recording ? (recording.text ?? "") : cleanText);
-      fd.append("language", recording ? "unknown" : from.preferredLang);
-      const durationSec = recording && (recording.durationSec || (await readAudioDuration(recording.audioBlob)));
-      fd.append("durationSec", String(durationSec ?? 0));
-      fd.append("sourceLabel", recording?.sourceLabel ?? "mic");
-
-      const res = await fetchAs(recording?.meId ?? meId, "/api/voice-note", { method: "POST", body: fd });
-      const d = await res.json();
-      if (!res.ok) throw new Error(d.error || "Could not send message");
-
-      if (recording) onSentAgain(recording);
-      else setText("");
-      onMessageCreated(
-        d.notes || (d.note ? [d.note, ...notes] : notes),
-        d.nudges || [],
-        recording ? "Saved. Listening to it now." : `Sent as ${from.name.split(" ")[0]}`
-      );
+      const d = await sendWords(meId, "group", sender.id, sender.preferredLang);
+      if (d) onMessageCreated(d.notes, `Sent as ${sender.name.split(" ")[0]}`);
     } catch (err) {
-      if (recording) onNotSent(recording);
-      setError(whyFailed(err, "Couldn't send."));
+      problemWith(whyFailed(err, "Couldn't send."), "words");
     } finally {
       setSending(false);
+    }
+  }
+
+  async function sendRecording(recording: UnsentRecording) {
+    setError(null);
+    if (!memberMap.has(recording.memberId)) {
+      keepNote(recording);
+      problemWith("Choose who is speaking first. The recording is kept.", recording.id);
+      return;
+    }
+    rec.clear();
+    try {
+      const d = await sendNote(recording);
+      if (d) onMessageCreated(d.notes, "Saved. Listening to it now.");
+    } catch (err) {
+      problemWith(whyFailed(err, "Couldn't send."), recording.id);
+      if (leftTabRef.current) onNotSent();
     }
   }
 
@@ -189,6 +193,7 @@ export function GroupChatTab({
     rest();
     setError(null);
     const recording: UnsentRecording = {
+      id: newId(),
       audioBlob: clip.blob,
       filename: "group-voice.webm",
       sourceLabel: "mic",
@@ -197,23 +202,22 @@ export function GroupChatTab({
       meId,
     };
     // Only a tap on Stop sends it. If the limit, a phone call or leaving this tab ended it, it waits in the list.
-    if (stopTapped.current) {
-      sendPayload(recording);
-    } else {
-      onNotSent(recording);
-      setError(`${whyItStopped(clip.seconds)} Tap Send below.`);
-    }
+    if (stopTapped.current) return sendRecording(recording);
+    keepNote(recording);
+    if (leftTabRef.current) onNotSent();
+    else problemWith(`${whyItStopped(clip.seconds)} Tap Send below.`, recording.id);
   }
 
-  async function handleFileAttach(e: React.ChangeEvent<HTMLInputElement>) {
+  function handleFileAttach(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    sendPayload({
+    sendRecording({
+      id: newId(),
       audioBlob: file,
       filename: file.name,
       sourceLabel: "whatsapp",
-      durationSec: await readAudioDuration(file),
+      durationSec: 0,
       memberId: sender.id,
       meId,
     });
@@ -277,7 +281,8 @@ export function GroupChatTab({
     !recording &&
     ((rec.error && RECORDER_ERRORS[rec.error]) ||
       (rec.state === "stopped" && !rec.blob && "Nothing was recorded. Please try again.") ||
-      error);
+      // It may have turned up since
+      ((!failedId || (failedId === "words" ? text.trim() !== "" : waiting.some((r) => r.id === failedId))) && error));
 
   return (
     <div className="flex h-full flex-col">
@@ -443,7 +448,12 @@ export function GroupChatTab({
                   )}
 
                   {couldNotTranslate && (
-                    <p className="mt-1 text-xs text-[#6E5B4B]">We couldn&apos;t translate this into {LANGUAGES[displayLang].label}.</p>
+                    <div className="mt-1 flex items-center justify-between gap-2 text-xs text-[#6E5B4B]">
+                      <span>We couldn&apos;t translate this into {LANGUAGES[displayLang].label}.</span>
+                      <button type="button" onClick={() => translate(note, true)} className={`${QUIET} shrink-0`}>
+                        Try again
+                      </button>
+                    </div>
                   )}
                   {showTranslation && (
                     <div className="mt-2 rounded-xl border border-[#2F6B55]/20 bg-[#2F6B55]/[0.06] px-2.5 py-1.5">
@@ -476,7 +486,7 @@ export function GroupChatTab({
                           {note.mood}
                         </span>
                       )}
-                      {note.status === "ready" && note.urgency === "today" && (
+                      {note.urgency === "today" && (
                         <span className="rounded-full bg-[#C2522D]/12 px-1.5 py-0.5 text-[9px] font-bold text-[#9F3E1E]">
                           In Call Radar
                         </span>
@@ -498,7 +508,7 @@ export function GroupChatTab({
       </div>
 
       {/* Warm Bottom Composer */}
-      <div className="shrink-0 border-t border-[#E8DCCA] bg-[#FAF5EC] pt-2.5 pb-2">
+      <div ref={composer} className="shrink-0 scroll-mb-[4.25rem] border-t border-[#E8DCCA] bg-[#FAF5EC] pt-2.5 pb-2 md:scroll-mb-0">
         {/* Speak as anyone, in the sample only */}
         {session.kind === "sample" && (
           <div className="no-scrollbar mb-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
@@ -528,34 +538,37 @@ export function GroupChatTab({
         )}
 
         {problem && (
-          <p role="alert" className="mb-2 rounded-xl bg-[#C2522D]/10 px-2.5 py-1.5 text-sm text-[#9F3E1E]">
-            {problem}
-          </p>
+          <Problem key={tries} className="mb-2 rounded-xl bg-[#C2522D]/10 px-2.5 py-1.5 text-[#9F3E1E]">{problem}</Problem>
         )}
 
-        {/* The key changes when the list does, so a speaker chosen for one recording can't slip to the next */}
-        {unsent.map((r, i) =>
-          canSend(r, meId) ? (
+        {waiting.map((r) => {
+          const speaker = memberMap.get(r.memberId);
+          const now = isSending(r.id);
+          return (
             <form
-              key={`${unsent.length}-${i}`}
+              key={r.id}
               onSubmit={(e) => {
                 e.preventDefault();
-                sendPayload(r, r.memberId || String(new FormData(e.currentTarget).get("speaker")));
+                const chosen = new FormData(e.currentTarget).get("speaker");
+                sendRecording(chosen ? { ...r, memberId: String(chosen) } : r);
               }}
-              className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[#C2522D]/30 bg-[#FFFBF4] px-2.5 py-1.5 text-[11px] text-[#231A14]"
+              className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-[#C2522D]/30 bg-[#FFFBF4] px-2.5 py-2 text-sm text-[#231A14]"
             >
-              <span>
-                Not sent yet: recording
-                {memberMap.has(r.memberId) && `, ${memberMap.get(r.memberId)!.name.split(" ")[0]}`}
+              <p className="basis-full break-words">
+                {now ? "Sending: " : "Not sent yet: "}recording
+                {speaker && `, ${speaker.name.split(" ")[0]}`}
                 {r.durationSec > 0 && ` (${clock(r.durationSec)})`}
-              </span>
-              {!r.memberId && (
+                {r.text && <span className="block text-[#6E5B4B]">{r.text}</span>}
+              </p>
+              {tooBig(r) && <p className="basis-full font-semibold text-[#8A3416]">{TOO_BIG} You can still play it here.</p>}
+              <OnlyHere id={r.id} />
+              {!speaker && !tooBig(r) && (
                 <select
                   name="speaker"
                   required
                   defaultValue=""
                   aria-label="Who is speaking?"
-                  className="min-h-11 min-w-0 flex-1 rounded-lg border border-[#E8DCCA] bg-white px-1.5 text-base"
+                  className="min-h-11 min-w-0 basis-full rounded-lg border border-[#E8DCCA] bg-white px-1.5 text-base"
                 >
                   <option value="" disabled>
                     Who is speaking?
@@ -567,29 +580,30 @@ export function GroupChatTab({
                   ))}
                 </select>
               )}
-              <button
-                type="submit"
-                disabled={sending || recording}
-                className="min-h-11 shrink-0 rounded-lg bg-[#C2522D] px-4 text-sm font-semibold text-white disabled:opacity-50"
-              >
-                Send
-              </button>
+              <ListenHere clip={r.audioBlob} />
+              {!now && <RemoveButton onRemove={() => dropNote(r.id)} next={() => recordButton.current} />}
+              {!tooBig(r) && (
+                <button
+                  type="submit"
+                  disabled={now || recording}
+                  className="min-h-11 flex-1 rounded-xl bg-[#C2522D] px-4 font-semibold text-white disabled:opacity-50"
+                >
+                  {now ? "Sending..." : "Send"}
+                </button>
+              )}
             </form>
-          ) : (
-            <p
-              key={`${unsent.length}-${i}`}
-              className="mb-2 rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] px-2.5 py-1.5 text-[11px] text-[#231A14]"
-            >
-              Someone else&apos;s recording is waiting here. Open their link on this phone, then come back to
-              this tab to send it.
-            </p>
-          )
+          );
+        })}
+        {othersNotes(meId) && (
+          <p className="mb-2 rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] px-2.5 py-1.5 text-sm text-[#231A14]">
+            Someone else&apos;s recording is waiting on this phone. Open their link here to send it.
+          </p>
         )}
 
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            sendPayload();
+            sendText();
           }}
           className="flex items-center gap-1.5 rounded-2xl border border-[#DFC9A6] bg-[#FFFBF4] p-1.5 shadow-sm"
         >
@@ -617,20 +631,21 @@ export function GroupChatTab({
             onChange={(e) => setText(e.target.value)}
             disabled={recording || sending}
             aria-label="Type a message"
-            placeholder={recording ? `Recording ${clock(rec.seconds)}` : "Type a message"}
+            placeholder={rec.finishing ? "Finishing" : recording ? `Recording ${clock(rec.seconds)}` : "Type a message"}
             className="min-h-11 min-w-0 flex-1 bg-transparent px-1.5 text-base text-[#231A14] placeholder:text-[#9A8572] focus:outline-none"
           />
 
           <button
+            ref={recordButton}
             type="button"
             onClick={() => {
               if (!recording) return record();
               stopTapped.current = true;
               rec.stop();
             }}
-            disabled={sending || resting}
+            disabled={sending || resting || rec.finishing}
             title={recording ? "Stop & send voice note" : "Record voice note"}
-            aria-label={recording ? "Stop and send" : "Record a voice note"}
+            aria-label={rec.finishing ? "Finishing" : recording ? "Stop and send" : "Record a voice note"}
             className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white transition disabled:opacity-35 ${
               recording ? "bg-[#9F3E1E] ring-2 ring-[#C2522D]/40" : "bg-[#C2522D]"
             }`}

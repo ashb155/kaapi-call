@@ -16,7 +16,9 @@ import {
 import { LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
 import { playRadioChime, speakFallback } from "@/lib/audio";
 import { canUse } from "@/lib/features";
-import { fetchAs, type UnsentRecording } from "@/lib/drafts";
+import { fetchAs, newId } from "@/lib/drafts";
+import { sendNote } from "@/lib/note-box";
+import { recordingNow } from "@/lib/phone-store";
 import type { Session } from "@/lib/session";
 import type {
   FamilyMember,
@@ -24,6 +26,7 @@ import type {
   VoiceNote,
   WeeklyEpisode,
 } from "@/lib/types";
+import { Problem, useProblem } from "./Message";
 
 interface RadioTabProps {
   session: Session;
@@ -38,7 +41,7 @@ interface RadioTabProps {
   onSelectEpisode: (ep: WeeklyEpisode) => void;
   onEpisodeGenerated: (ep: WeeklyEpisode, archive: WeeklyEpisode[]) => void;
   onQuickReplySaved: (msg: string) => void;
-  onNotSent: (recording: UnsentRecording) => void;
+  onNotSent: () => void; // a reply is kept, and this tab can't say so because it has closed
 }
 
 const BAR_COUNT = 14;
@@ -68,7 +71,7 @@ export function RadioTab({
   const [playing, setPlaying] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
   const [generating, setGenerating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError, tries] = useProblem();
   const [replyRecording, setReplyRecording] = useState(false);
   const [replySaving, setReplySaving] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -369,6 +372,7 @@ export function RadioTab({
       };
       let startedAt = Date.now();
       rec.onstop = async () => {
+        recordingNow.delete(rec);
         const durationSec = Math.round((Date.now() - startedAt) / 1000);
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(replyChunksRef.current, { type: rec.mimeType || "audio/webm" });
@@ -376,34 +380,29 @@ export function RadioTab({
           setError("Nothing was recorded. Please try again.");
           return;
         }
-        const recording: UnsentRecording = {
-          audioBlob: blob,
-          filename: "elder-reply.webm",
-          sourceLabel: "mic",
-          durationSec,
-          memberId: _members[0].id,
-          meId: session.memberId,
-        };
         setReplySaving(true);
         try {
-          const fd = new FormData();
-          fd.append("file", blob, recording.filename);
-          fd.append("memberId", recording.memberId);
-          fd.append("durationSec", String(durationSec));
-          fd.append("language", displayLang);
-          fd.append("sourceLabel", "mic");
-          const res = await fetchAs(recording.meId, "/api/voice-note", { method: "POST", body: fd });
-          if (!res.ok) throw new Error(`Voice note answered ${res.status}`);
-          onQuickReplySaved("Voice reply sent to Call Radar & next Sunday's show!");
+          const sent = await sendNote({
+            id: newId(),
+            audioBlob: blob,
+            filename: "elder-reply.webm",
+            sourceLabel: "mic",
+            durationSec,
+            memberId: _members[0].id,
+            meId: session.memberId,
+            language: displayLang,
+          });
+          if (sent) onQuickReplySaved("Voice reply sent to Call Radar & next Sunday's show!");
         } catch {
-          onNotSent(recording);
-          setError("Your reply wasn't sent. Open Group to send it again.");
+          setError("Your reply wasn't sent. Open Notes to send it again.");
+          if (leftTabRef.current) onNotSent();
         } finally {
           setReplySaving(false);
         }
       };
       replyRecorderRef.current = rec;
       rec.start();
+      recordingNow.add(rec);
       startedAt = Date.now();
       setReplyRecording(true);
     } catch {
@@ -624,9 +623,7 @@ export function RadioTab({
         </div>
 
         {error && (
-          <p className="mt-2 rounded-xl bg-[#C2522D]/10 px-3 py-2 text-xs text-[#9F3E1E]">
-            {error}
-          </p>
+          <Problem key={tries} className="mt-2 rounded-xl bg-[#C2522D]/10 px-3 py-2 text-[#9F3E1E]">{error}</Problem>
         )}
       </div>
 

@@ -1,62 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 
 // One phone can be used by two people: opening someone else's link makes it theirs. Everything typed or
-// recorded but not sent stays with the person who made it. Kept until the page is reloaded.
-
-/** Something recorded that the server hasn't confirmed. */
-export interface UnsentRecording {
-  meId: string; // whose link was open when it was made
-  memberId: string; // who is speaking. "" when nobody has said yet.
-  audioBlob: Blob;
-  filename: string;
-  sourceLabel: "mic" | "whatsapp";
-  durationSec: number;
-  text?: string; // words typed with it
-}
-
-export function canSend(recording: UnsentRecording, meId: string): boolean {
-  return recording.meId === meId;
-}
-
-/**
- * Holds the audio in a sheet that can close while it is being sent. If the sheet has gone and the audio
- * wasn't sent, `keep` gets it once, whichever of the two happened last. This can't read React state: a
- * refusal and another person's family can arrive together, before React has drawn either.
- */
-export function holdAudio<T>(keep: (audio: T) => void) {
-  let held: T | null = null;
-  let sending = false;
-  let gone = false;
-  const settle = () => {
-    if (!gone || sending || held === null) return;
-    const audio = held;
-    held = null;
-    keep(audio);
-  };
-  return {
-    enter() {
-      gone = false;
-    },
-    leave() {
-      gone = true;
-      settle();
-    },
-    /** Also takes a recording that finishes after the sheet has gone. One already here is kept, never replaced; null removes it. */
-    put(audio: T | null) {
-      if (audio !== null && held !== null && held !== audio) keep(held);
-      held = audio;
-      settle();
-    },
-    sending() {
-      sending = true;
-    },
-    sent(ok: boolean) {
-      sending = false;
-      if (ok) held = null;
-      settle();
-    },
-  };
-}
+// recorded but not sent stays with the person who made it. Typed words are kept until the page is reloaded.
+// Recordings are in note-box.ts and recap-box.ts.
 
 const drafts = new Map<string, string>();
 
@@ -66,6 +12,11 @@ export function draftOf(meId: string, field: string): string {
 
 export function saveDraft(meId: string, field: string, text: string): void {
   drafts.set(`${meId}:${field}`, text);
+}
+
+/** The sample's next visitor starts with nothing. */
+export function forgetDrafts(meId: string): void {
+  for (const key of drafts.keys()) if (key.startsWith(`${meId}:`)) drafts.delete(key);
 }
 
 /** Like useState for typed words, but another person never sees them and the owner gets them back. */
@@ -115,6 +66,25 @@ export function fetchAs(meId: string, url: string, init: RequestInit = {}): Prom
   const headers = new Headers(init.headers);
   headers.set("x-kaapi-me", meId);
   return fetch(url, { ...init, headers });
+}
+
+/** Did what was saved begin with these words? A form turns each new line into two characters on its way. */
+export const hasWords = (saved: string, typed: string): boolean =>
+  saved.replaceAll("\r", "").startsWith(typed.replaceAll("\r", ""));
+
+/** Posts a form as `fetchAs` does, and gives the answer or throws why there is none, with the server's code. */
+export async function sendForm(meId: string, url: string, form: FormData, audio?: Blob | null) {
+  const stop = new AbortController();
+  // Long enough for a slow phone to send it. After that, trying again is better than waiting.
+  const timer = setTimeout(() => stop.abort(), 60_000 + (audio?.size ?? 0) / 50);
+  try {
+    const res = await fetchAs(meId, url, { method: "POST", body: form, signal: stop.signal });
+    const data = await res.json();
+    if (!res.ok) throw Object.assign(new Error(data.error || "That wasn't saved. Please try again."), { code: data.code });
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Runs `fn` only while the page still belongs to the person who started it, so a late reply shows nobody else's family. */

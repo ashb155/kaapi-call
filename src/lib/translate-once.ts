@@ -3,16 +3,22 @@ import type { SupportedLang } from "./types";
 // Kept for as long as the page is open, across tab switches and reloads of the family's data,
 // because every translation costs credits.
 const requests = new Map<string, Promise<string>>();
+const failed = new Set<string>();
 
-/** Asks for a translation once. The same words in the same language share one request. */
+/**
+ * Asks for a translation once. The same words in the same language share one request.
+ * A failure is remembered for a minute, or until `again`, for a tap on Try again.
+ */
 export function translateOnce(
   text: string,
   sourceLang: SupportedLang | "auto",
-  targetLang: SupportedLang
+  targetLang: SupportedLang,
+  again = false
 ): Promise<string> {
   const key = `${sourceLang}|${targetLang}|${text}`;
   const known = requests.get(key);
-  if (known) return known;
+  if (known && !(again && failed.has(key))) return known;
+  failed.delete(key);
 
   const request = fetch("/api/translate", {
     method: "POST",
@@ -26,6 +32,9 @@ export function translateOnce(
     });
   requests.set(key, request);
   // A failure may be asked for again, but not on every refresh
-  request.catch(() => setTimeout(() => requests.delete(key), 60000));
+  request.catch(() => {
+    failed.add(key);
+    setTimeout(() => requests.get(key) === request && requests.delete(key), 60000);
+  });
   return request;
 }

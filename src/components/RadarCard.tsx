@@ -20,6 +20,7 @@ import { LANGUAGES } from "@/lib/languages";
 import { oneAtATime } from "@/lib/drafts";
 import { needsShowing, type NoteReason as Note, type RadarCard as Card } from "@/lib/radar";
 import type { CallLogEntry, CallReminder, FamilyMember, SupportedLang, VoiceNote } from "@/lib/types";
+import { Problem } from "./Message";
 
 export const BUTTON =
   "inline-flex min-h-11 min-w-0 max-w-full items-center justify-center gap-2 rounded-xl px-3 py-1.5 text-center text-sm font-semibold wrap-anywhere disabled:opacity-60 [&>svg]:shrink-0";
@@ -494,9 +495,7 @@ export function RadarCard({
           </div>
         )}
         {error && (
-          <p role="alert" className="text-sm font-semibold text-[#8A3416]">
-            {error}
-          </p>
+          <Problem>{error}</Problem>
         )}
       </div>
 

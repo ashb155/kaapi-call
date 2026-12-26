@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
-import { holdAudio } from "./drafts";
 import { createRecorder, recordClip } from "./use-recorder";
 
 const settle = () => new Promise<void>((done) => setImmediate(done));
@@ -103,11 +102,11 @@ test("after Stop it still counts as recording until the audio is in hand, so Sen
   rec.start();
   await settle();
   rec.stop();
-  assert.deepEqual([rec.state, rec.blob], ["recording", null]);
+  assert.deepEqual([rec.state, rec.finishing, rec.blob], ["recording", true, null]);
   rec.stop(); // a second tap
   rec.clear(); // nothing finished to clear, and the audio on its way must survive
   await settle();
-  assert.equal(rec.state, "stopped");
+  assert.deepEqual([rec.state, rec.finishing], ["stopped", false]);
   assert.equal(await rec.blob?.text(), "hello");
 });
 
@@ -240,13 +239,10 @@ test("leaving while recording turns the microphone off and keeps the recording o
   for (const stopFirst of [true, false]) {
     const { rec, micOn } = phone();
     const kept: string[] = [];
-    const hold = holdAudio<Blob>(async (blob) => kept.push(await blob.text()));
-    hold.enter();
-    const done = recordClip(rec).then((clip) => clip && hold.put(clip.blob));
+    const done = recordClip(rec).then(async (clip) => clip && kept.push(await clip.blob.text()));
     await settle();
-    if (stopFirst) rec.stop(); // Stop was tapped, and the page changed before the audio came
-    hold.leave();
-    if (!stopFirst) rec.stop();
+    rec.stop(); // the page changed
+    if (stopFirst) rec.stop(); // and Stop was tapped just before
     await done;
     await settle();
     assert.deepEqual([kept, micOn()], [["hello"], false]);

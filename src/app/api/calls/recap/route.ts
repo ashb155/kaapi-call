@@ -1,8 +1,8 @@
 import { after, NextResponse } from "next/server";
 import { callForRecap, getFullState, getMemberById } from "@/lib/db";
 import { receiveRecap } from "@/lib/process-note";
-import { privateRoute } from "@/lib/session";
-import { MAX_UPLOAD_BYTES, TOO_BIG } from "@/lib/storage";
+import { phoneId, privateRoute } from "@/lib/session";
+import { MAX_UPLOAD_BYTES, TOO_BIG } from "@/lib/types";
 
 /** What was said about a call I made. It joins that call and never logs another. */
 export const POST = privateRoute({ body: "form" }, async ({ session, body: form }) => {
@@ -27,14 +27,13 @@ export const POST = privateRoute({ body: "form" }, async ({ session, body: form 
     const callId = callForRecap(session.familyId, session.memberId, memberId, String(form.get("callId") || ""));
     if (!callId) {
       return NextResponse.json(
-        { error: "Tap We spoke first, then add what you talked about.", code: "no_call" },
+        { error: "Tap Call, then We spoke. Then try this again.", code: "no_call" },
         { status: 404 }
       );
     }
 
-    const sentId = String(form.get("id") || "");
     const { recap, done } = await receiveRecap(session.familyId, session.memberId, callId, {
-      id: /^[0-9a-f]{32}$/.test(sentId) ? sentId : undefined,
+      id: phoneId(form.get("id")),
       audio,
       filename: audio instanceof File ? audio.name : "recap.webm",
       typedText,

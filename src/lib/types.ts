@@ -69,10 +69,9 @@ export interface VoiceNote {
   quoteTranslations?: Partial<Record<SupportedLang, string>>; // of the one sentence Radar quotes
 }
 
-/** The old AI-written card. The server never sends one now; two components still name the type. */
-export interface CallNudge {
-  id: string;
-}
+// The phone uses these two too, so they can't live in storage.ts
+export const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+export const TOO_BIG = "That recording is too big. Send one under 15 MB.";
 
 export interface EpisodeSegment {
   id: string;

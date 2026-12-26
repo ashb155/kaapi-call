@@ -5,6 +5,7 @@ import { Loader2, Mic, Search, Sparkles, Square, Volume2, X } from "lucide-react
 import { playAudioUrl, speakFallback } from "@/lib/audio";
 import { fetchAs, useGone } from "@/lib/drafts";
 import type { SupportedLang } from "@/lib/types";
+import { Problem } from "./Message";
 
 interface AskSource {
   type: "note" | "memory" | "recap" | "reminder" | "member";
@@ -186,9 +187,7 @@ export function AskFamilyBar({ meId, displayLang, seniorMode }: AskFamilyBarProp
       )}
 
       {error && (
-        <p className="rounded-xl bg-[#C2522D]/10 px-3 py-1.5 text-[11px] text-[#9F3E1E]">
-          {error}
-        </p>
+        <Problem className="rounded-xl bg-[#C2522D]/10 px-3 py-1.5 text-[#9F3E1E]">{error}</Problem>
       )}
 
       {answer && (

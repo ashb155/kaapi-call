@@ -54,3 +54,10 @@ export async function call(route: string, options: CallOptions = {}): Promise<Re
   await Promise.all(background);
   return res;
 }
+
+/** Waits for something to happen, and fails if it doesn't. A test that hangs says nothing. */
+export async function until(happened: () => boolean, what: string, ms = 3000): Promise<void> {
+  for (const end = performance.now() + ms; !happened(); await new Promise(setImmediate)) {
+    if (performance.now() > end) throw new Error(what);
+  }
+}

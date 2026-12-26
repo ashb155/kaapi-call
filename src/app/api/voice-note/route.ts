@@ -2,8 +2,8 @@ import { after, NextResponse } from "next/server";
 import { getFullState, getMemberById } from "@/lib/db";
 import { receiveNote } from "@/lib/process-note";
 import { hasSarvamKey } from "@/lib/sarvam";
-import { privateRoute } from "@/lib/session";
-import { MAX_UPLOAD_BYTES, TOO_BIG } from "@/lib/storage";
+import { phoneId, privateRoute } from "@/lib/session";
+import { MAX_UPLOAD_BYTES, TOO_BIG } from "@/lib/types";
 
 export const POST = privateRoute({ who: "anyone", body: "form" }, async ({ session, body: formData }) => {
   try {
@@ -32,7 +32,8 @@ export const POST = privateRoute({ who: "anyone", body: "form" }, async ({ sessi
       return NextResponse.json({ error: "Family member not found" }, { status: 404 });
     }
 
-    const { note, done } = await receiveNote(session.familyId, {
+    const { note, done } = await receiveNote(session.familyId, session.memberId, {
+      id: phoneId(formData.get("id")),
       audio,
       filename: audio instanceof File ? audio.name : "voice-note.webm",
       memberId,

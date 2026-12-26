@@ -4,11 +4,14 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Accessibility, Images, Loader2, MessageCircleHeart, PhoneCall, Radio, Users } from "lucide-react";
 import { stopSound } from "@/lib/audio";
 import { chooseEpisode } from "@/lib/choose-episode";
-import { fetchAs, onlyWhile, type UnsentRecording } from "@/lib/drafts";
+import { fetchAs, onlyWhile } from "@/lib/drafts";
 import { canUse } from "@/lib/features";
 import { isSupportedLang, LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
-import { hasRecording, settleRecaps, useRecapBoxes } from "@/lib/recap-box";
+import { hasNotes, restoreNotes, settleNotes, waitingNotes } from "@/lib/note-box";
+import { keepNothingFor, load, useUnsent, wouldLose } from "@/lib/phone-store";
+import { flushWords, forgetVisitor, hasRecording, restoreRecaps, savedWith, settleRecaps } from "@/lib/recap-box";
 import type { RadarCard } from "@/lib/radar";
+import { say as sayNow } from "@/lib/say";
 import type { Session } from "@/lib/session";
 import type {
   BackendStats,
@@ -21,17 +24,93 @@ import type {
   VoiceNote,
   WeeklyEpisode,
 } from "@/lib/types";
+import { partOfDay } from "@/lib/when";
 import { TodayTab, type FamilyData } from "./TodayTab";
 import { RadioTab } from "./RadioTab";
 import { MemoriesTab } from "./MemoriesTab";
 import { VoiceDropSheet } from "./VoiceDropSheet";
 import { FamilySheet } from "./FamilySheet";
 import { GroupChatTab } from "./GroupChatTab";
+import { Message } from "./Message";
 
 type TabKey = "today" | "group" | "radio" | "memories";
 
+/** A number on a tab's own icon. */
+const BADGE =
+  "absolute -top-1.5 left-3 inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-bold text-white";
+
+// Morning, afternoon, evening and night
+const GREETINGS: Record<SupportedLang, [string, string, string, string]> = {
+  "en-IN": [
+    "Good morning · Kaapi time",
+    "Afternoon pause · Quick check-in?",
+    "Evening chai · Prime call window",
+    "Quiet night · 2-min catch-up",
+  ],
+  "hi-IN": [
+    "सुप्रभात · कॉफ़ी का समय",
+    "दोपहर की फुर्सत · एक छोटी कॉल?",
+    "शाम की चाय · कॉल का सही वक्त",
+    "शुभ रात्रि · सोने से पहले 2 मिनट",
+  ],
+  "kn-IN": [
+    "ಶುಭೋದಯ · ಕಾಫಿ ಸಮಯ",
+    "ಮಧ್ಯಾಹ್ನದ ವಿರಾಮ · ಒಂದು ಕಾಲ್?",
+    "ಸಂಜೆ ವಾಕ್ ಸಮಯ · ಕಾಲ್ ಮಾಡಿ",
+    "ಶುಭ ರಾತ್ರಿ · 2 ನಿಮಿಷ ಮಾತಾಡಿ",
+  ],
+  "ta-IN": [
+    "காலை வணக்கம் · காபி நேரம்",
+    "மதிய ஓய்வு · ஒரு சிறிய அழைப்பு?",
+    "மாலை நேரம் · பேச நல்ல நேரம்",
+    "இரவு வணக்கம் · 2 நிமிடம் பேசுங்கள்",
+  ],
+  "te-IN": [
+    "శుభోదయం · కాఫీ సమయం",
+    "మధ్యాహ్న విరామం · చిన్న కాల్?",
+    "సాయంత్రం సమయం · మాట్లాడటానికి మంచి వేళ",
+    "శుభ రాత్రి · 2 నిమిషాలు మాట్లాడండి",
+  ],
+  "ml-IN": [
+    "സുപ്രഭാതം · കാപ്പി സമയം",
+    "ഉച്ചയ്ക്ക് ചെറിയൊരു കോൾ?",
+    "വൈകുന്നേരം · സംസാരിക്കാൻ നല്ല സമയം",
+    "ശുഭരാത്രി · 2 മിനിറ്റ് സംസാരിക്കൂ",
+  ],
+  "bn-IN": [
+    "সুপ্রভাত · চা-কফির সময়",
+    "দুপুরের বিরতি · একটু ফোন করবেন?",
+    "সন্ধ্যাবেলা · কথা বলার দারুণ সময়",
+    "শুভ রাত্রি · ২ মিনিট কথা বলুন",
+  ],
+  "mr-IN": [
+    "सुप्रभात · चहा-कॉफीची वेळ",
+    "दुपारची विश्रांती · छोटासा फोन?",
+    "संध्याकाळची वेळ · गप्पा मारूया",
+    "शुभ रात्री · २ मिनिटे बोला",
+  ],
+  "gu-IN": [
+    "સુપ્રભાત · ચા-કોફીનો સમય",
+    "બપોરનો વિરામ · નાનો ફોન?",
+    "સાંજનો સમય · વાત કરવાનો સારો સમય",
+    "શુભ રાત્રિ · ૨ મિનિટ વાત કરો",
+  ],
+  "pa-IN": [
+    "ਸਤ ਸ੍ਰੀ ਅਕਾਲ · ਚਾਹ ਦਾ ਵੇਲਾ",
+    "ਦੁਪਹਿਰ ਦੀ ਫੁਰਸਤ · ਛੋਟੀ ਕਾਲ?",
+    "ਸ਼ਾਮ ਦਾ ਵੇਲਾ · ਗੱਲ ਕਰਨ ਦਾ ਵਧੀਆ ਸਮਾਂ",
+    "ਸ਼ੁਭ ਰਾਤ · 2 ਮਿੰਟ ਗੱਲ ਕਰੋ",
+  ],
+  "od-IN": [
+    "ସୁପ୍ରଭାତ · ଚା-କଫି ସମୟ",
+    "ଦ୍ୱିପ୍ରହର ବିରତି · ଛୋଟ କଲ୍?",
+    "ସନ୍ଧ୍ୟା ସମୟ · କଥା ହେବାର ଭଲ ବେଳ",
+    "ଶୁଭ ରାତ୍ରି · ୨ ମିନିଟ୍ କଥା ହୁଅନ୍ତୁ",
+  ],
+};
+
 export function KaapiCallApp() {
-  const [tab, setTab] = useState<TabKey>("group");
+  const [tab, setTab] = useState<TabKey>("today");
   const [displayLang, setDisplayLang] = useState<SupportedLang>("en-IN");
   const [seniorMode, setSeniorMode] = useState(false);
   const [appMode, setAppMode] = useState<"live" | "demo">("demo");
@@ -44,6 +123,8 @@ export function KaapiCallApp() {
   const [locked, setLocked] = useState<"password" | "link" | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const loadedFor = useRef<string | null>(null); // the person this page shows, once it shows anyone
+  const visit = useRef(""); // the sample visitor whose things are on this page
+  const [visitor, setVisitor] = useState(""); // the same, and changing it starts the tabs and sheets afresh
   const everLoaded = useRef(false);
   const loadCount = useRef(0);
   const newestLoad = useRef(0);
@@ -55,100 +136,21 @@ export function KaapiCallApp() {
   const [reminders, setReminders] = useState<CallReminder[]>([]);
   const [episodes, setEpisodes] = useState<WeeklyEpisode[]>([]);
   const [pickedEpisodeId, setPickedEpisodeId] = useState<string | null>(null);
+  // The sample's notes are written by hand, so nothing over them says they are live
+  const isReal = session?.kind === "real";
   const canRadio = session !== null && canUse(session, "radio", "view");
   const canMemories = session !== null && canUse(session, "memories", "view");
-  const shownTab = (tab === "radio" && !canRadio) || (tab === "memories" && !canMemories) ? "group" : tab;
+  const shownTab = (tab === "radio" && !canRadio) || (tab === "memories" && !canMemories) ? "today" : tab;
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [stats, setStats] = useState<BackendStats | null>(null);
-  // Kept here, not in the Group tab, so switching tabs doesn't lose a recording that failed to send
-  const [unsent, setUnsent] = useState<UnsentRecording[]>([]);
-  const [toast, setToast] = useState<string | null>(null);
   const [liveConnected, setLiveConnected] = useState(false);
-  const [greeting, setGreeting] = useState("Welcome back");
+  const [restored, setRestored] = useState(0);
 
-  function computeGreeting(lang: SupportedLang): string {
-    const h = new Date().getHours();
-    const slot = h < 12 ? 0 : h < 17 ? 1 : h < 21 ? 2 : 3;
-    const map: Record<SupportedLang, [string, string, string, string]> = {
-      "en-IN": [
-        "Good morning · Kaapi time",
-        "Afternoon pause · Quick check-in?",
-        "Evening chai · Prime call window",
-        "Quiet night · 2-min catch-up",
-      ],
-      "hi-IN": [
-        "सुप्रभात · कॉफ़ी का समय",
-        "दोपहर की फुर्सत · एक छोटी कॉल?",
-        "शाम की चाय · कॉल का सही वक्त",
-        "शुभ रात्रि · सोने से पहले 2 मिनट",
-      ],
-      "kn-IN": [
-        "ಶುಭೋದಯ · ಕಾಫಿ ಸಮಯ",
-        "ಮಧ್ಯಾಹ್ನದ ವಿರಾಮ · ಒಂದು ಕಾಲ್?",
-        "ಸಂಜೆ ವಾಕ್ ಸಮಯ · ಕಾಲ್ ಮಾಡಿ",
-        "ಶುಭ ರಾತ್ರಿ · 2 ನಿಮಿಷ ಮಾತಾಡಿ",
-      ],
-      "ta-IN": [
-        "காலை வணக்கம் · காபி நேரம்",
-        "மதிய ஓய்வு · ஒரு சிறிய அழைப்பு?",
-        "மாலை நேரம் · பேச நல்ல நேரம்",
-        "இரவு வணக்கம் · 2 நிமிடம் பேசுங்கள்",
-      ],
-      "te-IN": [
-        "శుభోదయం · కాఫీ సమయం",
-        "మధ్యాహ్న విరామం · చిన్న కాల్?",
-        "సాయంత్రం సమయం · మాట్లాడటానికి మంచి వేళ",
-        "శుభ రాత్రి · 2 నిమిషాలు మాట్లాడండి",
-      ],
-      "ml-IN": [
-        "സുപ്രഭാതം · കാപ്പി സമയം",
-        "ഉച്ചയ്ക്ക് ചെറിയൊരു കോൾ?",
-        "വൈകുന്നേരം · സംസാരിക്കാൻ നല്ല സമയം",
-        "ശുഭരാത്രി · 2 മിനിറ്റ് സംസാരിക്കൂ",
-      ],
-      "bn-IN": [
-        "সুপ্রভাত · চা-কফির সময়",
-        "দুপুরের বিরতি · একটু ফোন করবেন?",
-        "সন্ধ্যাবেলা · কথা বলার দারুণ সময়",
-        "শুভ রাত্রি · ২ মিনিট কথা বলুন",
-      ],
-      "mr-IN": [
-        "सुप्रभात · चहा-कॉफीची वेळ",
-        "दुपारची विश्रांती · छोटासा फोन?",
-        "संध्याकाळची वेळ · गप्पा मारूया",
-        "शुभ रात्री · २ मिनिटे बोला",
-      ],
-      "gu-IN": [
-        "સુપ્રભાત · ચા-કોફીનો સમય",
-        "બપોરનો વિરામ · નાનો ફોન?",
-        "સાંજનો સમય · વાત કરવાનો સારો સમય",
-        "શુભ રાત્રિ · ૨ મિનિટ વાત કરો",
-      ],
-      "pa-IN": [
-        "ਸਤ ਸ੍ਰੀ ਅਕਾਲ · ਚਾਹ ਦਾ ਵੇਲਾ",
-        "ਦੁਪਹਿਰ ਦੀ ਫੁਰਸਤ · ਛੋਟੀ ਕਾਲ?",
-        "ਸ਼ਾਮ ਦਾ ਵੇਲਾ · ਗੱਲ ਕਰਨ ਦਾ ਵਧੀਆ ਸਮਾਂ",
-        "ਸ਼ੁਭ ਰਾਤ · 2 ਮਿੰਟ ਗੱਲ ਕਰੋ",
-      ],
-      "od-IN": [
-        "ସୁପ୍ରଭାତ · ଚା-କଫି ସମୟ",
-        "ଦ୍ୱିପ୍ରହର ବିରତି · ଛୋଟ କଲ୍?",
-        "ସନ୍ଧ୍ୟା ସମୟ · କଥା ହେବାର ଭଲ ବେଳ",
-        "ଶୁଭ ରାତ୍ରି · ୨ ମିନିଟ୍ କଥା ହୁଅନ୍ତୁ",
-      ],
-    };
-    return map[lang]?.[slot] || map["en-IN"][slot];
-  }
-
-  useEffect(() => {
-    setGreeting(computeGreeting(displayLang));
-  }, [displayLang]);
-
-  /** Takes one person's family off the screen. Only recordings that weren't sent stay, marked with their owner. */
+  /** Takes one person's family off the screen. What they haven't sent is elsewhere, marked with its owner. */
   function clearPerson() {
     loadedFor.current = null;
     stopSound();
-    setSession(null); // closes the tabs and sheets, which hand over anything not sent
+    setSession(null); // closes the tabs and sheets
     setDropOpen(false);
     setFamilyOpen(false);
     setFamily(null);
@@ -161,7 +163,7 @@ export function KaapiCallApp() {
     setPickedEpisodeId(null);
     setMemories([]);
     setStats(null);
-    setToast(null);
+    sayNow("");
   }
 
   /** The only place that decides whose family is on screen, or that nobody's is. */
@@ -185,7 +187,13 @@ export function KaapiCallApp() {
         showLinkStopped(d.code === "elder" ? "/elder" : "/start");
         return;
       }
-      if (loadedFor.current !== d.session.memberId) clearPerson();
+      const newVisitor = d.visit !== undefined && d.visit !== visit.current;
+      if (loadedFor.current !== d.session.memberId || newVisitor) clearPerson();
+      if (newVisitor) {
+        keepNothingFor(d.session.memberId);
+        forgetVisitor(d.session.memberId);
+        setVisitor((visit.current = d.visit));
+      }
       loadedFor.current = d.session.memberId;
       everLoaded.current = true;
       setSession(d.session);
@@ -248,19 +256,39 @@ export function KaapiCallApp() {
   useEffect(() => {
     const lookAgain = () => {
       if (document.visibilityState === "visible") hydrateFromBackend();
+      else flushWords();
     };
+    // Opening the dialler counts as leaving in Chrome, but the page stays. No question in front of a call.
+    let calledAt = -Infinity;
+    const calling = (e: MouseEvent) => {
+      if ((e.target as Element).closest('a[href^="tel:"]')) calledAt = performance.now();
+    };
+    const leaving = (e: BeforeUnloadEvent) => {
+      flushWords();
+      if (wouldLose() && performance.now() - calledAt > 2000) e.preventDefault(); // the browser asks first
+    };
+    document.addEventListener("click", calling, true);
+    window.addEventListener("beforeunload", leaving);
     window.addEventListener("focus", lookAgain);
     window.addEventListener("pageshow", lookAgain); // the Back button can bring back an old page as it was
     document.addEventListener("visibilitychange", lookAgain);
     return () => {
+      document.removeEventListener("click", calling, true);
+      window.removeEventListener("beforeunload", leaving);
       window.removeEventListener("focus", lookAgain);
       window.removeEventListener("pageshow", lookAgain);
       document.removeEventListener("visibilitychange", lookAgain);
     };
   }, []);
 
-  useRecapBoxes();
-  useEffect(() => settleRecaps(callLogs), [callLogs]);
+  useUnsent();
+  useEffect(() => {
+    const me = loadedFor.current ?? "";
+    const news = settleNotes(notes, me);
+    if (news) sayNow(news);
+    const older = settleRecaps(callLogs, me);
+    if (older) sayNow(savedWith(older));
+  }, [notes, callLogs, restored]);
 
   // A tab opens at its top, or Radar could hide the person who needs a call. On a phone the page scrolls.
   const content = useRef<HTMLDivElement | null>(null);
@@ -332,17 +360,27 @@ export function KaapiCallApp() {
     };
   }, [session?.memberId]);
 
-  function showToast(msg: string) {
-    setToast(msg);
-    window.setTimeout(() => setToast(null), 2800);
-  }
-
   // Tabs and sheets answer through this, so a late reply for the last person can't show in the next one's family
   const meId = session?.memberId ?? "";
   function mine<A extends unknown[]>(fn: (...args: A) => void) {
     return onlyWhile(meId, () => loadedFor.current, fn);
   }
-  const say = mine(showToast);
+  const say = mine(sayNow);
+  const notSent = (typed = false) =>
+    say(typed ? "Not sent. Your words are kept in Drop a voice note." : "Not sent. The recording is kept in Notes.");
+
+  // What this person left unsent before the page was reloaded or closed
+  useEffect(() => {
+    if (!meId) return;
+    load(meId).then((rows) => {
+      restoreNotes(rows);
+      restoreRecaps(rows);
+      setRestored((n) => n + 1);
+    });
+  }, [meId]);
+  useEffect(() => {
+    if (restored && waitingNotes(meId).length) say("A recording wasn't sent yet. It is in Notes.");
+  }, [restored]);
 
   const show = mine((d: FamilyData & { memories?: MemoryItem[] }) => {
     if (Array.isArray(d.members)) setMembers(d.members);
@@ -354,16 +392,11 @@ export function KaapiCallApp() {
     if (d.stats) setStats(d.stats);
   });
 
-  function keepUnsent(recording: UnsentRecording) {
-    setUnsent((list) => (list.includes(recording) ? list : [...list, recording]));
-    showToast("Not sent. The recording is kept in Group.");
-  }
-
   function handleVoiceNoteCreated(updatedNotes: VoiceNote[]) {
     setNotes(updatedNotes);
     setTab("today");
     hydrateFromBackend();
-    showToast("Saved. Listening to it now.");
+    sayNow("Saved. Listening to it now.");
   }
 
   async function handleRetryNote(noteId: string) {
@@ -381,22 +414,22 @@ export function KaapiCallApp() {
   async function handleDeleteNote(noteId: string) {
     try {
       const res = await fetchAs(meId, `/api/voice-note/${noteId}`, { method: "DELETE" });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error();
       show(await res.json());
       say("Voice note removed");
     } catch {
-      say("Could not delete voice note");
+      say("The note wasn't deleted. Please try again.");
     }
   }
 
   async function handleDeleteMemory(memoryId: string) {
     try {
       const res = await fetchAs(meId, `/api/memory/${memoryId}`, { method: "DELETE" });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error();
       show(await res.json());
       say("Memory removed");
     } catch {
-      say("Could not delete memory");
+      say("The memory wasn't deleted. Please try again.");
     }
   }
 
@@ -438,7 +471,7 @@ export function KaapiCallApp() {
             <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#6E5B4B]">
               This Week in Your Circle
             </p>
-            {liveConnected && (
+            {liveConnected && isReal && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[#2F6B55]/10 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.1em] text-[#2F6B55]">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#2F6B55]" />
                 Live
@@ -504,7 +537,7 @@ export function KaapiCallApp() {
                   setTab("radio");
                   setDisplayLang("kn-IN");
                   setSeniorMode(true);
-                  showToast("Previewing Ajji's Kannada Senior view");
+                  sayNow("Previewing Ajji's Kannada Senior view");
                 }}
                 className="rounded-full bg-[#231A14] px-3 py-1.5 text-[11px] font-semibold text-[#FAF5EC] transition hover:bg-[#3A281E]"
               >
@@ -523,20 +556,22 @@ export function KaapiCallApp() {
 
         {/* Crisp Powered-By Strip */}
         <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-medium text-[#7D6A59]">
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold ${
-              appMode === "live"
-                ? "bg-[#2F6B55]/10 text-[#2F6B55]"
-                : "bg-[#D99429]/15 text-[#8A5A10]"
-            }`}
-          >
+          {isReal && (
             <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                appMode === "live" ? "bg-[#2F6B55]" : "bg-[#D99429]"
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold ${
+                appMode === "live"
+                  ? "bg-[#2F6B55]/10 text-[#2F6B55]"
+                  : "bg-[#D99429]/15 text-[#8A5A10]"
               }`}
-            />
-            {appMode === "live" ? "Sarvam AI Live" : "Demo Mode"}
-          </span>
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  appMode === "live" ? "bg-[#2F6B55]" : "bg-[#D99429]"
+                }`}
+              />
+              {appMode === "live" ? "Sarvam AI Live" : "Demo Mode"}
+            </span>
+          )}
           <span className="rounded-full border border-[#E4D5BF] bg-[#FFFBF4]/70 px-2 py-0.5">
             Saaras v4
           </span>
@@ -572,19 +607,21 @@ export function KaapiCallApp() {
                 <h1 className="font-display text-lg font-bold leading-none text-[#231A14]">
                   Kaapi &amp; Call
                 </h1>
-                <span
-                  className={`mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold ${
-                    appMode === "live" ? "text-[#2F6B55]" : "text-[#8A5A10]"
-                  }`}
-                >
+                {isReal && (
                   <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      appMode === "live" ? "bg-[#2F6B55]" : "bg-[#D99429]"
+                    className={`mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold ${
+                      appMode === "live" ? "text-[#2F6B55]" : "text-[#8A5A10]"
                     }`}
-                  />
-                  {appMode === "live" ? "Sarvam Live" : "Demo · SQLite"}
-                  {liveConnected ? " · Sync" : ""}
-                </span>
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        appMode === "live" ? "bg-[#2F6B55]" : "bg-[#D99429]"
+                      }`}
+                    />
+                    {appMode === "live" ? "Sarvam Live" : "Demo · SQLite"}
+                    {liveConnected ? " · Sync" : ""}
+                  </span>
+                )}
                 {session?.kind === "sample" && (
                   <span className="mt-1 block w-fit rounded-full bg-[#D99429]/20 px-2 py-0.5 text-[10px] font-bold text-[#8A5A10]">
                     Sample family
@@ -643,8 +680,12 @@ export function KaapiCallApp() {
           }`}
         >
           <div className="mb-3 flex shrink-0 items-center justify-between px-0.5 text-[11px] font-medium text-[#6E5B4B]">
-            <span>{greeting}</span>
-            {liveConnected && (
+            <span>
+              {session
+                ? GREETINGS[displayLang][partOfDay(new Date(), members.find((m) => m.id === meId)?.timezone)]
+                : "Welcome back"}
+            </span>
+            {liveConnected && isReal && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[#2F6B55]/10 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.12em] text-[#2F6B55]">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#2F6B55]" />
                 Real-time
@@ -669,7 +710,7 @@ export function KaapiCallApp() {
             </div>
           ) : (
             // A new person starts with fresh tabs, so nothing half typed by the last one is left behind
-            <React.Fragment key={session.memberId}>
+            <React.Fragment key={session.memberId + visitor}>
               {shownTab === "today" && (
                 <TodayTab
                   session={session}
@@ -687,13 +728,12 @@ export function KaapiCallApp() {
                   onData={show}
                   onDeleteNote={handleDeleteNote}
                   onRetryNote={handleRetryNote}
-                  onRecapKept={() => say("Not saved yet. The recording is kept on Radar.")}
+                  onSay={say}
                   onRemindersChanged={mine((updated, msg) => {
                     setReminders(updated);
                     hydrateFromBackend();
-                    showToast(msg);
+                    sayNow(msg);
                   })}
-                  onError={say}
                 />
               )}
 
@@ -704,13 +744,11 @@ export function KaapiCallApp() {
                   notes={notes}
                   displayLang={displayLang}
                   seniorMode={seniorMode}
-                  unsent={unsent}
-                  onNotSent={keepUnsent}
-                  onSentAgain={(recording) => setUnsent((list) => list.filter((r) => r !== recording))}
-                  onMessageCreated={mine((updatedNotes, _oldCards, msg) => {
+                  onNotSent={notSent}
+                  onMessageCreated={mine((updatedNotes, msg) => {
                     setNotes(updatedNotes);
                     hydrateFromBackend();
-                    showToast(msg);
+                    sayNow(msg);
                   })}
                   onDeleteNote={handleDeleteNote}
                   onRetryNote={handleRetryNote}
@@ -735,12 +773,12 @@ export function KaapiCallApp() {
                     setPickedEpisodeId(ep.id);
                     setEpisodes(archive);
                     hydrateFromBackend();
-                    showToast("Fresh Sunday edition saved to archive!");
+                    sayNow("Fresh Sunday edition saved to archive!");
                   })}
-                  onNotSent={keepUnsent}
+                  onNotSent={notSent}
                   onQuickReplySaved={mine((msg) => {
                     hydrateFromBackend();
-                    showToast(msg);
+                    sayNow(msg);
                   })}
                 />
               )}
@@ -757,7 +795,7 @@ export function KaapiCallApp() {
                   onMemoriesUpdated={mine((updated, msg) => {
                     setMemories(updated);
                     hydrateFromBackend();
-                    showToast(msg);
+                    sayNow(msg);
                   })}
                   onDeleteMemory={handleDeleteMemory}
                   onError={say}
@@ -767,56 +805,49 @@ export function KaapiCallApp() {
           )}
         </div>
 
-        {/* Toast */}
-        {toast && (
-          <div className="pointer-events-none absolute bottom-20 left-4 right-4 z-40 rounded-2xl bg-[#231A14] px-4 py-2.5 text-center text-xs font-medium text-[#FAF5EC] shadow-lg">
-            {toast}
-          </div>
-        )}
-
-        {/* Bottom Mobile Navigation (Group first!) */}
+        {/* Bottom Mobile Navigation (Radar first) */}
         <nav className="sticky bottom-0 z-20 grid auto-cols-fr grid-flow-col border-t border-[#E8DCCA] bg-[#FFFBF4]/95 px-1.5 pb-2 pt-2 backdrop-blur-md">
           <button
             type="button"
-            onClick={() => setTab("group")}
-            className={`relative flex flex-col items-center gap-1 rounded-2xl py-1.5 transition ${
-              shownTab === "group" ? "text-[#C2522D]" : "text-[#8E7A68]"
+            onClick={() => setTab("today")}
+            className={`flex flex-col items-center gap-1 rounded-2xl py-1.5 transition ${
+              shownTab === "today" ? "text-[#C2522D]" : "text-[#8E7A68]"
             }`}
           >
-            <MessageCircleHeart className="h-5 w-5" />
-            <span className="text-[10px] font-bold">Group</span>
-            {notes.length > 0 && (
-              <span className="absolute right-3 top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#2F6B55] px-1 text-[9px] font-bold text-white">
-                {notes.length}
-              </span>
-            )}
+            <span className="relative">
+              <PhoneCall className="h-5 w-5" />
+              {(() => {
+                const endOfToday = new Date();
+                endOfToday.setHours(23, 59, 59, 999);
+                const dueCount = reminders.filter(
+                  (r) => r.status === "pending" && new Date(r.dueAt).getTime() <= endOfToday.getTime()
+                ).length;
+                if (dueCount <= 0) return null;
+                return (
+                  <span
+                    title={`${dueCount} reminder${dueCount === 1 ? "" : "s"} due today`}
+                    className={`${BADGE} bg-[#C2522D]`}
+                  >
+                    {dueCount}
+                  </span>
+                );
+              })()}
+            </span>
+            <span className="text-[10px] font-bold">Radar</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setTab("today")}
-            className={`relative flex flex-col items-center gap-1 rounded-2xl py-1.5 transition ${
-              shownTab === "today" ? "text-[#C2522D]" : "text-[#8E7A68]"
+            onClick={() => setTab("group")}
+            className={`flex flex-col items-center gap-1 rounded-2xl py-1.5 transition ${
+              shownTab === "group" ? "text-[#C2522D]" : "text-[#8E7A68]"
             }`}
           >
-            <PhoneCall className="h-5 w-5" />
-            <span className="text-[10px] font-bold">Radar</span>
-            {(() => {
-              const endOfToday = new Date();
-              endOfToday.setHours(23, 59, 59, 999);
-              const dueCount = reminders.filter(
-                (r) => r.status === "pending" && new Date(r.dueAt).getTime() <= endOfToday.getTime()
-              ).length;
-              if (dueCount <= 0) return null;
-              return (
-                <span
-                  title={`${dueCount} reminder${dueCount === 1 ? "" : "s"} due today`}
-                  className="absolute right-3 top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#C2522D] px-1 text-[9px] font-bold text-white"
-                >
-                  {dueCount}
-                </span>
-              );
-            })()}
+            <span className="relative">
+              <MessageCircleHeart className="h-5 w-5" />
+              {notes.length > 0 && <span className={`${BADGE} bg-[#2F6B55]`}>{notes.length}</span>}
+            </span>
+            <span className="text-[10px] font-bold">Notes</span>
           </button>
 
           {canRadio && (
@@ -847,6 +878,8 @@ export function KaapiCallApp() {
         </nav>
       </main>
 
+      <Message />
+
       {/* Opens a new tab on purpose, so an unsent recording on this page survives. Above the sheets. */}
       {locked && (
         <div
@@ -857,7 +890,7 @@ export function KaapiCallApp() {
             {locked === "link"
               ? "This phone can't show your family any more. Open your private link again."
               : "Enter the site password again."}
-            {(unsent.length > 0 || hasRecording()) && " Your recording is kept here. Come back to this tab to send it."}
+            {(hasNotes() || hasRecording()) && " Your recording is kept here. Come back to this tab to send it."}
           </span>
           <a
             href={
@@ -877,7 +910,7 @@ export function KaapiCallApp() {
       {/* Modals / Sheets. New ones for each person, like the tabs. One key around both, because two
           neighbours with the same key would leave the last person's sheet on screen. */}
       {session && (
-        <React.Fragment key={session.memberId}>
+        <React.Fragment key={session.memberId + visitor}>
           <VoiceDropSheet
             session={session}
             open={dropOpen}
@@ -885,7 +918,7 @@ export function KaapiCallApp() {
             members={members}
             appMode={appMode}
             onCreated={mine(handleVoiceNoteCreated)}
-            onNotSent={keepUnsent}
+            onNotSent={notSent}
           />
           <FamilySheet
             session={session}
@@ -895,12 +928,12 @@ export function KaapiCallApp() {
             members={members}
             onFamilyRenamed={mine((f) => {
               setFamily(f);
-              showToast(`Renamed circle to "${f.name}"`);
+              sayNow(`Renamed circle to "${f.name}"`);
             })}
             onMembersChanged={mine((updated, msg) => {
               setMembers(updated);
               hydrateFromBackend();
-              showToast(msg);
+              sayNow(msg);
             })}
           />
         </React.Fragment>

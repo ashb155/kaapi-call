@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { eveningFor, formatBoth, isSameLocalDay, repeatsAround } from "./when";
+import { eveningFor, formatBoth, isSameLocalDay, partOfDay, repeatsAround } from "./when";
 
 const iso = (zone: string, daysAhead: number, now: string) =>
   eveningFor(zone, daysAhead, new Date(now)).toISOString();
@@ -86,4 +86,14 @@ test("a repeat keeps the clock time where the person is, across a clock change",
   // Done early, or at the very moment
   assert.deepEqual(around("2027-01-05T10:00:00Z", 7, "2027-01-01T00:00:00Z", "Asia/Kolkata"), ["2027-01-05T10:00:00.000Z", "2027-01-12T10:00:00.000Z"]);
   assert.deepEqual(around("2027-01-01T10:00:00Z", 1, "2027-01-02T10:00:00Z", "Asia/Kolkata"), ["2027-01-02T10:00:00.000Z", "2027-01-03T10:00:00.000Z"]);
+});
+
+test("the part of the day is the person's own, and 1 am is night", () => {
+  const at = new Date("2026-12-26T19:30:00Z"); // 1:00 am in India
+  assert.equal(partOfDay(at, "Asia/Kolkata"), 3);
+  assert.equal(partOfDay(at, "Europe/London"), 2);
+  assert.equal(partOfDay(at, "America/Los_Angeles"), 0);
+  assert.equal(partOfDay(at, "America/New_York"), 1);
+  assert.equal(partOfDay(new Date("2026-12-26T23:30:00Z"), "Asia/Kolkata"), 0); // 5:00 am
+  assert.equal(typeof partOfDay(at, ""), "number"); // unknown: this phone's clock
 });

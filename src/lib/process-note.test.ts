@@ -120,7 +120,7 @@ test("note is on disk and in the database before Sarvam is called", async () => 
     bytes = fs.readFileSync(audioFile({ audioUrl: (seen as { audio_url: string }).audio_url } as VoiceNote), "utf8");
     return Response.json({ transcript: HEARD, language_code: "kn-IN" });
   };
-  const { note, done: finished } = await receiveNote(FAMILY, {
+  const { note, done: finished } = await receiveNote(FAMILY, "diya", {
     audio: new Blob(["fake audio"], { type: "audio/mp4" }),
     filename: "voice-note.webm",
     memberId: "ajji",

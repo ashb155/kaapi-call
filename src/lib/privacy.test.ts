@@ -504,7 +504,11 @@ test("the sample: each visitor has their own session, any sample person can spea
   const state = await getState(one); // still works after the second visitor came in
   assert.equal(state.session.kind, "sample");
   assert.ok(state.episodes.length > 0 && state.memories.length > 0);
-  assert.equal((await call("api/state", { cookie: two })).status, 200);
+  // An open page can tell that the next visitor has come, though both are the same person
+  const [again, next] = [await getState(one), await getState(two)];
+  assert.equal(next.session.memberId, state.session.memberId);
+  assert.deepEqual([again.visit === state.visit, next.visit === state.visit], [true, false]);
+  assert.ok(!one.includes(state.visit)); // and it isn't part of the link
   assert.ok(!state.radar.some((c: { memberId: string }) => c.memberId === state.session.memberId));
 
   const asAjji = await call("api/voice-note", { cookie: one, form: { file: recording(), memberId: "ajji", sourceLabel: "mic" } });
