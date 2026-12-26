@@ -5,7 +5,7 @@ import { Check, Loader2, Mic, RotateCw, Square, Volume2 } from "lucide-react";
 import { fetchAs } from "@/lib/drafts";
 import type { ElderHome } from "@/lib/elder";
 import { recordAndSend, sendWaiting, waitingFrom, type Sent } from "@/lib/elder-note";
-import { ELDER_TEXT, type ElderLine, type SpokenLine } from "@/lib/elder-text";
+import { ELDER_TEXT, type SpokenLine } from "@/lib/elder-text";
 import { canSpeak, hush, speak, wake } from "@/lib/elder-voice";
 import { LANGUAGES } from "@/lib/languages";
 import { isSending, restoreNotes } from "@/lib/note-box";
@@ -46,11 +46,11 @@ export function ElderPage({ home }: { home: ElderHome }) {
     (rec.error && "noMic") ||
     tried ||
     (micMissing ? "noMic" : "start");
-  const quiet = main === "wait" || main === "finish" || main === "sending"; // nothing to read aloud
+  const quiet = recording || main === "sending"; // nothing to read aloud
 
   const more: SpokenLine[] = [];
   if (!stopTapped.current && (main === "sent" || main === "notSent")) more.push("stopped");
-  if (main === "start") more.push("hear");
+  if (main === "start" || main === "short") more.push("hear");
   if (main === "notSent" && result === "link") more.push("link");
   if (main === "notSent" && waiting.some((n) => onlyHere(n.id))) more.push("keepOpen");
   if (main === "blocked") more.push("allow");
@@ -131,20 +131,20 @@ export function ElderPage({ home }: { home: ElderHome }) {
   }, [me.language]);
 
   const again = main === "notSent";
-  const button: ElderLine = recording ? "stop" : again ? "sendAgain" : "talk";
-  const Icon = recording ? Square : again ? RotateCw : Mic;
+  const busy = sending || rec.finishing;
+  const Icon = busy ? Loader2 : recording ? Square : again ? RotateCw : Mic;
   return (
     <main
       lang={LANGUAGES[me.language].browserLocale}
+      translate="no" // or Chrome offers to turn these words into other ones
       className={`min-h-dvh text-xl leading-snug text-[#231A14] ${main === "finish" ? "bg-[#F6DCCF]" : "bg-[#FAF5EC]"}`}
     >
       <Message heard />
-      <div className="mx-auto flex min-h-dvh w-full max-w-[430px] flex-col gap-3 px-5 py-4">
-        <header className="flex min-h-14 items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="truncate font-semibold">{me.name}</p>
-            <p className="truncate text-[#6E5B4B]">{me.family}</p>
-          </div>
+      <div className="mx-auto flex min-h-dvh w-full max-w-[430px] flex-col gap-2 px-4 py-3 wrap-anywhere">
+        <header className="flex min-h-12 items-center justify-between gap-3">
+          <p className="min-w-0 truncate text-[#6E5B4B]">
+            <strong className="font-semibold text-[#231A14]">{me.name}</strong> {me.family}
+          </p>
           {canListen && !quiet && (
             <button
               type="button"
@@ -160,34 +160,30 @@ export function ElderPage({ home }: { home: ElderHome }) {
           )}
         </header>
 
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
-          {main === "sent" && <Check className="h-10 w-10 shrink-0 text-[#2F6B55]" strokeWidth={3} aria-hidden />}
-          <h1 className={`text-2xl font-bold leading-snug ${again || main === "blocked" || main === "noMic" ? "text-[#8A3416]" : ""}`}>
-            {words[main]}
-          </h1>
+        <div className="flex flex-1 flex-col items-center gap-2 text-center">
+          {/* Room for three lines, so the button stays in one place while its words change */}
+          <div className="flex min-h-25 flex-col justify-end">
+            <h1 className={`text-[max(24px,min(1.5rem,8vw))] font-bold leading-snug text-balance ${again || main === "blocked" || main === "noMic" ? "text-[#8A3416]" : ""}`}>
+              {main === "sent" && <Check className="mr-1 inline h-8 w-8 text-[#2F6B55]" strokeWidth={3} aria-hidden />}
+              {words[main]}
+            </h1>
+          </div>
           <button
             type="button"
             onClick={tap}
-            aria-disabled={sending || rec.finishing}
-            className={`relative flex h-44 w-44 shrink-0 touch-manipulation select-none flex-col items-center justify-center gap-1 rounded-full px-3 font-bold leading-tight ${
-              sending || rec.finishing
-                ? "bg-[#E8DCCA] text-[#6E5B4B]"
-                : `text-white active:scale-[0.98] ${recording ? "bg-[#9F3E1E]" : "bg-[#2F6B55]"}`
-            }`}
+            aria-disabled={busy}
+            className={`group flex shrink-0 touch-manipulation select-none flex-col items-center gap-1 font-bold ${recording ? "text-[#9F3E1E]" : "text-[#2F6B55]"}`}
           >
-            {sending || rec.finishing ? (
-              <>
-                <Loader2 className="h-14 w-14 animate-spin" aria-hidden />
-                <span className="sr-only">{words.wait}</span>
-              </>
-            ) : (
-              <>
-                {recording && <span className="absolute inset-0 animate-pulse-ring rounded-full border-4 border-[#9F3E1E]" />}
-                <Icon className={recording ? "h-9 w-9 fill-current" : "h-14 w-14"} aria-hidden />
-                {recording && <span aria-hidden className="text-3xl tabular-nums">{clock(rec.seconds)}</span>}
-                <span>{words[button]}</span>
-              </>
-            )}
+            <span
+              className={`relative flex h-40 w-40 flex-col items-center justify-center rounded-full ${
+                busy ? "bg-[#E8DCCA] text-[#6E5B4B]" : `text-white group-active:scale-[0.98] ${recording ? "bg-[#9F3E1E]" : "bg-[#2F6B55]"}`
+              }`}
+            >
+              {recording && !busy && <span className="absolute inset-0 animate-pulse-ring rounded-full border-4 border-[#9F3E1E]" />}
+              <Icon className={busy ? "h-16 w-16 animate-spin" : recording ? "h-12 w-12 fill-current" : "h-20 w-20"} aria-hidden />
+              {recording && !busy && <span aria-hidden className="mt-1 text-3xl tabular-nums">{clock(rec.seconds)}</span>}
+            </span>
+            {words[busy ? "wait" : recording ? "stop" : again ? "sendAgain" : "talk"]}
           </button>
           {main === "finish" && <p>{words.limit}</p>}
           {more.map((line) => (
@@ -195,7 +191,7 @@ export function ElderPage({ home }: { home: ElderHome }) {
           ))}
         </div>
 
-        <p className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] px-4 py-3">{words.safety}</p>
+        <p className="border-t border-[#CBB89D] pt-2">{words.safety}</p>
       </div>
     </main>
   );
