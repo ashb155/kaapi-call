@@ -4,12 +4,12 @@ import React, { useEffect, useRef, useState } from "react";
 import { Check, Loader2, Mic, RotateCw, Square, Volume2 } from "lucide-react";
 import { fetchAs } from "@/lib/drafts";
 import type { ElderHome } from "@/lib/elder";
-import { canStop, recordAndSend, sendWaiting, waitingFrom, type Sent } from "@/lib/elder-note";
+import { canStop, recordAndSend, sendLeft, sendWaiting, waitingFrom, type Sent } from "@/lib/elder-note";
 import { ELDER_TEXT, type SpokenLine } from "@/lib/elder-text";
 import { canSpeak, hush, speak, wake } from "@/lib/elder-voice";
 import { LANGUAGES } from "@/lib/languages";
-import { isSending, restoreNotes } from "@/lib/note-box";
-import { load, onlyHere, useUnsent, wouldLose } from "@/lib/phone-store";
+import { isSending } from "@/lib/note-box";
+import { onlyHere, useUnsent, wouldLose } from "@/lib/phone-store";
 import { say } from "@/lib/say";
 import { clock, NOTE_SECONDS, useRecorder } from "@/lib/use-recorder";
 import { Message } from "./Message";
@@ -97,17 +97,10 @@ export function ElderPage({ home }: { home: ElderHome }) {
   useEffect(() => {
     setInApp(insideAnApp());
     setMicMissing(!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined");
-    let soon: number;
-    /** Sends what was left unsent when the page closed. They tapped Stop, or left while talking, so it only has to go. */
-    async function sendLeft() {
-      if (rec.state === "recording") return;
-      window.clearTimeout(soon);
-      const rows = await load(me.id, () => (soon = window.setTimeout(sendLeft, 3000))); // another tab is recording
-      if (rows.some((row) => row.kind === "note" && row.talking)) stopTapped.current = false;
-      restoreNotes(rows);
-      show(sendWaiting(me.id));
-    }
-    sendLeft();
+    const left = sendLeft(rec, me.id, (cut, sent) => {
+      if (cut) stopTapped.current = false;
+      show(sent);
+    });
 
     /** Coming back to the page, or back online: whose link is open on this phone now? Then send what waits. */
     async function lookAgain() {
@@ -117,7 +110,7 @@ export function ElderPage({ home }: { home: ElderHome }) {
         const now: ElderHome | null = await res.json().catch(() => null);
         if (now?.id === me.id && now.language in ELDER_TEXT) setMe(now); // the family may have changed the language
         show(sendWaiting(me.id));
-        sendLeft();
+        left.look();
       } else if (res && res.status < 500) {
         if (wouldLose()) setResult("link");
         else window.location.reload(); // the server shows whoever's page it is now
@@ -132,7 +125,7 @@ export function ElderPage({ home }: { home: ElderHome }) {
     document.addEventListener("visibilitychange", lookAgain);
     return () => {
       hush();
-      window.clearTimeout(soon);
+      left.stop();
       window.removeEventListener("beforeunload", leaving);
       window.removeEventListener("pageshow", shownAgain);
       window.removeEventListener("focus", lookAgain);

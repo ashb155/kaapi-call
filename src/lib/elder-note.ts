@@ -1,6 +1,6 @@
 import { newId } from "./drafts";
-import { dropNote, keepNote, sendNote, waitingNotes, type UnsentRecording } from "./note-box";
-import { onlyHere, startTalking, store } from "./phone-store";
+import { dropNote, keepNote, restoreNotes, sendNote, waitingNotes, type UnsentRecording } from "./note-box";
+import { load, onlyHere, startTalking, store } from "./phone-store";
 import { recordClip, type Recorder } from "./use-recorder";
 
 /** `link`: this phone has someone else's link open now, or this one was reset. */
@@ -19,6 +19,27 @@ export async function sendWaiting(meId: string): Promise<Sent | null> {
   } catch (err) {
     return ["no_session", "other_person"].includes((err as { code?: string }).code ?? "") ? "link" : "failed";
   }
+}
+
+/**
+ * Sends what was left unsent when the page closed. They tapped Stop, or left while talking, so it only has to go.
+ * While she records, or another tab does, it looks again later. `cut`: some of it ended without a tap on Stop.
+ */
+export function sendLeft(rec: Recorder, meId: string, found: (cut: boolean, sent: Promise<Sent | null>) => void) {
+  let soon: ReturnType<typeof setTimeout>;
+  const later = () => {
+    clearTimeout(soon);
+    soon = setTimeout(look, 3000);
+  };
+  async function look() {
+    clearTimeout(soon);
+    if (rec.state === "recording") return later();
+    const rows = await load(meId, later);
+    restoreNotes(rows);
+    found(rows.some((row) => row.kind === "note" && row.talking), sendWaiting(meId));
+  }
+  look();
+  return { look, stop: () => clearTimeout(soon) };
 }
 
 /** Not in the first second: a second tap that comes so soon is a double tap, and she has only begun. */

@@ -343,6 +343,34 @@ test("the end couldn't be stored and isn't sent: another tab leaves the part alo
   assert.deepEqual(notes().map(soundOf), ["abcdz"]);
 });
 
+test("a check that comes due while she records again is made later, so an older part still goes", async () => {
+  useLocks(undefined); // then only waiting tells that the older recording is over
+  const { me, notes } = elder();
+  const old = openTab();
+  void old.talk(me);
+  await until(() => old.rec.state === "recording", "it never recorded");
+  for (const second of ["a", "b", "c", "d"]) await old.say(second);
+
+  const page = openTab();
+  let checks: (() => void)[] = [];
+  mock.method(globalThis, "setTimeout", ((fn: () => void, ms: number) => (ms === 3000 ? checks.push(fn) : 0)) as never);
+  const due = () => checks.splice(0).forEach((check) => check());
+  const found: [boolean, unknown][] = [];
+  const left = page.sendLeft(page.rec, me, (cut, sent) => void sent.then((outcome) => found.push([cut, outcome])));
+  await until(() => checks.length === 1, "it doesn't look again");
+  page.rec.state = "recording";
+  due();
+  assert.equal(checks.length, 1, "no check is left");
+  const later = Date.now() + 200_000;
+  mock.method(Date, "now", () => later);
+  due();
+  page.rec.state = "idle";
+  due();
+  await until(() => found.some(([, outcome]) => outcome === "sent"), "the older part was never sent");
+  assert.deepEqual([found.at(-1), notes().map(soundOf)], [[true, "sent"], ["abcd"]]);
+  left.stop();
+});
+
 test("a phone that can't store the parts records and sends as before", async () => {
   useLocks(locks);
   for (phone.works of ["off", "full"] as const) {
