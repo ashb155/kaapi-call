@@ -9,7 +9,7 @@ const nextConfig: NextConfig = {
   logging: { incomingRequests: { ignore: [/\/f\//, /%2Ff%2F/i] } },
   // A private link can sit in this site's own addresses, such as /unlock?next=. Never pass one on.
   headers: async () => [
-    { source: "/:path*", headers: [{ key: "Referrer-Policy", value: "no-referrer" }] },
+    { source: "/:path*", headers: [{ key: "Referrer-Policy", value: "no-referrer" }, { key: "X-Frame-Options", value: "DENY" }] },
   ],
   experimental: {
     // Just above the 15 MB upload cap in src/lib/storage.ts, and no higher: with middleware on, Next

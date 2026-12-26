@@ -36,7 +36,7 @@ export default async function StartPage({
         )}
         {ended && (
           <p role="alert" className="mt-4 rounded-xl bg-[#C2522D]/10 px-4 py-3 text-base text-[#9F3E1E]">
-            That sample has ended. Each one lasts 24 hours. You can open a new one below.
+            That sample has ended. Each one lasts up to 24 hours. You can open a new one below.
           </p>
         )}
         <StartForm

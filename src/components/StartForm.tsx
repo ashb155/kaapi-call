@@ -107,7 +107,7 @@ export function StartForm({
         See the sample
       </button>
       <p className="mt-2 text-sm text-[#6E5B4B]">
-        A made-up family, just for you. Nobody else sees what you add, and it is deleted after 24 hours.
+        A made-up family, just for you. Nobody else sees what you add, and it is deleted within 24 hours.
       </p>
       {sampleFirst && problem}
     </section>

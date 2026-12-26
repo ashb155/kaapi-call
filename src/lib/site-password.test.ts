@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { NextRequest } from "next/server";
 import { POST } from "../app/api/unlock/route";
@@ -153,6 +154,12 @@ test("the address is the one the nearest proxy added, not one the visitor sent",
   assert.equal(from({ "x-forwarded-for": "1.1.1.1, 2.2.2.2,  3.3.3.3" }), "3.3.3.3");
   assert.equal(from({ "x-forwarded-for": "3.3.3.3" }), "3.3.3.3");
   assert.equal(from({}), "unknown");
+  // One person on IPv6 has countless addresses, all with the same first half
+  const v6 = (address: string) => from({ "x-forwarded-for": address });
+  assert.equal(v6("2001:db8:1:2:aaaa::1"), v6("2001:0DB8:1:2:ffff:1:2:3"));
+  assert.notEqual(v6("2001:db8:1:2::1"), v6("2001:db8:1:3::1"));
+  assert.equal(v6("2001:db8::1"), v6("2001:db8:0:0:9::"));
+  assert.equal(v6("::ffff:3.3.3.3"), "3.3.3.3");
   // Only Render is known to sit behind Cloudflare, which overwrites this one. Anywhere else a visitor could make it up.
   const both = { "x-forwarded-for": "9.9.9.9, 10.0.0.1", "cf-connecting-ip": "4.4.4.4" };
   assert.equal(from(both), "10.0.0.1");
@@ -265,6 +272,11 @@ test("a limited address is refused before its body is read", async () => {
   const { seen, stream } = bigBody();
   assert.ok(isSlow(await unlock("limited", stream)));
   assert.equal(seen.bytes, 0);
+});
+
+test("a cookie from the first demo button, a bare hash of the password, no longer opens the site", async () => {
+  const cookie = createHash("sha256").update(password).digest("hex");
+  assert.equal(await siteAccess({ password, production: true, cookie, pathname: "/" }), "locked");
 });
 
 test("the demo button never gives the password's cookie, whatever a form says", async () => {

@@ -4,7 +4,7 @@
 
 Built for the **Sarvam AI Year-End Hackathon 2026** (*Resolution 06 · Call Family More*).
 
-**Live demo:** [https://kaapi-call.onrender.com](https://kaapi-call.onrender.com) — click **Open demo** (no password or sign-up needed). You get a made-up family of your own, deleted after 24 hours. *(Hosted on Render Free: first visit after inactivity may take ~30–60s to wake up, and test entries reset to the seeded family on restart.)*
+**Live demo:** [https://kaapi-call.onrender.com](https://kaapi-call.onrender.com) — click **Open demo** (no password or sign-up needed). You get a made-up family of your own, deleted within 24 hours. *(Hosted on Render Free: first visit after inactivity may take ~30–60s to wake up, and test entries reset to the seeded family on restart.)*
 
 ---
 
@@ -128,7 +128,7 @@ Render asks for these values only when the Blueprint is first created. If the se
 
 - `SITE_PASSWORD` protects every page, recording and API route. Only `/api/status`, the password page and the app's own static files stay open.
 - Make it long and random, such as five random words, and don't use it anywhere else.
-- A private family link that works opens that family without the password. `/start` and `/try` still need it. Resetting the link, or removing the person, ends it at once.
+- A private family link that works opens that family without the password. Starting a family and, unless the demo is on, `/start` and `/try` still need it. Resetting the link, or removing the person, ends it at once.
 - Each phone that typed it stays unlocked for 7 days. Ten wrong tries in a minute block that address for a minute.
 - To change it, edit it under **Environment** in Render and let the service redeploy. Every phone that used the old one then has to enter the new one. Private links keep working.
 - If it's missing on the live site, every page answers 503 instead of opening.

@@ -1,8 +1,11 @@
 export const SITE_COOKIE = "kc_site";
 
-/** SHA-256 as hex. Only ever given to someone who typed the password. */
+/**
+ * SHA-256 as hex. Only ever given to someone who typed the password. The first demo button gave everyone a hash of the
+ * password alone, so this is of something more, and those no longer open the site.
+ */
 export async function siteToken(password: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(password));
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`kaapi-2 ${password}`));
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -64,7 +67,16 @@ export function safeNextPath(next: string | null | undefined): string {
 export function clientAddress(headers: Headers): string {
   // Render sits behind Cloudflare, which always writes the visitor's own address here
   const seen = process.env.RENDER === "true" && headers.get("cf-connecting-ip");
-  return seen || headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || "unknown";
+  return network(seen || headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || "unknown");
+}
+
+/** The first half of an IPv6 address: a home or a phone has the whole other half to itself. IPv4 stays as it is. */
+function network(address: string): string {
+  if (!address.includes(":")) return address;
+  if (address.includes(".")) return address.slice(address.lastIndexOf(":") + 1); // ::ffff:1.2.3.4
+  const [head, tail] = address.split("::").map((half) => half.split(":"));
+  const zeros = tail ? Array(Math.max(0, 8 - head.length - tail.length)).fill("0") : [];
+  return [...head, ...zeros, ...(tail ?? [])].slice(0, 4).map((group) => parseInt(group || "0", 16)).join(":");
 }
 
 // ponytail: kept in memory, so it resets on restart and covers one server. Move to the database if we run more.

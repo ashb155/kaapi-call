@@ -904,7 +904,7 @@ export function KaapiCallApp() {
         >
           <span>
             {locked === "ended"
-              ? "This sample has ended, 24 hours after it was opened. You can open a new one."
+              ? "This sample has ended. Each one lasts up to 24 hours. You can open a new one."
               : locked === "link"
                 ? "This phone can't show your family any more. Open your private link again."
                 : "Enter the site password again."}
