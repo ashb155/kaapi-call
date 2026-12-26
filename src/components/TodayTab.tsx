@@ -336,96 +336,251 @@ export function TodayTab({
 
   return (
     <div className="space-y-5 pb-6">
-      {/* Ask Your Family (Sarvam 105B semantic search across notes, recaps & memories) */}
-      <AskFamilyBar displayLang={displayLang} seniorMode={seniorMode} />
-
-      {/* Daily Call Rhythm Tracker */}
-      <div className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3.5 shadow-sm">
-        <div className="mb-2 flex items-center justify-between">
-          <div>
-            <p className="text-[11px] font-medium text-[#2F6B55]">
-              This week&apos;s calls
-            </p>
-            <p className="font-display text-base font-semibold text-[#231A14]">
-              {reached} of {totalMembers} reached this week
-            </p>
-          </div>
-          <span className="rounded-full bg-[#2F6B55]/12 px-2.5 py-1 text-[11px] font-bold text-[#2F6B55]">
-            {rhythmPct}%
-          </span>
+      {/* Compact Call Rhythm Tracker */}
+      <div className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] px-3.5 py-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs font-semibold text-[#231A14]">
+            {reached} of {totalMembers} reached this week
+          </p>
+          <span className="text-[11px] font-semibold text-[#2F6B55]">{rhythmPct}%</span>
         </div>
-        <div className="mb-2.5 h-2 w-full overflow-hidden rounded-full bg-[#EFE6D8]">
+        <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#EFE6D8]">
           <div
             className="h-full rounded-full bg-[#2F6B55] transition-all duration-500"
             style={{ width: `${Math.min(100, rhythmPct)}%` }}
           />
         </div>
-        <div className="flex flex-wrap gap-1.5">
-          {members.map((m) => {
-            const recent = m.lastCalledDaysAgo <= 2;
-            const overdue = m.lastCalledDaysAgo >= 5;
+      </div>
+
+      {/* Live Call Radar — FIRST so the Call button sits above the fold on phones */}
+      <section className="space-y-3">
+        <div className="flex items-end justify-between px-0.5">
+          <div>
+            <p className="text-[11px] font-medium text-[#C2522D]">Call Radar</p>
+            <h2 className="font-display text-2xl font-semibold text-[#231A14]">
+              Who needs a call?
+            </h2>
+          </div>
+          <span className="text-[11px] text-[#6E5B4B]">By days since call</span>
+        </div>
+
+        <div className="space-y-3">
+          {nudges.map((nudge) => {
+            const member = memberMap.get(nudge.memberId);
+            if (!member) return null;
+            const badge = URGENCY_META[nudge.urgency] || URGENCY_META.soon;
+            const starters =
+              dynamicStarters[`${nudge.id}:${displayLang}`] ||
+              ((nudge.starters[displayLang] ?? []).length > 0
+                ? nudge.starters[displayLang]
+                : nudge.starters["en-IN"]);
+            const showRecap = recapMemberId === member.id;
+            const linkedNote = notes.find((n) => n.id === nudge.linkedNoteId);
+
             return (
-              <span
-                key={m.id}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
-                  recent
-                    ? "border-[#2F6B55]/30 bg-[#2F6B55]/10 text-[#225241]"
-                    : overdue
-                      ? "border-[#C2522D]/30 bg-[#C2522D]/10 text-[#9F3E1E]"
-                      : "border-[#E8DCCA] bg-[#FAF5EC] text-[#6E5B4B]"
+              <article
+                key={nudge.id}
+                className={`rounded-2xl border bg-[#FFFBF4] p-4 transition ${
+                  nudge.calledToday ? "border-[#2F6B55]/35" : "border-[#E8DCCA]"
                 }`}
               >
-                <span className="font-bold">{m.name.split(" ")[0]}</span>
-                <span>{m.lastCalledDaysAgo === 0 ? "today" : `${m.lastCalledDaysAgo}d`}</span>
-              </span>
+                <div className="mb-2.5 flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-3">
+                    <div
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-bold text-white"
+                      style={{ backgroundColor: member.accentColor }}
+                    >
+                      {member.avatarInitials}
+                    </div>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h3 className={`font-semibold text-[#231A14] ${seniorMode ? "text-lg" : "text-sm"}`}>
+                          {member.name}
+                        </h3>
+                        <span className="text-xs text-[#6E5B4B]">· {member.city}</span>
+                      </div>
+                      <p className="text-[11px] text-[#6E5B4B]">
+                        {member.lastCalledDaysAgo === 0
+                          ? "Called today"
+                          : `Last called ${member.lastCalledDaysAgo}d ago`}{" "}
+                        · {LANGUAGES[member.preferredLang].nativeLabel}
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold ${
+                      nudge.calledToday
+                        ? "bg-[#2F6B55]/12 text-[#225241]"
+                        : `${badge.bg} ${badge.text}`
+                    }`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        nudge.calledToday ? "bg-[#2F6B55]" : badge.dot
+                      }`}
+                    />
+                    {nudge.calledToday ? "Called" : badge.label}
+                  </span>
+                </div>
+
+                <p className={`font-display font-medium leading-snug text-[#231A14] ${seniorMode ? "text-xl" : "text-[17px]"}`}>
+                  {nudge.headline}
+                </p>
+                {nudge.reason && (
+                  <p className={`mt-1 leading-relaxed text-[#6E5B4B] ${seniorMode ? "text-sm" : "text-xs"}`}>
+                    {linkedNote?.status === "processing" ? "Listening to it now" : nudge.reason}
+                  </p>
+                )}
+                {linkedNote?.status === "failed" && (
+                  <>
+                    {linkedNote.audioUrl && (
+                      <audio
+                        src={linkedNote.audioUrl}
+                        controls
+                        preload="metadata"
+                        className="mt-2 h-8 w-full"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onRetryNote(linkedNote.id)}
+                      className="mt-2 rounded-lg bg-[#C2522D] px-2.5 py-1.5 text-[11px] font-semibold text-white"
+                    >
+                      Try again
+                    </button>
+                  </>
+                )}
+
+                {nudge.bestWindow && (
+                  <div className="mt-2 flex items-center gap-1.5 text-[11px] font-medium text-[#2F6B55]">
+                    <Clock className="h-3.5 w-3.5" />
+                    <span>{nudge.bestWindow}</span>
+                  </div>
+                )}
+
+                {(starters ?? []).length > 0 && (
+                  <div className="mt-3 space-y-1.5 rounded-xl bg-[#FAF5EC] p-3">
+                    <p className="flex items-center gap-1.5 text-[11px] font-medium text-[#6E5B4B]">
+                      <MessageCircle className="h-3 w-3 text-[#C2522D]" />
+                      Skip &ldquo;had food?&rdquo; — try saying:
+                    </p>
+                    {(starters ?? []).map((line, idx) => {
+                      const speakKey = `${nudge.id}-${idx}`;
+                      const isSpeaking = speakingId === speakKey;
+                      return (
+                        <div
+                          key={idx}
+                          className="flex items-start justify-between gap-2 rounded-lg bg-[#FFFBF4] px-2.5 py-2 text-xs leading-relaxed text-[#231A14]"
+                        >
+                          <span className={seniorMode ? "text-sm" : "text-xs"}>
+                            &ldquo;{line}&rdquo;
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              speakText(speakKey, line, displayLang, member.voiceGender || "female")
+                            }
+                            title="Hear starter spoken aloud"
+                            className="mt-0.5 shrink-0 rounded-lg p-1.5 text-[#C2522D] hover:bg-[#C2522D]/10"
+                          >
+                            {isSpeaking ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Volume2 className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="mt-3 flex gap-2">
+                  <a
+                    href={`tel:${member.phone.replace(/\s+/g, "")}`}
+                    className={`flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#2F6B55] font-semibold text-white transition hover:bg-[#245543] ${
+                      seniorMode ? "py-3.5 text-base" : "py-2.5 text-xs"
+                    }`}
+                  >
+                    <Phone className="h-4 w-4" />
+                    Call {member.name.split(" ")[0]}
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextCalled = !nudge.calledToday;
+                      onToggleCalled(member.id, nudge.id, nextCalled);
+                      if (nextCalled) {
+                        setRecapMemberId(member.id);
+                        setRecapText("");
+                      } else if (recapMemberId === member.id) {
+                        setRecapMemberId(null);
+                      }
+                    }}
+                    className={`flex items-center justify-center gap-1.5 rounded-xl border px-3.5 font-semibold transition ${
+                      nudge.calledToday
+                        ? "border-[#2F6B55] bg-[#2F6B55]/10 text-[#2F6B55]"
+                        : "border-[#E8DCCA] bg-[#FAF5EC] text-[#6E5B4B] hover:border-[#231A14]/30"
+                    } ${seniorMode ? "py-3.5 text-sm" : "py-2.5 text-xs"}`}
+                  >
+                    <Check className="h-4 w-4" />
+                    {nudge.calledToday ? "Done" : "Called"}
+                  </button>
+                </div>
+
+                {/* 10s Post-Call Voice Recap (stays visible even on overdue auto-nudges) */}
+                {showRecap && (
+                  <div className="mt-3 space-y-2 rounded-xl border border-[#C2522D]/25 bg-[#FAF5EC] p-3">
+                    <p className="text-[11px] font-semibold text-[#9F3E1E]">
+                      10s post-call recap — we&apos;ll save it &amp; set your next reminder:
+                    </p>
+                    <div className="flex gap-2">
+                      <input
+                        value={recapText}
+                        onChange={(e) => setRecapText(e.target.value)}
+                        placeholder={`e.g., ${member.name.split(" ")[0]}'s scan is Friday...`}
+                        className="flex-1 rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] px-2.5 py-1.5 text-xs focus:border-[#C2522D] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => toggleRecapMic(member.id)}
+                        disabled={recapSaving}
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white ${
+                          recapRecording ? "bg-[#9F3E1E]" : "bg-[#C2522D]"
+                        }`}
+                        title="Record 10s voice recap"
+                      >
+                        {recapRecording ? (
+                          <Square className="h-3.5 w-3.5 fill-current" />
+                        ) : (
+                          <Mic className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={recapSaving}
+                        onClick={() => submitRecap(member.id)}
+                        className="flex-1 rounded-xl bg-[#231A14] py-1.5 text-[11px] font-semibold text-[#FAF5EC]"
+                      >
+                        {recapSaving ? "Saving recap..." : "Save recap & follow-up"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRecapMemberId(null)}
+                        className="rounded-xl px-2.5 py-1.5 text-[11px] text-[#6E5B4B]"
+                      >
+                        Skip
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </article>
             );
           })}
         </div>
-      </div>
-
-      {/* Strictly WEEKLY Sunday Radio collecting pill */}
-      <button
-        type="button"
-        onClick={onJumpToRadio}
-        className="group flex w-full items-center justify-between rounded-2xl border border-[#3B2E25] bg-[#241B15] px-4 py-3 text-left text-[#FAF5EC] transition hover:bg-[#2F241C]"
-      >
-        <div className="flex items-center gap-3">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-[#EAB85E]">
-            <Radio className="h-4.5 w-4.5" />
-          </span>
-          <div>
-            <p className="text-[11px] font-medium text-[#EAB85E]">
-              Weekly ritual · {notes.length} clips · {uniqueCities || 1} cities
-            </p>
-            <p className="font-display text-sm font-medium">{sundayLabel}</p>
-          </div>
-        </div>
-        <span className="rounded-full bg-white/12 px-2.5 py-1 text-[11px] font-medium text-[#FCEFD5] transition group-hover:bg-white/20">
-          Preview →
-        </span>
-      </button>
-
-      {/* Primary Action: Drop a Voice Note */}
-      <button
-        type="button"
-        onClick={onOpenDrop}
-        className="flex w-full items-center justify-between rounded-2xl border border-[#C2522D]/25 bg-[#FFFBF4] p-4 text-left shadow-sm transition hover:border-[#C2522D]/50 active:scale-[0.99]"
-      >
-        <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#C2522D] text-white">
-            <Mic className="h-5 w-5" />
-          </span>
-          <div>
-            <p className={`font-semibold text-[#231A14] ${seniorMode ? "text-base" : "text-sm"}`}>
-              Drop a voice note
-            </p>
-            <p className="text-xs text-[#6E5B4B]">
-              Updates reminders today &amp; collects for Sunday&apos;s radio
-            </p>
-          </div>
-        </div>
-        <span className="text-xs font-medium text-[#C2522D]">Record →</span>
-      </button>
+      </section>
 
       {/* Daily Reminders Scheduler */}
       <section className="space-y-2.5">
@@ -507,13 +662,13 @@ export function TodayTab({
           </div>
         )}
 
-        {/* Real-data overdue suggestions from members' call history */}
+        {/* Real-data overdue suggestions (shown once) */}
         {overdueMembers.length > 0 && (
           <div className="space-y-1.5">
             {overdueMembers.map((om) => (
               <div
                 key={om.id}
-                className="flex items-center justify-between gap-2 rounded-2xl border border-dashed border-[#D99429]/55 bg-[#D99429]/[0.07] px-3 py-2 text-xs"
+                className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-[#D99429]/55 bg-[#D99429]/[0.07] px-3 py-2 text-xs"
               >
                 <span className="text-[#6B4212]">
                   <strong>{om.name.split(" ")[0]}</strong> is overdue ({om.lastCalledDaysAgo}d / goal{" "}
@@ -609,232 +764,53 @@ export function TodayTab({
         </div>
       </section>
 
-      {/* Live Call Radar */}
-      <section className="space-y-3">
-        <div className="flex items-end justify-between px-0.5">
-          <div>
-            <div className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-[#C2522D]" />
-              <span className="text-[11px] font-medium text-[#C2522D]">
-                Live Call Radar
-              </span>
+      {/* Ask Your Family search */}
+      <AskFamilyBar displayLang={displayLang} seniorMode={seniorMode} />
+
+      {/* Quick actions: Sunday Radio + Drop Voice Note */}
+      <div className="grid grid-cols-1 gap-2.5">
+        <button
+          type="button"
+          onClick={onJumpToRadio}
+          className="group flex w-full items-center justify-between rounded-2xl border border-[#3B2E25] bg-[#241B15] px-4 py-3 text-left text-[#FAF5EC] transition hover:bg-[#2F241C]"
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-[#EAB85E]">
+              <Radio className="h-4.5 w-4.5" />
+            </span>
+            <div>
+              <p className="text-[11px] font-medium text-[#EAB85E]">
+                Weekly ritual · {notes.length} clips · {uniqueCities || 1} cities
+              </p>
+              <p className="font-display text-sm font-medium">{sundayLabel}</p>
             </div>
-            <h2 className="font-display text-2xl font-semibold text-[#231A14]">
-              Who needs a call?
-            </h2>
           </div>
-          <span className="text-xs font-medium text-[#6E5B4B]">Updated daily</span>
-        </div>
+          <span className="text-xs font-medium text-[#FCEFD5]">Preview →</span>
+        </button>
 
-        <div className="space-y-3">
-          {nudges.map((nudge) => {
-            const member = memberMap.get(nudge.memberId);
-            if (!member) return null;
-            const badge = URGENCY_META[nudge.urgency] || URGENCY_META.soon;
-            const starters =
-              dynamicStarters[`${nudge.id}:${displayLang}`] ||
-              ((nudge.starters[displayLang] ?? []).length > 0
-                ? nudge.starters[displayLang]
-                : nudge.starters["en-IN"]);
-            const showRecap = recapMemberId === member.id;
-            const linkedNote = notes.find((n) => n.id === nudge.linkedNoteId);
+        <button
+          type="button"
+          onClick={onOpenDrop}
+          className="flex w-full items-center justify-between rounded-2xl border border-[#C2522D]/25 bg-[#FFFBF4] px-4 py-3 text-left transition hover:border-[#C2522D]/50"
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#C2522D] text-white">
+              <Mic className="h-4.5 w-4.5" />
+            </span>
+            <div>
+              <p className={`font-semibold text-[#231A14] ${seniorMode ? "text-base" : "text-sm"}`}>
+                Drop a voice note
+              </p>
+              <p className="text-xs text-[#6E5B4B]">
+                Updates Radar today &amp; collects for Sunday
+              </p>
+            </div>
+          </div>
+          <span className="text-xs font-medium text-[#C2522D]">Record →</span>
+        </button>
+      </div>
 
-            return (
-              <article
-                key={nudge.id}
-                className={`rounded-2xl border bg-[#FFFBF4] p-4 transition ${
-                  nudge.calledToday ? "border-[#2F6B55]/35" : "border-[#E8DCCA]"
-                }`}
-              >
-                <div className="mb-2.5 flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-3">
-                    <div
-                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-sm font-bold text-white shadow-sm"
-                      style={{ backgroundColor: member.accentColor }}
-                    >
-                      {member.avatarInitials}
-                    </div>
-                    <div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <h3 className={`font-semibold text-[#231A14] ${seniorMode ? "text-lg" : "text-sm"}`}>
-                          {member.name}
-                        </h3>
-                        <span className="text-xs text-[#6E5B4B]">· {member.city}</span>
-                      </div>
-                      <p className="text-[11px] text-[#6E5B4B]">
-                        Last called {member.lastCalledDaysAgo}d ago · prefers{" "}
-                        {LANGUAGES[member.preferredLang].nativeLabel}
-                      </p>
-                    </div>
-                  </div>
-                  <span
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold ${badge.bg} ${badge.text}`}
-                  >
-                    <span className={`h-1.5 w-1.5 rounded-full ${badge.dot}`} />
-                    {nudge.calledToday ? "Called" : badge.label}
-                  </span>
-                </div>
-
-                <p className={`font-display font-medium leading-snug text-[#231A14] ${seniorMode ? "text-xl" : "text-[17px]"}`}>
-                  {nudge.headline}
-                </p>
-                {nudge.reason && (
-                  <p className={`mt-1 leading-relaxed text-[#6E5B4B] ${seniorMode ? "text-sm" : "text-xs"}`}>
-                    {linkedNote?.status === "processing" ? "Listening to it now" : nudge.reason}
-                  </p>
-                )}
-                {linkedNote?.status === "failed" && (
-                  <>
-                    {linkedNote.audioUrl && (
-                      <audio
-                        src={linkedNote.audioUrl}
-                        controls
-                        preload="metadata"
-                        className="mt-2 h-8 w-full"
-                      />
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => onRetryNote(linkedNote.id)}
-                      className="mt-2 rounded-lg bg-[#C2522D] px-2.5 py-1.5 text-[11px] font-semibold text-white"
-                    >
-                      Try again
-                    </button>
-                  </>
-                )}
-
-                {nudge.bestWindow && (
-                  <div className="mt-2.5 flex items-center gap-1.5 text-[11px] font-medium text-[#2F6B55]">
-                    <Clock className="h-3.5 w-3.5" />
-                    <span>{nudge.bestWindow}</span>
-                  </div>
-                )}
-
-                {(starters ?? []).length > 0 && (
-                  <div className="mt-3 space-y-1.5 rounded-2xl bg-[#FAF5EC] p-3">
-                    <p className="flex items-center gap-1.5 text-[11px] font-medium text-[#6E5B4B]">
-                      <MessageCircle className="h-3 w-3 text-[#C2522D]" />
-                      Skip &ldquo;had food?&rdquo; — try saying:
-                    </p>
-                    {(starters ?? []).map((line, idx) => {
-                      const speakKey = `${nudge.id}-${idx}`;
-                      const isSpeaking = speakingId === speakKey;
-                      return (
-                        <div
-                          key={idx}
-                          className="flex items-start justify-between gap-2 rounded-xl bg-[#FFFBF4] px-2.5 py-2 text-xs leading-relaxed text-[#231A14]"
-                        >
-                          <span className={seniorMode ? "text-sm" : "text-xs"}>
-                            &ldquo;{line}&rdquo;
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              speakText(speakKey, line, displayLang, member.voiceGender || "female")
-                            }
-                            title="Hear starter spoken aloud"
-                            className="mt-0.5 shrink-0 rounded-lg p-1.5 text-[#C2522D] hover:bg-[#C2522D]/10"
-                          >
-                            {isSpeaking ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Volume2 className="h-3.5 w-3.5" />
-                            )}
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                <div className="mt-3 flex gap-2">
-                  <a
-                    href={`tel:${member.phone.replace(/\s+/g, "")}`}
-                    className={`flex flex-1 items-center justify-center gap-2 rounded-2xl bg-[#2F6B55] font-semibold text-white transition hover:bg-[#245543] ${
-                      seniorMode ? "py-3.5 text-base" : "py-2.5 text-xs"
-                    }`}
-                  >
-                    <Phone className="h-4 w-4" />
-                    Call {member.name.split(" ")[0]}
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextCalled = !nudge.calledToday;
-                      onToggleCalled(member.id, nudge.id, nextCalled);
-                      if (nextCalled) {
-                        setRecapMemberId(member.id);
-                        setRecapText("");
-                      } else if (recapMemberId === member.id) {
-                        setRecapMemberId(null);
-                      }
-                    }}
-                    className={`flex items-center justify-center gap-1.5 rounded-2xl border px-3.5 font-semibold transition ${
-                      nudge.calledToday
-                        ? "border-[#2F6B55] bg-[#2F6B55]/10 text-[#2F6B55]"
-                        : "border-[#E8DCCA] bg-[#FAF5EC] text-[#6E5B4B] hover:border-[#231A14]/30"
-                    } ${seniorMode ? "py-3.5 text-sm" : "py-2.5 text-xs"}`}
-                  >
-                    <Check className="h-4 w-4" />
-                    {nudge.calledToday ? "Done" : "Called"}
-                  </button>
-                </div>
-
-                {/* 10s Post-Call Voice Recap (auto-creates follow-up reminder + next starter) */}
-                {showRecap && (
-                  <div className="mt-3 space-y-2 rounded-2xl border border-[#C2522D]/25 bg-[#FAF5EC] p-3">
-                    <p className="text-[11px] font-semibold text-[#9F3E1E]">
-                      10s post-call recap — we&apos;ll save it &amp; set your next reminder:
-                    </p>
-                    <div className="flex gap-2">
-                      <input
-                        value={recapText}
-                        onChange={(e) => setRecapText(e.target.value)}
-                        placeholder={`e.g., ${member.name.split(" ")[0]}'s scan is Friday...`}
-                        className="flex-1 rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] px-2.5 py-1.5 text-xs focus:border-[#C2522D] focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => toggleRecapMic(member.id)}
-                        disabled={recapSaving}
-                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white ${
-                          recapRecording ? "bg-[#9F3E1E]" : "bg-[#C2522D]"
-                        }`}
-                        title="Record 10s voice recap"
-                      >
-                        {recapRecording ? (
-                          <Square className="h-3.5 w-3.5 fill-current" />
-                        ) : (
-                          <Mic className="h-4 w-4" />
-                        )}
-                      </button>
-                    </div>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        disabled={recapSaving}
-                        onClick={() => submitRecap(member.id)}
-                        className="flex-1 rounded-xl bg-[#231A14] py-1.5 text-[11px] font-semibold text-[#FAF5EC]"
-                      >
-                        {recapSaving ? "Saving recap..." : "Save Recap & Schedule Follow-up"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setRecapMemberId(null)}
-                        className="rounded-xl px-2.5 py-1.5 text-[11px] text-[#6E5B4B]"
-                      >
-                        Skip
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </article>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Incoming Week's Voice Notes (strictly feeds Weekly Sunday Radio) */}
+      {/* Incoming Week's Voice Notes */}
       <section className="space-y-2.5 pt-1">
         <div className="flex items-center justify-between px-0.5">
           <h3 className="font-display text-lg font-semibold text-[#231A14]">
@@ -844,30 +820,6 @@ export function TodayTab({
             {notes.length} clips
           </span>
         </div>
-
-        {/* Real-data overdue suggestions from members' call history */}
-        {overdueMembers.length > 0 && (
-          <div className="space-y-1.5">
-            {overdueMembers.map((om) => (
-              <div
-                key={om.id}
-                className="flex items-center justify-between gap-2 rounded-2xl border border-dashed border-[#D99429]/55 bg-[#D99429]/[0.07] px-3 py-2 text-xs"
-              >
-                <span className="text-[#6B4212]">
-                  <strong>{om.name.split(" ")[0]}</strong> is overdue ({om.lastCalledDaysAgo}d / goal{" "}
-                  {om.targetEveryDays || 4}d)
-                </span>
-                <button
-                  type="button"
-                  onClick={() => quickScheduleOverdue(om)}
-                  className="shrink-0 rounded-full bg-[#D99429] px-2.5 py-1 text-[10px] font-bold text-white"
-                >
-                  + Remind
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
 
         <div className="space-y-2">
           {notes.slice(0, 5).map((note) => {

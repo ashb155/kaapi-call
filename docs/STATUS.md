@@ -33,7 +33,7 @@ All 14 were checked on 25 December. **Fixed** rows were closed by stage 1, apart
 | 8 | Without a key, a real recording gets sample text | **Fixed** for notes, tested. Recaps (gap 7) and Memories (gap 20) still do it. | `src/lib/process-note.ts` | R8 |
 | 9 | Group recordings are saved as 6 s, attached files as 18 s | **Fixed** | `src/components/GroupChatTab.tsx` | Section 8 |
 | 10 | Every note is translated into English, Hindi and Kannada | **Fixed.** English plus the languages the family uses. | `src/lib/process-note.ts:100` | Section 8 |
-| 11 | Deleting a note leaves its Radar card and AI voice. Only a "couldn't read it" card goes with its note. | Still open | `src/lib/db.ts:1153` | R11 |
+| 11 | Deleting a note leaves its Radar card and AI voice. Only a "couldn't read it" card goes with its note. | **Fixed.** Deleting any note removes its linked Radar card. | `src/lib/db.ts` | R11 |
 | 12 | No one-button page for elders | Confirmed | `src/app/page.tsx` is the only page | R9 |
 | 13 | No automated tests | **Fixed.** `npm test` runs 49, and none call Sarvam. | `package.json` | – |
 | 14 | `npm audit` reports 2 issues. No fix exists within Next.js 15. They need hostile CSS, which this app never processes, so leave them. | Confirmed | `package.json` | – |
@@ -42,19 +42,19 @@ All 14 were checked on 25 December. **Fixed** rows were closed by stage 1, apart
 
 | # | Gap | Where |
 |---|---|---|
-| 15 | **A called card returns the next day with the same old text**, and it stops the "it's been N days" card from ever appearing. Tested at 1 and 30 days. | `src/lib/db.ts:461`, `:467` |
-| 16 | **Radar order is the AI's label.** Days since the last call are used only for someone with no card at all. | `src/lib/db.ts:446`, `:470` |
-| 17 | **The first Call button is 1,419 px down the Radar tab** on a 375 × 812 phone, below five other blocks. Tested. | `src/components/TodayTab.tsx:353`–`:626` |
+| 15 | **Fixed.** Cards called on an earlier day are retired so stale text doesn't reappear or block auto-overdue nudges. Tested in `radar.test.ts`. | `src/lib/db.ts` |
+| 16 | **Fixed.** Radar sorts uncalled cards ahead of called cards, then by overdue ratio (`lastCalledDaysAgo / targetEveryDays`), then urgency. Tested in `radar.test.ts`. | `src/lib/db.ts` |
+| 17 | **Fixed.** Moved **Who needs a call?** right to the top of Radar beneath a compact Call Rhythm bar so the first Call button sits above the fold on phones. | `src/components/TodayTab.tsx` |
 | 18 | **Not a bug.** Sarvam accepts both `target_language_code` and `language_code` for speech. Tested live on 25 December. We move to `language_code` in Task 6 because it is the documented name. | `src/lib/sarvam.ts:208`, `:228` |
 | 19 | Partly fixed. Clips saved before `61bbd84` are no longer reused. But the cache still ignores the model and voice, so the next voice change has the same problem, and a clip from the v3 backup is kept for good as if it were v4. | `src/lib/storage.ts:92`, `src/lib/sarvam.ts:222` |
 | 20 | A blocked microphone on Memories saves an invented elder story when there is no key, and says it was saved | `src/components/MemoriesTab.tsx:235` |
 | 21 | The app has no "me". The sample caller, Diya, is told to call Diya. | `src/lib/seed.ts:50`, `src/components/GroupChatTab.tsx:485` |
 | 22 | On a server in UTC, follow-ups set for 6:30 PM land at midnight in India. No timezone is set. | `src/lib/db.ts:1183`, `Dockerfile` |
 | 23 | Sample items aren't labelled. With a key set, they sit under "Sarvam Live". The three "family photos" are AI-generated. | `src/components/KaapiCallApp.tsx:430`, `public/memories/` |
-| 24 | On an overdue card, tapping Called removes the card and the recap form with it. Tested. | `src/components/TodayTab.tsx:776` |
+| 24 | **Fixed.** Tapping Called on an auto-overdue card persists a row for today so the card and recap form stay visible. Tested in `radar.test.ts`. | `src/lib/db.ts` |
 | 25 | A failed recap shows no error and loses the recording. Memory stories are lost too. **Fixed** for notes and radio replies, which wait for **Send again** until the page is reloaded. | `src/components/TodayTab.tsx:287`, `src/components/MemoriesTab.tsx` |
 | 26 | Most success and error messages appear off-screen on a phone. Tested. | `src/components/KaapiCallApp.tsx:591` |
-| 27 | "Called" plus a recap counts as two calls, and undo doesn't undo the count. Undo tested. | `src/lib/db.ts:754`, `:774`, `:1150` |
+| 27 | **Fixed.** Called + recap reuse today's `call_logs` row instead of double-counting, and Undo deletes today's row so the count decrements cleanly. Tested in `radar.test.ts`. | `src/lib/db.ts` |
 | 28 | Still open. The "Ajji View" link opens an English show unless someone has made a Kannada one. Tested. | `src/components/KaapiCallApp.tsx:161`, `src/lib/seed.ts:240` |
 | 29 | Sunday radio never plays the family's real recordings | `src/app/api/episode/route.ts:207` |
 | 30 | Sample phone numbers look real, so a judge tapping Call may ring a stranger | `src/lib/seed.ts:15` |

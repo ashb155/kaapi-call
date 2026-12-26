@@ -499,15 +499,16 @@ export function getFullState(): {
   const notes: VoiceNote[] = noteRows.map(rowToNote);
 
   const todayPrefix = new Date().toISOString().slice(0, 10);
+  const memberById = new Map(members.map((m) => [m.id, m]));
   const nudgeRows = db
-    .prepare(
-      `SELECT * FROM call_nudges WHERE family_id = ?
-       ORDER BY CASE urgency WHEN 'today' THEN 0 WHEN 'soon' THEN 1 ELSE 2 END, created_at DESC`
-    )
+    .prepare("SELECT * FROM call_nudges WHERE family_id = ? ORDER BY created_at DESC")
     .all(DEFAULT_FAMILY_ID) as Array<Record<string, unknown>>;
-  const nudges: CallNudge[] = nudgeRows.map((r) => {
+  const nudges: CallNudge[] = [];
+  for (const r of nudgeRows) {
     const calledAt = r.called_at ? String(r.called_at) : null;
-    return {
+    // Retire cards called on an earlier day so stale text doesn't reappear or block overdue nudges
+    if (calledAt && !calledAt.startsWith(todayPrefix)) continue;
+    nudges.push({
       id: String(r.id),
       memberId: String(r.member_id),
       urgency: String(r.urgency) as UrgencyLevel,
@@ -518,8 +519,8 @@ export function getFullState(): {
       linkedNoteId: r.linked_note_id ? String(r.linked_note_id) : undefined,
       calledToday: Boolean(calledAt && calledAt.startsWith(todayPrefix)),
       sourceMode: String(r.source_mode) === "live" ? "live" : "demo",
-    };
-  });
+    });
+  }
 
   // Dynamic auto-nudge: surface any family member overdue past their target cadence
   const coveredMembers = new Set(nudges.map((n) => n.memberId));
@@ -552,6 +553,20 @@ export function getFullState(): {
       });
     }
   }
+
+  // Sort: uncalled first, then urgency, then most overdue relative to target cadence
+  const urgencyRank: Record<UrgencyLevel, number> = { today: 0, soon: 1, calm: 2 };
+  nudges.sort((a, b) => {
+    if (Boolean(a.calledToday) !== Boolean(b.calledToday)) {
+      return a.calledToday ? 1 : -1;
+    }
+    const ma = memberById.get(a.memberId);
+    const mb = memberById.get(b.memberId);
+    const ratioA = (ma?.lastCalledDaysAgo ?? 0) / Math.max(1, ma?.targetEveryDays ?? 4);
+    const ratioB = (mb?.lastCalledDaysAgo ?? 0) / Math.max(1, mb?.targetEveryDays ?? 4);
+    if (ratioB !== ratioA) return ratioB - ratioA;
+    return (urgencyRank[a.urgency] ?? 1) - (urgencyRank[b.urgency] ?? 1);
+  });
 
   const epRows = db
     .prepare("SELECT * FROM episodes WHERE family_id = ? ORDER BY created_at DESC LIMIT 12")
@@ -921,35 +936,92 @@ export function logFamilyCall(input: {
 }): void {
   const db = getDb();
   const now = new Date().toISOString();
+  const todayPrefix = now.slice(0, 10);
 
   if (input.called) {
-    db.prepare(
-      "INSERT INTO call_logs (id, family_id, member_id, nudge_id, called_at, note) VALUES (?, ?, ?, ?, ?, ?)"
-    ).run(
-      `call-${Date.now()}`,
-      DEFAULT_FAMILY_ID,
-      input.memberId,
-      input.nudgeId ?? null,
-      now,
-      input.note ?? null
-    );
+    // Avoid double-counting if already logged today for this member
+    const existingToday = db
+      .prepare(
+        "SELECT id FROM call_logs WHERE family_id = ? AND member_id = ? AND called_at LIKE ? ORDER BY called_at DESC LIMIT 1"
+      )
+      .get(DEFAULT_FAMILY_ID, input.memberId, `${todayPrefix}%`) as { id: string } | undefined;
+
+    if (!existingToday) {
+      db.prepare(
+        "INSERT INTO call_logs (id, family_id, member_id, nudge_id, called_at, note) VALUES (?, ?, ?, ?, ?, ?)"
+      ).run(
+        `call-${Date.now()}`,
+        DEFAULT_FAMILY_ID,
+        input.memberId,
+        input.nudgeId ?? null,
+        now,
+        input.note ?? null
+      );
+    } else if (input.note) {
+      db.prepare("UPDATE call_logs SET note = ? WHERE id = ?").run(input.note, existingToday.id);
+    }
+
     db.prepare("UPDATE members SET last_called_at = ? WHERE family_id = ? AND id = ?").run(
       now,
       DEFAULT_FAMILY_ID,
       input.memberId
     );
-    if (input.nudgeId) {
+
+    if (input.nudgeId?.startsWith("auto-nudge-")) {
+      // Persist an auto-nudge row for today so the card stays visible showing "Called" + recap box
+      const member = getMemberById(input.memberId);
+      const firstName = member?.name.split(" ")[0] || "Family";
+      db.prepare("DELETE FROM call_nudges WHERE family_id = ? AND member_id = ?").run(
+        DEFAULT_FAMILY_ID,
+        input.memberId
+      );
+      db.prepare(`
+        INSERT INTO call_nudges (id, family_id, member_id, urgency, headline, reason, best_window, starters_json, linked_note_id, called_at, created_at, source_mode)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 'live')
+      `).run(
+        input.nudgeId,
+        DEFAULT_FAMILY_ID,
+        input.memberId,
+        "calm",
+        `Called ${firstName} today`,
+        "Add a quick recap so next time's opener writes itself.",
+        "Logged today",
+        JSON.stringify({ "en-IN": [], "hi-IN": [], "kn-IN": [] }),
+        now,
+        now
+      );
+    } else if (input.nudgeId) {
       db.prepare("UPDATE call_nudges SET called_at = ? WHERE family_id = ? AND id = ?").run(
         now,
         DEFAULT_FAMILY_ID,
         input.nudgeId
       );
     }
-  } else if (input.nudgeId) {
-    db.prepare("UPDATE call_nudges SET called_at = NULL WHERE family_id = ? AND id = ?").run(
-      DEFAULT_FAMILY_ID,
-      input.nudgeId
-    );
+  } else {
+    // Undo today's call log so the count decrements cleanly
+    db.prepare(
+      "DELETE FROM call_logs WHERE family_id = ? AND member_id = ? AND called_at LIKE ?"
+    ).run(DEFAULT_FAMILY_ID, input.memberId, `${todayPrefix}%`);
+
+    if (input.nudgeId) {
+      db.prepare("UPDATE call_nudges SET called_at = NULL WHERE family_id = ? AND id = ?").run(
+        DEFAULT_FAMILY_ID,
+        input.nudgeId
+      );
+    }
+    // Restore last_called_at to the latest remaining call log (if any)
+    const prevLog = db
+      .prepare(
+        "SELECT called_at FROM call_logs WHERE family_id = ? AND member_id = ? ORDER BY called_at DESC LIMIT 1"
+      )
+      .get(DEFAULT_FAMILY_ID, input.memberId) as { called_at: string } | undefined;
+    if (prevLog) {
+      db.prepare("UPDATE members SET last_called_at = ? WHERE family_id = ? AND id = ?").run(
+        prevLog.called_at,
+        DEFAULT_FAMILY_ID,
+        input.memberId
+      );
+    }
   }
   emitLiveUpdate("calls");
 }
@@ -1157,21 +1229,16 @@ export function deleteVoiceNote(noteId: string): { deleted: boolean; audioUrl?: 
     .get(DEFAULT_FAMILY_ID, noteId) as { audio_url?: string | null } | undefined;
   if (!row) return { deleted: false };
 
-  // "Tap to listen" is untrue once the recording is gone, so that card goes with it,
-  // even while the note is being tried again
-  db.prepare(
-    `DELETE FROM call_nudges WHERE family_id = ? AND linked_note_id IN
-       (SELECT id FROM voice_notes WHERE id = ? AND status <> 'ready')`
-  ).run(DEFAULT_FAMILY_ID, noteId);
+  // Remove any Radar card linked to this deleted voice note so stale cards never linger
+  db.prepare("DELETE FROM call_nudges WHERE family_id = ? AND linked_note_id = ?").run(
+    DEFAULT_FAMILY_ID,
+    noteId
+  );
   db.prepare("DELETE FROM voice_notes WHERE family_id = ? AND id = ?").run(
     DEFAULT_FAMILY_ID,
     noteId
   );
-  // Detach linked nudge if it pointed directly to this deleted note
-  db.prepare("UPDATE call_nudges SET linked_note_id = NULL WHERE family_id = ? AND linked_note_id = ?").run(
-    DEFAULT_FAMILY_ID,
-    noteId
-  );
+  emitLiveUpdate("notes");
   return { deleted: true, audioUrl: row.audio_url ?? null };
 }
 
@@ -1325,37 +1392,67 @@ export function attachRecapFollowup(input: {
 }): void {
   const db = getDb();
   const now = new Date();
+  const nowIso = now.toISOString();
+  const todayPrefix = nowIso.slice(0, 10);
 
-  // Log call note
-  db.prepare(
-    "INSERT INTO call_logs (id, family_id, member_id, nudge_id, called_at, note) VALUES (?, ?, ?, ?, ?, ?)"
-  ).run(`call-${Date.now()}`, DEFAULT_FAMILY_ID, input.memberId, null, now.toISOString(), input.recapText);
+  // Reuse today's call_logs entry if the user already tapped "Called", so recap doesn't double-count
+  const existingToday = db
+    .prepare(
+      "SELECT id FROM call_logs WHERE family_id = ? AND member_id = ? AND called_at LIKE ? ORDER BY called_at DESC LIMIT 1"
+    )
+    .get(DEFAULT_FAMILY_ID, input.memberId, `${todayPrefix}%`) as { id: string } | undefined;
+
+  if (existingToday) {
+    db.prepare("UPDATE call_logs SET note = ? WHERE id = ?").run(input.recapText, existingToday.id);
+  } else {
+    db.prepare(
+      "INSERT INTO call_logs (id, family_id, member_id, nudge_id, called_at, note) VALUES (?, ?, ?, ?, ?, ?)"
+    ).run(`call-${Date.now()}`, DEFAULT_FAMILY_ID, input.memberId, null, nowIso, input.recapText);
+  }
 
   db.prepare("UPDATE members SET last_called_at = ? WHERE family_id = ? AND id = ?").run(
-    now.toISOString(),
+    nowIso,
     DEFAULT_FAMILY_ID,
     input.memberId
   );
 
-  // Update the member's Call Radar nudge starters so next call feels deeply personal
+  // Update existing Radar card or create one if this recap came from an auto-overdue card
   const starters = {
     "en-IN": [input.nextStarterEn],
     "hi-IN": [input.nextStarterHi],
     "kn-IN": [input.nextStarterKn],
   };
 
-  db.prepare(
-    `UPDATE call_nudges
-     SET headline = ?, reason = ?, starters_json = ?, called_at = ?
-     WHERE family_id = ? AND member_id = ?`
-  ).run(
-    input.nextHeadline,
-    `From your last call recap: ${input.recapText.slice(0, 120)}`,
-    JSON.stringify(starters),
-    now.toISOString(),
-    DEFAULT_FAMILY_ID,
-    input.memberId
-  );
+  const upd = db
+    .prepare(
+      `UPDATE call_nudges
+       SET headline = ?, reason = ?, starters_json = ?, called_at = ?
+       WHERE family_id = ? AND member_id = ?`
+    )
+    .run(
+      input.nextHeadline,
+      `From your last call recap: ${input.recapText.slice(0, 120)}`,
+      JSON.stringify(starters),
+      nowIso,
+      DEFAULT_FAMILY_ID,
+      input.memberId
+    );
+
+  if (Number(upd.changes) === 0) {
+    db.prepare(`
+      INSERT INTO call_nudges (id, family_id, member_id, urgency, headline, reason, best_window, starters_json, linked_note_id, called_at, created_at, source_mode)
+      VALUES (?, ?, ?, 'calm', ?, ?, 'Logged today', ?, NULL, ?, ?, 'live')
+    `).run(
+      `recap-nudge-${input.memberId}-${Date.now()}`,
+      DEFAULT_FAMILY_ID,
+      input.memberId,
+      input.nextHeadline,
+      `From your last call recap: ${input.recapText.slice(0, 120)}`,
+      JSON.stringify(starters),
+      nowIso,
+      nowIso
+    );
+  }
 
   // Schedule the follow-up daily/weekly reminder automatically
   const due = new Date(now);
@@ -1369,4 +1466,5 @@ export function attachRecapFollowup(input: {
     recurrence: "once",
     source: "recap",
   });
+  emitLiveUpdate("calls");
 }
