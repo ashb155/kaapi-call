@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { deleteMember, getFullState, updateMember } from "@/lib/db";
+import { checkContact } from "@/lib/contact";
+import { deleteMember, getFullState, getMemberById, updateMember } from "@/lib/db";
 import { privateRoute } from "@/lib/session";
 import type { SupportedLang } from "@/lib/types";
 
@@ -9,7 +10,6 @@ export const PATCH = privateRoute({ body: "json" }, async ({ session, params: { 
       name?: string;
       relation?: string;
       city?: string;
-      phone?: string;
       preferredLang?: SupportedLang;
       targetEveryDays?: number;
       voiceGender?: "female" | "male";
@@ -29,7 +29,12 @@ export const PATCH = privateRoute({ body: "json" }, async ({ session, params: { 
       }
     }
 
-    const updated = updateMember(session.familyId, id, body);
+    const existing = getMemberById(session.familyId, id);
+    const contact = checkContact(sent, existing ?? undefined);
+    if (existing && typeof contact === "string") {
+      return NextResponse.json({ error: contact }, { status: 400 });
+    }
+    const updated = typeof contact === "string" ? null : updateMember(session.familyId, id, { ...body, ...contact });
     if (!updated) {
       return NextResponse.json({ error: "Family member not found" }, { status: 404 });
     }
@@ -37,12 +42,12 @@ export const PATCH = privateRoute({ body: "json" }, async ({ session, params: { 
     return NextResponse.json({
       member: updated,
       members: state.members,
-      nudges: state.nudges,
+      radar: state.radar,
       stats: state.stats,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Could not update member";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("Could not update member:", err instanceof Error ? err.name : err);
+    return NextResponse.json({ error: "The changes weren't saved. Please try again." }, { status: 500 });
   }
 });
 
@@ -61,11 +66,11 @@ export const DELETE = privateRoute({}, async ({ session, params: { id } }) => {
     return NextResponse.json({
       deleted: true,
       members: state.members,
-      nudges: state.nudges,
+      radar: state.radar,
       stats: state.stats,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Could not delete member";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("Could not delete member:", err instanceof Error ? err.name : err);
+    return NextResponse.json({ error: "They weren't removed. Please try again." }, { status: 500 });
   }
 });

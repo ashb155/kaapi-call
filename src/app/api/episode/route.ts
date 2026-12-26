@@ -9,13 +9,14 @@ import {
 import { LANGUAGES } from "@/lib/languages";
 import {
   chatCompletionJson,
+  firstVoice,
   hasSarvamKey,
-  synthesizeSpeech,
+  synthesizeSpeechDetailed,
   translateText,
 } from "@/lib/sarvam";
 import { hashTtsKey, saveCachedTtsWav } from "@/lib/storage";
 import { privateRoute } from "@/lib/session";
-import type { EpisodeSegment, SupportedLang, WeeklyEpisode } from "@/lib/types";
+import type { EpisodeSegment, SupportedLang, VoiceNote, WeeklyEpisode } from "@/lib/types";
 
 interface EpisodeScriptJson {
   title: string;
@@ -39,9 +40,14 @@ export const POST = privateRoute({ feature: ["radio", "change"], body: "json" },
     const language: SupportedLang = body.language || "en-IN";
     const meta = LANGUAGES[language];
     const membersMap = new Map(dbState.members.map((m) => [m.id, m]));
+    // A note's words in the show's language, or "" when there is no real translation
+    const wordsOf = (n: VoiceNote) =>
+      n.language === language
+        ? n.originalTranscript
+        : n.translations[language] || (language === "en-IN" ? n.englishSummary : "");
     // Only as many as get read out, so the counts below are true
     const notes = dbState.notes
-      .filter((n) => n.status === "ready" && (n.englishSummary || n.originalTranscript))
+      .filter((n) => n.status === "ready" && (hasSarvamKey() ? n.englishSummary || n.originalTranscript : wordsOf(n)))
       .slice(0, hasSarvamKey() ? 5 : 3);
     if (notes.length === 0) {
       return NextResponse.json(
@@ -49,7 +55,10 @@ export const POST = privateRoute({ feature: ["radio", "change"], body: "json" },
         { status: 400 }
       );
     }
-    const nudges = dbState.nudges;
+    const picks = dbState.radar
+      .filter((card) => card.group !== "good" && !card.listening)
+      .slice(0, 2)
+      .map((card) => ({ name: membersMap.get(card.memberId)?.name || "Family", quote: card.quote }));
     const memories = dbState.memories;
 
     if (!hasSarvamKey()) {
@@ -86,7 +95,7 @@ export const POST = privateRoute({ feature: ["radio", "change"], body: "json" },
         },
         ...notes.map((n) => {
           const m = membersMap.get(n.memberId);
-          const localized = n.translations[language] || n.englishSummary || n.originalTranscript;
+          const localized = wordsOf(n);
           return {
             id: crypto.randomUUID(),
             speakerLabel: `${m?.name || "Family"} · ${m?.city || ""}`,
@@ -102,28 +111,23 @@ export const POST = privateRoute({ feature: ["radio", "change"], body: "json" },
             durationHintSec: 12,
           };
         }),
-        {
-          id: crypto.randomUUID(),
-          speakerLabel: "Call Radar Highlight",
-          role: "call_radar",
-          text:
-            language === "hi-IN"
-              ? `आज जिन दो लोगों को कॉल करने से दिन बन जाएगा: ${nudges
-                  .slice(0, 2)
-                  .map((n) => membersMap.get(n.memberId)?.name || "family")
-                  .join(" और ")}। बस 5 मिनट बात कर लीजिए!`
-              : language === "kn-IN"
-                ? `ಇವತ್ತು ಪ್ರೀತಿಯಿಂದ ಕಾಲ್ ಮಾಡಬೇಕಾದವರು: ${nudges
-                    .slice(0, 2)
-                    .map((n) => membersMap.get(n.memberId)?.name || "family")
-                    .join(" ಮತ್ತು ")}. ಕೇವಲ 5 ನಿಮಿಷ ಮಾತಾಡಿ!`
-                : `Today's Call Radar picks: ${nudges
-                    .slice(0, 2)
-                    .map((n) => membersMap.get(n.memberId)?.name || "family")
-                    .join(" and ")}. Even five warm minutes makes the whole week brighter.`,
-          englishCaption: "Live Call Radar nudge woven into the Sunday episode.",
-          durationHintSec: 10,
-        },
+        ...(picks.length > 0
+          ? [
+              {
+                id: crypto.randomUUID(),
+                speakerLabel: "Call Radar Highlight",
+                role: "call_radar" as const,
+                text:
+                  language === "hi-IN"
+                    ? `आज जिन्हें कॉल करने से दिन बन जाएगा: ${picks.map((p) => p.name).join(" और ")}। बस 5 मिनट बात कर लीजिए!`
+                    : language === "kn-IN"
+                      ? `ಇವತ್ತು ಪ್ರೀತಿಯಿಂದ ಕಾಲ್ ಮಾಡಬೇಕಾದವರು: ${picks.map((p) => p.name).join(" ಮತ್ತು ")}. ಕೇವಲ 5 ನಿಮಿಷ ಮಾತಾಡಿ!`
+                      : `Today's Call Radar picks: ${picks.map((p) => p.name).join(" and ")}. Even five warm minutes makes the whole week brighter.`,
+                englishCaption: "Who to call today, from Call Radar.",
+                durationHintSec: 10,
+              },
+            ]
+          : []),
       ];
 
       const episode: WeeklyEpisode = {
@@ -156,10 +160,7 @@ export const POST = privateRoute({ feature: ["radio", "change"], body: "json" },
       })
       .join("\n");
 
-    const nudgeLines = nudges
-      .slice(0, 2)
-      .map((ng) => `- ${membersMap.get(ng.memberId)?.name || "Family"}: ${ng.headline}`)
-      .join("\n");
+    const pickLines = picks.map((p) => `- ${p.name}${p.quote ? `, who said: "${p.quote}"` : ""}`).join("\n");
 
     const topMemory = memories[0];
     const memoryLine = topMemory
@@ -182,32 +183,32 @@ Use natural spoken phrasing, zero emojis, zero markdown. Return STRICT JSON ONLY
   ]
 }`;
 
-    const userPrompt = `Weekly family notes:\n${digestLines}\n\nToday's Call Radar:\n${nudgeLines}\n\nMemory Wall highlight:\n${memoryLine}`;
+    const userPrompt = `Weekly family notes:\n${digestLines}\n\nToday's Call Radar:\n${pickLines}\n\nMemory Wall highlight:\n${memoryLine}`;
     const script = await chatCompletionJson<EpisodeScriptJson>(systemPrompt, userPrompt, 0.65);
 
+    const voice = firstVoice(language, "female");
     const segmentsWithAudio: EpisodeSegment[] = await Promise.all(
       (script.segments || []).slice(0, 5).map(async (seg) => {
         let finalText = seg.text;
         if (language !== "en-IN" && /^[A-Za-z0-9\s.,!?'"’\-:;()]+$/.test(finalText)) {
-          try {
-            finalText = await translateText(finalText, "en-IN", language);
-          } catch {
-            // keep original
-          }
+          // If this fails there is no show, rather than one part in the wrong language
+          finalText = await translateText(finalText, "en-IN", language);
         }
 
         let audioUrl: string | undefined;
         if (body.synthesizeAudio !== false) {
-          const hash = hashTtsKey(session.familyId, finalText, language, 0.96);
+          const hash = hashTtsKey(session.familyId, finalText, language, 0.96, voice);
           const existing = getCachedTtsUrl(session.familyId, hash);
           if (existing) {
             audioUrl = existing;
           } else {
             try {
-              const base64Wav = await synthesizeSpeech(finalText, language, 0.96);
-              const saved = saveCachedTtsWav(hash, base64Wav);
-              setCachedTtsUrl(session.familyId, hash, language, finalText, saved.url);
-              audioUrl = saved.url;
+              const spoken = await synthesizeSpeechDetailed(finalText, language, 0.96);
+              // The backup voice is never saved. That part is read out when the show is played.
+              if (spoken.model === voice.model && spoken.speaker === voice.speaker) {
+                audioUrl = saveCachedTtsWav(hash, spoken.audio).url;
+                setCachedTtsUrl(session.familyId, hash, language, finalText, audioUrl);
+              }
             } catch {
               audioUrl = undefined;
             }
@@ -248,7 +249,7 @@ Use natural spoken phrasing, zero emojis, zero markdown. Return STRICT JSON ONLY
       stats: updated.stats,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to generate weekly episode";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("Failed to generate weekly episode:", err instanceof Error ? err.name : err);
+    return NextResponse.json({ error: "We couldn't make the show. Please try again." }, { status: 500 });
   }
 });

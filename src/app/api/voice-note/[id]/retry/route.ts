@@ -16,11 +16,11 @@ export const POST = privateRoute({}, async ({ session, params: { id } }) => {
     return NextResponse.json({
       note,
       notes: state.notes,
-      nudges: state.nudges,
+      radar: state.radar,
       stats: state.stats,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Could not try again";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("Could not try again:", err instanceof Error ? err.name : err);
+    return NextResponse.json({ error: "That didn't work. Please try again." }, { status: 500 });
   }
 });

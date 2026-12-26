@@ -131,6 +131,8 @@ test("a database from before private links keeps every row, and its family becom
   old.exec(OLD_SCHEMA);
   const F = "fam-kaapi-default";
   const at = "2026-12-20T10:00:00.000Z";
+  // What the old recap route saved when it heard nothing
+  const madeUp = "Caught up warmly with Ajji Shanta — schedule a friendly follow-up check-in.";
   old.exec(`
     INSERT INTO families VALUES ('${F}', 'KAAPI-2026', 'Old Name', '${at}');
     INSERT INTO members VALUES ('ajji', '${F}', 'Ajji', 'Grandmother', 'Mysuru', '+91 1', 'kn-IN', 'AJ', '#000', 'bio', '${at}', 5, 'female');
@@ -138,6 +140,12 @@ test("a database from before private links keeps every row, and its family becom
     INSERT INTO voice_notes VALUES ('note-1', '${F}', 'ajji', '${at}', 9, 'kn-IN', 'words', 'sum', '{}', 'warm', 'soon', 'mic', '/api/media/notes/a.webm', 'live', 'ready', NULL, NULL);
     INSERT INTO call_nudges VALUES ('nudge-1', '${F}', 'ajji', 'soon', 'h', 'r', '', '{}', 'note-1', NULL, '${at}', 'live');
     INSERT INTO call_logs VALUES ('call-1', '${F}', 'ajji', NULL, '${at}', 'recap');
+    INSERT INTO call_logs VALUES ('call-made-up', '${F}', 'ajji', NULL, '2026-12-02T10:00:00.000Z', '${madeUp}');
+    INSERT INTO call_logs VALUES ('call-real', '${F}', 'ajji', NULL, '2026-12-01T10:00:00.000Z', '${madeUp} And her knee is better.');
+    INSERT INTO call_reminders VALUES ('rem-made-up', '${F}', 'ajji', '${`Follow up with Ajji Shanta: ${madeUp.slice(0, 60)}`.trim()}', '${at}', 'once', 'pending', 'recap', '2026-12-05T10:00:00.000Z');
+    INSERT INTO call_reminders VALUES ('rem-made-up-by-ai', '${F}', 'ajji', 'Friendly check-in', '${at}', 'once', 'pending', 'recap', '2026-12-02T10:00:00.004Z');
+    INSERT INTO call_reminders VALUES ('rem-real', '${F}', 'ajji', 'Follow up with Ajji: Knee is better', '${at}', 'once', 'pending', 'recap', '2026-12-01T10:00:00.004Z');
+    INSERT INTO call_reminders VALUES ('rem-mine', '${F}', 'ajji', '${madeUp}', '${at}', 'once', 'pending', 'manual', '2026-12-01T10:00:00.004Z');
     INSERT INTO episodes VALUES ('ep-1', '${F}', '2026-W51', 'e', 'Show', 's', 'd', 'en-IN', 'Ananya', '[]', 'live', '${at}');
     INSERT INTO memories (id, family_id, title, year_label, place_label, member_id, image_url, interview_prompt_json, created_at, source_mode)
       VALUES ('mem-9', '${F}', 'Photo', '1990', 'Home', 'ajji', '/api/media/memories/p.jpg', '{}', '${at}', 'live');
@@ -168,6 +176,25 @@ test("a database from before private links keeps every row, and its family becom
     });
   });
   now.close();
+
+  // The old call counts as one where they spoke, and the old card decides nothing. A note from before
+  // readings asks for a call until somebody speaks to them later than it.
+  const [log] = state.callLogs;
+  assert.deepEqual([log.id, log.outcome, log.callerId, log.note, log.recaps], ["call-1", "spoke", "", "recap", []]);
+  // Words nobody said are never shown. The calls, and anything a person wrote, are.
+  assert.deepEqual(state.callLogs.map((c) => [c.id, c.note]), [
+    ["call-1", "recap"],
+    ["call-made-up", undefined],
+    ["call-real", `${madeUp} And her knee is better.`],
+  ]);
+  assert.deepEqual(state.reminders.map((r) => [r.id, r.callerId]).sort(), [["rem-1", ""], ["rem-mine", ""], ["rem-real", ""]]);
+  assert.equal(state.stats.callsThisWeek, Date.now() - Date.parse(at) < 7 * 86400000 ? 1 : 0);
+  const card = () => db.getFullState(F, "mem-1").radar.find((c) => c.memberId === "ajji")!;
+  assert.deepEqual([card().group, card().noteId, card().unread], ["wants_call", "note-1", false]);
+  const callId = db.logCall(F, "mem-1", "ajji", "spoke");
+  assert.equal(card().group, "good");
+  assert.equal(db.undoCall(F, "mem-1", callId), "undone");
+  assert.equal(card().group, "wants_call");
 
   // Its own files stay its own, and a visitor gets in as someone who is really there
   for (const url of ["/api/media/notes/a.webm", "/api/media/memories/p.jpg", "/api/media/tts/abc.wav"]) {

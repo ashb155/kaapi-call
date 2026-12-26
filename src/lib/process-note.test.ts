@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { before, beforeEach, mock, test } from "node:test";
-import type { CallNudge, SupportedLang, VoiceNote } from "./types";
+import type { SupportedLang, VoiceNote } from "./types";
 
 const FAMILY = "fam-kaapi-default"; // the sample family
 
@@ -15,15 +15,12 @@ const HEARD = "ನಿನ್ನೆ ಸ್ವಲ್ಪ ಎದೆ ನೋವಿತ�
 const ANALYSIS = {
   englishSummary: "Her chest hurt a little yesterday.",
   mood: "worried",
-  urgency: "today",
-  nudgeHeadline: "Ask Ajji about her chest",
-  nudgeReason: "She said it hurt yesterday.",
-  bestWindow: "Today, 7 PM",
-  startersEn: ["How is your chest today?", "Did you rest?"],
 };
+const PAST_WORRY = { worry: { noul: 0.9 }, over: { noul: 0.9 }, call: { noul: 0.1 } };
 type Fake = (body: Record<string, string>) => Response | Promise<Response>;
 let stt: Fake;
 let chat: Fake;
+let prism: Fake;
 let translate: Fake;
 let calls: string[];
 const chatSays = (value: unknown) =>
@@ -46,15 +43,18 @@ before(async () => {
 beforeEach(() => {
   process.env.SARVAM_API_KEY = "fake-key-for-tests";
   mock.method(console, "error", () => {}); // failures are expected here
+  mock.method(console, "warn", () => {});
   calls = [];
   stt = () => Response.json({ transcript: HEARD, language_code: "kn-IN" });
   chat = () => chatSays(ANALYSIS);
+  prism = () => Response.json({ answers: PAST_WORRY });
   translate = (b) => Response.json({ translated_text: `[${b.target_language_code}] ${b.input}` });
   globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
     const u = String(url);
     calls.push(u);
     if (u.endsWith("/speech-to-text")) return stt({});
     const body = JSON.parse(String(init?.body));
+    if (u.endsWith("/systemone")) return prism(body);
     if (u.endsWith("/chat/completions")) return chat(body);
     if (u.endsWith("/translate")) return translate(body);
     throw new Error(`Unexpected request to ${u}`);
@@ -88,11 +88,13 @@ async function saveRecording(): Promise<VoiceNote> {
   return note;
 }
 
-const cardsFor = (memberId: string) =>
-  db.getFullState(FAMILY).nudges.filter((n) => n.memberId === memberId);
-// "We spoke": only then may another card take its place
-const clearCards = (memberId: string) =>
-  cardsFor(memberId).forEach((c) => db.logFamilyCall(FAMILY, { memberId, nudgeId: c.id, called: true }));
+// Diya looks at Radar; there is one card for everyone else
+const cardFor = (memberId: string) => db.getFullState(FAMILY, "diya").radar.find((c) => c.memberId === memberId)!;
+/** "We spoke", so nothing said before it counts any more. */
+async function clearCards(memberId: string) {
+  await new Promise((resolve) => setTimeout(resolve, 5)); // a call clears only what is older
+  db.logCall(FAMILY, "diya", memberId, "spoke");
+}
 function setStarted(noteId: string, minutesAgo: number) {
   const other = new DatabaseSync(path.join(dataDir, "kaapi-and-call.db"));
   other
@@ -104,6 +106,7 @@ const audioFile = (note: VoiceNote) =>
   path.join(dataDir, "media", "notes", path.basename(note.audioUrl!));
 
 test("note is on disk and in the database before Sarvam is called", async () => {
+  await clearCards("ajji");
   // The same function the route calls, so this fails if the route ever processes first.
   let seen: unknown;
   let bytes = "";
@@ -133,6 +136,8 @@ test("note is on disk and in the database before Sarvam is called", async () => 
   assert.equal(done.status, "ready");
   assert.equal(done.originalTranscript, HEARD);
   assert.equal(done.englishSummary, ANALYSIS.englishSummary);
+  const card = cardFor("ajji");
+  assert.deepEqual([card.noteId, card.group, card.callNow, card.quote], [note.id, "worry", false, HEARD]);
   // An iPhone recording is mp4 whatever the form calls it.
   assert.match(note.audioUrl!, /\.m4a$/);
 });
@@ -149,21 +154,16 @@ test("no key: status failed, reason no_key, audio kept, transcript empty", async
   assert.deepEqual(calls, []);
 });
 
-test('speech to text returns 503: status failed, reason service, card says "We couldn\'t read it. Tap to listen."', async () => {
-  clearCards("ajji");
+test("speech to text returns 503: status failed, reason service, and a card that says it wasn't read", async () => {
+  await clearCards("ajji");
   stt = () => new Response("down", { status: 503 });
   const note = await saveRecording();
   await processNote(FAMILY, note.id);
   const failed = db.getVoiceNote(FAMILY, note.id)!;
   assert.equal(failed.status, "failed");
   assert.equal(failed.failReason, "service");
-  const [card, ...rest] = cardsFor("ajji");
-  assert.equal(rest.length, 0);
-  assert.equal(card.linkedNoteId, note.id);
-  assert.equal(card.headline, "New note from Ajji");
-  assert.equal(card.reason, "We couldn't read it. Tap to listen.");
-  assert.equal(card.urgency, "today");
-  assert.deepEqual(Object.values(card.starters).flat(), []);
+  const card = cardFor("ajji");
+  assert.deepEqual([card.group, card.unread, card.noteId, card.quote], ["wants_call", true, note.id, null]);
 });
 
 test("empty transcript: status failed, reason no_speech", async () => {
@@ -175,7 +175,8 @@ test("empty transcript: status failed, reason no_speech", async () => {
   assert.equal(failed.failReason, "no_speech");
 });
 
-test('AI fails after speech works: status ready, transcript is exactly what Sarvam returned, summary "", no opening lines', async () => {
+test('the summary fails after speech works: status ready, exactly what Sarvam heard, summary ""', async () => {
+  await clearCards("ajji");
   chat = () => new Response("down", { status: 500 });
   const note = await saveRecording();
   await processNote(FAMILY, note.id);
@@ -184,12 +185,49 @@ test('AI fails after speech works: status ready, transcript is exactly what Sarv
   assert.equal(done.originalTranscript, HEARD);
   assert.equal(done.englishSummary, "");
   assert.equal(done.mood, "");
-  const [card] = cardsFor("ajji");
-  assert.equal(card.headline, "New note from Ajji");
-  assert.equal(card.reason, "");
-  assert.equal(card.bestWindow, "");
-  assert.equal(card.urgency, "today");
-  assert.deepEqual(Object.values(card.starters).flat(), []);
+  assert.equal(cardFor("ajji").quote, HEARD); // Radar doesn't need the summary
+});
+
+test("Prism fails: the note is ready, asks for a call and has no quote", async () => {
+  await clearCards("ajji");
+  prism = () => new Response("down", { status: 500 });
+  const note = await saveRecording();
+  await processNote(FAMILY, note.id);
+  assert.equal(db.getVoiceNote(FAMILY, note.id)!.status, "ready");
+  const card = cardFor("ajji");
+  assert.deepEqual([card.group, card.unread, card.noteId, card.quote], ["wants_call", false, note.id, null]);
+});
+
+test("the slowest possible note still ends inside the 5 minutes", async () => {
+  // Each request takes as long as its own time limit allows, then the backup model is asked
+  mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  try {
+    const seconds = (n: number) => new Promise<void>((resolve) => setTimeout(resolve, n * 1000));
+    const slow = (n: number, first: () => boolean, answer: Fake): Fake => async (b) => {
+      await seconds(n);
+      if (first()) throw new DOMException("timed out", "TimeoutError");
+      return answer(b);
+    };
+    const note = await saveRecording();
+    const started = Date.now();
+    stt = slow(180, () => false, () => Response.json({ transcript: "It rained. My chest hurts.", language_code: "kn-IN" }));
+    prism = slow(25, () => false, () => Response.json({ answers: PAST_WORRY }));
+    chat = (b) => slow(25, () => b.model === "sarvam-105b", () => chatSays({ sentence: 2 }))(b);
+    translate = (b) => slow(15, () => b.model === "mayura:v1", () => Response.json({ translated_text: `[${b.target_language_code}] ${b.input}` }))(b);
+    let done = false;
+    const run = processNote(FAMILY, note.id).then(() => (done = true));
+    while (!done) {
+      mock.timers.tick(1000);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.ok(Date.now() - started < 300_000, "still reading after 5 minutes");
+    }
+    await run;
+    assert.ok(Date.now() - started >= 285_000);
+    const read = db.getVoiceNote(FAMILY, note.id)!;
+    assert.equal(read.quoteTranslations!["en-IN"], "[en-IN] My chest hurts.");
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 test("Hindi translation fails: translations has no hi-IN key", async () => {
@@ -203,7 +241,6 @@ test("Hindi translation fails: translations has no hi-IN key", async () => {
   assert.equal(done.status, "ready");
   assert.ok(!("hi-IN" in done.translations));
   assert.equal(done.translations["en-IN"], `[en-IN] ${HEARD}`);
-  assert.deepEqual(cardsFor("ajji")[0].starters["hi-IN"], []);
 });
 
 test("Sarvam answers without a translation: the original is not passed off as one", async () => {
@@ -224,8 +261,7 @@ test("only English and the family's languages are translated into", async () => 
     return Response.json({ translated_text: `[${b.target_language_code}] ${b.input}` });
   };
   await processNote(FAMILY, (await saveRecording()).id);
-  wanted.delete("kn-IN"); // already in Kannada; opening lines still need it
-  asked.delete("kn-IN");
+  wanted.delete("kn-IN"); // already in Kannada
   assert.deepEqual([...asked].sort(), [...wanted].sort());
 });
 
@@ -238,7 +274,8 @@ test("a language outside our 11 keeps its code", async () => {
   assert.equal(done.language, "ur-IN");
 });
 
-test("retry after a failure: status ready and one card, not two", async () => {
+test("retry after a failure: status ready, and the card has her words", async () => {
+  await clearCards("ajji");
   stt = () => new Response("down", { status: 503 });
   const note = await saveRecording();
   await processNote(FAMILY, note.id);
@@ -251,35 +288,12 @@ test("retry after a failure: status ready and one card, not two", async () => {
   const done = db.getVoiceNote(FAMILY, note.id)!;
   assert.equal(done.status, "ready");
   assert.equal(done.failReason, undefined);
-  const cards = cardsFor("ajji");
-  assert.equal(cards.length, 1);
-  assert.equal(cards[0].headline, ANALYSIS.nudgeHeadline);
-});
-
-test("AI leaves out the headline: the note and card are still saved together", async () => {
-  const { nudgeHeadline: _left, ...rest } = ANALYSIS;
-  chat = () => chatSays(rest);
-  const note = await saveRecording();
-  await processNote(FAMILY, note.id);
-  assert.equal(db.getVoiceNote(FAMILY, note.id)!.status, "ready");
-  const [card] = cardsFor("ajji");
-  assert.equal(card.linkedNoteId, note.id);
-  assert.equal(card.headline, "New note from Ajji");
-  assert.equal(card.reason, ANALYSIS.nudgeReason);
-});
-
-test("a card that can't be saved leaves the note untouched and the database usable", async () => {
-  const note = await saveRecording();
-  const before = cardsFor("ajji");
-  const broken = { id: "broken", memberId: "ajji", starters: {} } as unknown as CallNudge;
-  assert.throws(() => db.finishVoiceNote(FAMILY, { ...note, status: "ready", originalTranscript: "x" }, broken));
-  assert.equal(db.getVoiceNote(FAMILY, note.id)!.status, "processing");
-  assert.deepEqual(cardsFor("ajji"), before);
-  await processNote(FAMILY, note.id);
-  assert.equal(db.getVoiceNote(FAMILY, note.id)!.status, "ready");
+  const card = cardFor("ajji");
+  assert.deepEqual([card.noteId, card.unread, card.quote], [note.id, false, HEARD]);
 });
 
 test("typed text with no key: ready with the typed words and nothing else added", async () => {
+  await clearCards("ajji");
   delete process.env.SARVAM_API_KEY;
   const note = pendingNote({ originalTranscript: "Call me tonight", language: "en-IN" });
   db.insertPendingNote(FAMILY, note);
@@ -289,7 +303,7 @@ test("typed text with no key: ready with the typed words and nothing else added"
   assert.equal(done.originalTranscript, "Call me tonight");
   assert.equal(done.englishSummary, "");
   assert.deepEqual(Object.values(done.translations).filter((t) => t !== "Call me tonight"), []);
-  assert.equal(cardsFor("ajji")[0].headline, "New note from Ajji");
+  assert.deepEqual([cardFor("ajji").group, cardFor("ajji").noteId], ["wants_call", note.id]);
   assert.deepEqual(calls, []);
 });
 
@@ -305,38 +319,27 @@ test("deleting a note while it is processing: no crash, no note, no card for it"
     };
     await processNote(FAMILY, note.id);
     assert.equal(db.getVoiceNote(FAMILY, note.id), null);
-    assert.ok(!cardsFor("ajji").some((c) => c.linkedNoteId === note.id));
+    assert.notEqual(cardFor("ajji").noteId, note.id);
   }
 });
 
-test("deleting a note while it is being tried again takes its card along", async () => {
-  clearCards("ajji");
-  stt = () => new Response("down", { status: 503 });
-  const note = await saveRecording();
-  await processNote(FAMILY, note.id);
-  assert.equal(cardsFor("ajji")[0].linkedNoteId, note.id);
-  db.restartVoiceNote(FAMILY, note.id);
-  db.deleteVoiceNote(FAMILY, note.id);
-  assert.ok(!cardsFor("ajji").some((c) => c.reason.includes("couldn't read")));
-});
-
-test("a note that can't be read leaves an uncleared card about a real note alone", async () => {
+test("a note that can't be read doesn't hide an uncleared worry, and shows once that is cleared", async () => {
+  await clearCards("ajji");
   const worry = await saveRecording();
   await processNote(FAMILY, worry.id);
   stt = () => new Response("down", { status: 503 });
   const failed = await saveRecording();
   await processNote(FAMILY, failed.id);
   assert.equal(db.getVoiceNote(FAMILY, failed.id)!.status, "failed");
-  assert.deepEqual(cardsFor("ajji").map((c) => c.linkedNoteId), [worry.id]);
-
-  clearCards("ajji");
-  db.restartVoiceNote(FAMILY, failed.id);
-  await processNote(FAMILY, failed.id);
-  assert.deepEqual(cardsFor("ajji").map((c) => c.linkedNoteId), [failed.id]);
+  assert.equal(cardFor("ajji").noteId, worry.id);
+  db.deleteVoiceNote(FAMILY, worry.id);
+  assert.equal(cardFor("ajji").noteId, failed.id);
+  db.deleteVoiceNote(FAMILY, failed.id);
+  assert.equal(cardFor("ajji").noteId, null);
 });
 
 test("a note stuck for over 5 minutes becomes interrupted and can be tried again; a fresh one is left alone", async () => {
-  clearCards("ajji");
+  await clearCards("ajji");
   const stuck = await saveRecording();
   const fresh = await saveRecording();
   setStarted(stuck.id, 6);
@@ -346,7 +349,7 @@ test("a note stuck for over 5 minutes becomes interrupted and can be tried again
   assert.equal(now(stuck.id).status, "failed");
   assert.equal(now(stuck.id).failReason, "interrupted");
   assert.equal(now(fresh.id).status, "processing");
-  assert.deepEqual(cardsFor("ajji").map((c) => c.linkedNoteId), [stuck.id]);
+  assert.equal(cardFor("ajji").noteId, stuck.id);
 
   assert.equal(db.restartVoiceNote(FAMILY, stuck.id), true);
   db.getFullState(FAMILY); // the clock started again, so this must not fail it
@@ -367,7 +370,7 @@ test("a late answer from a stuck run changes nothing, before or after a retry", 
     () => Response.json({ transcript: "late words", language_code: "kn-IN" }),
     () => new Response("down", { status: 503 }),
   ]) {
-    clearCards("ajji");
+    await clearCards("ajji");
     const note = await saveRecording();
     let answer!: (r: Response) => void;
     stt = () => new Promise<Response>((resolve) => (answer = resolve));
@@ -386,7 +389,7 @@ test("a late answer from a stuck run changes nothing, before or after a retry", 
     const done = db.getVoiceNote(FAMILY, note.id)!;
     assert.equal(done.status, "ready");
     assert.equal(done.originalTranscript, HEARD);
-    assert.deepEqual(cardsFor("ajji").map((c) => c.linkedNoteId), [note.id]);
+    assert.equal(cardFor("ajji").noteId, note.id);
   }
 });
 
@@ -416,25 +419,24 @@ function inNewProcess(dir: string, code: string): string {
 
 test("row left processing by a crash becomes failed with reason interrupted", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kaapi-crash-"));
-  const note = pendingNote();
+  const note = pendingNote({ createdAt: new Date(Date.now() + 60_000).toISOString() }); // after the call
   inNewProcess(
     dir,
-    `const c = db.getFullState(FAMILY).nudges.find((n) => n.memberId === "ajji");
-     db.logFamilyCall(FAMILY, { memberId: "ajji", nudgeId: c.id, called: true });
+    `db.logCall(FAMILY, "diya", "ajji", "spoke");
      db.insertPendingNote(FAMILY, ${JSON.stringify(note)});`
   );
   const out = inNewProcess(
     dir,
-    `const s = db.getFullState(FAMILY);
+    `const s = db.getFullState(FAMILY, "diya");
      console.log(JSON.stringify({
        note: s.notes.find((n) => n.id === "${note.id}"),
-       card: s.nudges.find((n) => n.linkedNoteId === "${note.id}"),
+       card: s.radar.find((c) => c.memberId === "ajji"),
      }));`
   );
   const after = JSON.parse(out);
   assert.equal(after.note.status, "failed");
   assert.equal(after.note.failReason, "interrupted");
-  assert.equal(after.card.reason, "We couldn't read it. Tap to listen.");
+  assert.deepEqual([after.card.unread, after.card.noteId], [true, note.id]);
 });
 
 test("a database from before this change opens with every note ready", () => {

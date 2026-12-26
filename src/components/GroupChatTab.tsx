@@ -157,21 +157,13 @@ export function GroupChatTab({
       const fd = new FormData();
       if (recording) fd.append("file", recording.audioBlob, recording.filename);
       fd.append("memberId", from.id);
-      if (recording?.recap) {
-        if (recording.text) fd.append("text", recording.text);
-      } else {
-        fd.append("demoText", recording ? (recording.text ?? "") : cleanText);
-        fd.append("language", recording ? "unknown" : from.preferredLang);
-        const durationSec = recording && (recording.durationSec || (await readAudioDuration(recording.audioBlob)));
-        fd.append("durationSec", String(durationSec ?? 0));
-        fd.append("sourceLabel", recording?.sourceLabel ?? "mic");
-      }
+      fd.append("demoText", recording ? (recording.text ?? "") : cleanText);
+      fd.append("language", recording ? "unknown" : from.preferredLang);
+      const durationSec = recording && (recording.durationSec || (await readAudioDuration(recording.audioBlob)));
+      fd.append("durationSec", String(durationSec ?? 0));
+      fd.append("sourceLabel", recording?.sourceLabel ?? "mic");
 
-      const res = await fetchAs(
-        recording?.meId ?? meId,
-        recording?.recap ? "/api/calls/recap" : "/api/voice-note",
-        { method: "POST", body: fd }
-      );
+      const res = await fetchAs(recording?.meId ?? meId, "/api/voice-note", { method: "POST", body: fd });
       const d = await res.json();
       if (!res.ok) throw new Error(d.error || "Could not send message");
 
@@ -180,7 +172,7 @@ export function GroupChatTab({
       onMessageCreated(
         d.notes || (d.note ? [d.note, ...notes] : notes),
         d.nudges || [],
-        recording?.recap ? "Recap saved." : recording ? "Saved. Listening to it now." : `Sent as ${from.name.split(" ")[0]}`
+        recording ? "Saved. Listening to it now." : `Sent as ${from.name.split(" ")[0]}`
       );
     } catch (err) {
       if (recording) onNotSent(recording);
@@ -553,9 +545,8 @@ export function GroupChatTab({
               className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[#C2522D]/30 bg-[#FFFBF4] px-2.5 py-1.5 text-[11px] text-[#231A14]"
             >
               <span>
-                Not sent yet: {r.recap ? "call recap" : "recording"}
-                {memberMap.has(r.memberId) &&
-                  `${r.recap ? " about" : ","} ${memberMap.get(r.memberId)!.name.split(" ")[0]}`}
+                Not sent yet: recording
+                {memberMap.has(r.memberId) && `, ${memberMap.get(r.memberId)!.name.split(" ")[0]}`}
                 {r.durationSec > 0 && ` (${clock(r.durationSec)})`}
               </span>
               {!r.memberId && (

@@ -1,16 +1,18 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Accessibility, Images, Loader2, MessageCircleHeart, PhoneCall, Radio, Users } from "lucide-react";
 import { stopSound } from "@/lib/audio";
 import { chooseEpisode } from "@/lib/choose-episode";
 import { fetchAs, onlyWhile, type UnsentRecording } from "@/lib/drafts";
 import { canUse } from "@/lib/features";
 import { isSupportedLang, LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
+import { hasRecording, settleRecaps, useRecapBoxes } from "@/lib/recap-box";
+import type { RadarCard } from "@/lib/radar";
 import type { Session } from "@/lib/session";
 import type {
   BackendStats,
-  CallNudge,
+  CallLogEntry,
   CallReminder,
   FamilyMember,
   FamilyProfile,
@@ -19,7 +21,7 @@ import type {
   VoiceNote,
   WeeklyEpisode,
 } from "@/lib/types";
-import { TodayTab } from "./TodayTab";
+import { TodayTab, type FamilyData } from "./TodayTab";
 import { RadioTab } from "./RadioTab";
 import { MemoriesTab } from "./MemoriesTab";
 import { VoiceDropSheet } from "./VoiceDropSheet";
@@ -48,7 +50,8 @@ export function KaapiCallApp() {
   const [family, setFamily] = useState<FamilyProfile | null>(null);
   const [members, setMembers] = useState<FamilyMember[]>([]);
   const [notes, setNotes] = useState<VoiceNote[]>([]);
-  const [nudges, setNudges] = useState<CallNudge[]>([]);
+  const [radar, setRadar] = useState<RadarCard[]>([]);
+  const [callLogs, setCallLogs] = useState<CallLogEntry[]>([]);
   const [reminders, setReminders] = useState<CallReminder[]>([]);
   const [episodes, setEpisodes] = useState<WeeklyEpisode[]>([]);
   const [pickedEpisodeId, setPickedEpisodeId] = useState<string | null>(null);
@@ -151,7 +154,8 @@ export function KaapiCallApp() {
     setFamily(null);
     setMembers([]);
     setNotes([]);
-    setNudges([]);
+    setRadar([]);
+    setCallLogs([]);
     setReminders([]);
     setEpisodes([]);
     setPickedEpisodeId(null);
@@ -191,7 +195,8 @@ export function KaapiCallApp() {
       if (d.family) setFamily(d.family);
       if (Array.isArray(d.members) && d.members.length) setMembers(d.members);
       if (Array.isArray(d.notes)) setNotes(d.notes);
-      if (Array.isArray(d.nudges)) setNudges(d.nudges);
+      if (Array.isArray(d.radar)) setRadar(d.radar);
+      if (Array.isArray(d.callLogs)) setCallLogs(d.callLogs);
       if (Array.isArray(d.reminders)) setReminders(d.reminders);
       // Left out for a real family. Another person's link may have been opened, so clear what was here.
       setEpisodes(d.episodes ?? []);
@@ -254,8 +259,18 @@ export function KaapiCallApp() {
     };
   }, []);
 
-  // Live updates can stop for good when the server restarts, so ask too while a note is being read
-  const listening = notes.some((n) => n.status === "processing");
+  useRecapBoxes();
+  useEffect(() => settleRecaps(callLogs), [callLogs]);
+
+  // A tab opens at its top, or Radar could hide the person who needs a call. On a phone the page scrolls.
+  const content = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+    content.current?.scrollTo(0, 0);
+  }, [shownTab]);
+
+  // Live updates can stop for good when the server restarts, so ask too while a note or recap is being read
+  const listening = [...notes, ...callLogs.flatMap((c) => c.recaps)].some((n) => n.status === "processing");
   useEffect(() => {
     if (!listening) return;
     const timer = window.setInterval(() => hydrateFromBackend(), 5000);
@@ -329,16 +344,12 @@ export function KaapiCallApp() {
   }
   const say = mine(showToast);
 
-  const show = mine((d: Partial<{
-    members: FamilyMember[];
-    notes: VoiceNote[];
-    nudges: CallNudge[];
-    memories: MemoryItem[];
-    stats: BackendStats;
-  }>) => {
+  const show = mine((d: FamilyData & { memories?: MemoryItem[] }) => {
     if (Array.isArray(d.members)) setMembers(d.members);
     if (Array.isArray(d.notes)) setNotes(d.notes);
-    if (Array.isArray(d.nudges)) setNudges(d.nudges);
+    if (Array.isArray(d.radar)) setRadar(d.radar);
+    if (Array.isArray(d.callLogs)) setCallLogs(d.callLogs);
+    if (Array.isArray(d.reminders)) setReminders(d.reminders);
     if (Array.isArray(d.memories)) setMemories(d.memories);
     if (d.stats) setStats(d.stats);
   });
@@ -348,28 +359,11 @@ export function KaapiCallApp() {
     showToast("Not sent. The recording is kept in Group.");
   }
 
-  function handleVoiceNoteCreated(updatedNotes: VoiceNote[], updatedNudges: CallNudge[]) {
+  function handleVoiceNoteCreated(updatedNotes: VoiceNote[]) {
     setNotes(updatedNotes);
-    setNudges(updatedNudges);
     setTab("today");
     hydrateFromBackend();
     showToast("Saved. Listening to it now.");
-  }
-
-  async function handleToggleCalled(memberId: string, nudgeId: string, called: boolean) {
-    try {
-      const res = await fetchAs(meId, "/api/calls", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ memberId, nudgeId, called }),
-      });
-      if (!res.ok) throw new Error(`Calls answered ${res.status}`);
-      show(await res.json());
-      say(called ? "Call logged & streak updated!" : "Unmarked call");
-    } catch {
-      say("Could not update call log");
-      hydrateFromBackend(); // the card may have been replaced by a newer one
-    }
   }
 
   async function handleRetryNote(noteId: string) {
@@ -569,7 +563,7 @@ export function KaapiCallApp() {
       >
         {/* Top Bar */}
         <header className="sticky top-0 z-20 border-b border-[#E8DCCA] bg-[#FAF5EC]/92 px-4 pb-3 pt-4 backdrop-blur-md">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#C2522D] text-white shadow-sm">
                 <Radio className="h-4.5 w-4.5" />
@@ -642,8 +636,10 @@ export function KaapiCallApp() {
 
         {/* Scrollable Content */}
         <div
+          ref={content}
           className={`no-scrollbar flex-1 px-4 pt-3 ${
-            shownTab === "group" ? "flex flex-col overflow-hidden" : "overflow-y-auto"
+            // On a phone the whole page scrolls. A second scrolling box here would stop Call from staying in reach.
+            shownTab === "group" ? "flex flex-col overflow-hidden" : "overflow-x-clip md:overflow-y-auto"
           }`}
         >
           <div className="mb-3 flex shrink-0 items-center justify-between px-0.5 text-[11px] font-medium text-[#6E5B4B]">
@@ -678,29 +674,24 @@ export function KaapiCallApp() {
                 <TodayTab
                   session={session}
                   members={members}
-                  nudges={nudges}
+                  radar={radar}
                   notes={notes}
+                  callLogs={callLogs}
                   reminders={reminders}
                   stats={stats}
                   displayLang={displayLang}
                   seniorMode={seniorMode}
                   onOpenDrop={() => setDropOpen(true)}
+                  onOpenFamily={() => setFamilyOpen(true)}
                   onJumpToRadio={canRadio ? () => setTab("radio") : undefined}
-                  onToggleCalled={handleToggleCalled}
+                  onData={show}
                   onDeleteNote={handleDeleteNote}
                   onRetryNote={handleRetryNote}
-                  onNotSent={keepUnsent}
+                  onRecapKept={() => say("Not saved yet. The recording is kept on Radar.")}
                   onRemindersChanged={mine((updated, msg) => {
                     setReminders(updated);
                     hydrateFromBackend();
                     showToast(msg);
-                  })}
-                  onRecapSaved={mine((payload) => {
-                    setMembers(payload.members);
-                    setNudges(payload.nudges);
-                    setReminders(payload.reminders);
-                    setStats(payload.stats);
-                    showToast(payload.msg);
                   })}
                   onError={say}
                 />
@@ -716,9 +707,8 @@ export function KaapiCallApp() {
                   unsent={unsent}
                   onNotSent={keepUnsent}
                   onSentAgain={(recording) => setUnsent((list) => list.filter((r) => r !== recording))}
-                  onMessageCreated={mine((updatedNotes, updatedNudges, msg) => {
+                  onMessageCreated={mine((updatedNotes, _oldCards, msg) => {
                     setNotes(updatedNotes);
-                    if (updatedNudges.length) setNudges(updatedNudges);
                     hydrateFromBackend();
                     showToast(msg);
                   })}
@@ -867,7 +857,7 @@ export function KaapiCallApp() {
             {locked === "link"
               ? "This phone can't show your family any more. Open your private link again."
               : "Enter the site password again."}
-            {unsent.length > 0 && " Your recording is kept here. Come back to this tab to send it."}
+            {(unsent.length > 0 || hasRecording()) && " Your recording is kept here. Come back to this tab to send it."}
           </span>
           <a
             href={
