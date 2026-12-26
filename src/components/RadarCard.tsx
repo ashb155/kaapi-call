@@ -31,6 +31,11 @@ export const QUIET = `${BUTTON} border border-[#CDBBA2] bg-[#FAF5EC] text-[#4E3F
 const BLOCK = "z-10 space-y-2 bg-[#FFFBF4] pb-2 bottom-[4.25rem] scroll-mb-[4.25rem] scroll-mt-24 md:bottom-0 md:scroll-mb-0";
 const IN_REACH = "in-[h2+article]:sticky";
 
+/** Beside every recording that no person made. */
+export const SAMPLE_VOICE = "Sample recording, AI voice";
+/** On every note that came with the sample. */
+export const SAMPLE_TAG = "rounded-md bg-[#D99429]/20 px-1.5 py-0.5 text-xs font-bold text-[#6B4212]";
+
 /** In this phone's own time zone. */
 export const whenWords = (iso: string) =>
   new Date(iso).toLocaleString("en-GB", {
@@ -233,9 +238,11 @@ function NoteWords({ reason, note, name, displayLang, seniorMode, onRetryNote }:
           <p className="min-w-0 flex-1 basis-36 break-words text-xs text-[#6E5B4B]">
             From {name}&apos;s {note.sourceMode === "demo" ? "sample note" : note.audioUrl ? "voice note" : "typed note"}
             {language && ` in ${language}`}, {whenWords(note.createdAt)}
-            {note.sourceMode === "demo" && ". It has no recording."}
+            {note.sourceMode === "demo" && !note.audioUrl && ". It has no recording."}
           </p>
-          {note.audioUrl && <Listen url={note.audioUrl} label={`Listen to ${name}`} />}
+          {note.audioUrl && (
+            <Listen url={note.audioUrl} label={note.sourceMode === "demo" ? SAMPLE_VOICE : `Listen to ${name}`} />
+          )}
           {reason.unread && (
             <button type="button" onClick={() => onRetryNote(note.id)} className={QUIET}>
               Try again

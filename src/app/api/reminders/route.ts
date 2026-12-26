@@ -31,6 +31,9 @@ export const POST = privateRoute({ body: "json" }, async ({ session, body: sent 
       return NextResponse.json({ error: "Family member not found" }, { status: 404 });
     }
 
+    if (body.recurrence && !["once", "daily", "weekly"].includes(body.recurrence)) {
+      return NextResponse.json({ error: "Choose once, daily or weekly." }, { status: 400 });
+    }
     const due = reminderDate(body.dueAt || Date.now() + 2 * 60 * 60 * 1000);
     if (!due) {
       return NextResponse.json({ error: "Pick a date and time from the last year to 10 years ahead." }, { status: 400 });

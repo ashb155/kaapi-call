@@ -4,22 +4,19 @@ import React from "react";
 
 const MEMORY_PHOTO_MAP: Record<
   "mysuru-wedding" | "recipe-card" | "delhi-winter",
-  { src: string; alt: string; stamp: string }
+  { src: string; alt: string }
 > = {
   "recipe-card": {
     src: "/memories/recipe-card-1998.jpg",
     alt: "Aged handwritten recipe notebook beside a steel filter kaapi tumbler and spices in morning light",
-    stamp: "1998 · Mysuru",
   },
   "mysuru-wedding": {
     src: "/memories/wedding-1994.jpg",
     alt: "Maroon and gold wedding keepsake envelope resting on a cream Kanjeevaram silk saree with jasmine buds",
-    stamp: "1994 · Bengaluru",
   },
   "delhi-winter": {
     src: "/memories/terrace-kites-2009.jpg",
     alt: "Cousins laughing and flying kites on a sunlit Jaipur rooftop terrace during Makarsankranti",
-    stamp: "2009 · Jaipur",
   },
 };
 
@@ -36,11 +33,11 @@ export function MemoryIllustration({
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={photo.src}
-          alt={photo.alt}
+          alt={`Sample photo, made by AI: ${photo.alt}`}
           className="h-full w-full object-cover"
         />
-        <span className="absolute bottom-2.5 left-2.5 rounded-full bg-[#231A14]/85 px-2.5 py-0.5 text-[10px] font-semibold text-[#FFF7EA]">
-          {photo.stamp}
+        <span className="absolute bottom-2.5 left-2.5 rounded-full bg-[#231A14]/85 px-2.5 py-0.5 text-xs font-semibold text-[#FFF7EA]">
+          Sample photo, made by AI
         </span>
       </div>
     </div>

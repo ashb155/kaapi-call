@@ -15,7 +15,7 @@ import {
 import { LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
 import { playRadioChime, speakFallback } from "@/lib/audio";
 import { canUse } from "@/lib/features";
-import { fetchAs, newId } from "@/lib/drafts";
+import { fetchAs, newId, whyFailed } from "@/lib/drafts";
 import { sendNote } from "@/lib/note-box";
 import { recordingNow } from "@/lib/phone-store";
 import type { Session } from "@/lib/session";
@@ -399,8 +399,8 @@ export function RadioTab({
             language: displayLang,
           });
           if (sent) onQuickReplySaved("Voice reply sent to Call Radar & next Sunday's show!");
-        } catch {
-          setError("Your reply wasn't sent. Open Notes to send it again.");
+        } catch (err) {
+          setError(`${whyFailed(err, "Your reply wasn't sent.")} It is kept in Notes.`);
           if (leftTabRef.current) onNotSent();
         } finally {
           setReplySaving(false);
@@ -416,6 +416,8 @@ export function RadioTab({
     }
   }
 
+  // The sample's radio only plays. And this recorder doesn't know a sample's 25 seconds.
+  const canReply = session.kind === "real";
   const currentSegment = episode.segments[activeIdx] || episode.segments[0];
   const hasRealAudio = Boolean(currentSegment?.audioUrl || currentSegment?.audioBase64);
 
@@ -593,7 +595,7 @@ export function RadioTab({
         )}
 
         {/* Share with Ajji + One-tap Reply */}
-        <div className="mt-2.5 grid grid-cols-2 gap-2">
+        <div className={`mt-2.5 grid gap-2 ${canReply ? "grid-cols-2" : ""}`}>
           <button
             type="button"
             onClick={handleShareWithFamily}
@@ -602,23 +604,25 @@ export function RadioTab({
             <Share2 className="h-3.5 w-3.5" />
             Share Link
           </button>
-          <button
-            type="button"
-            onClick={toggleElderReply}
-            disabled={replySaving}
-            className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-semibold text-white transition ${
-              replyRecording ? "bg-[#9F3E1E]" : "bg-[#C2522D] hover:bg-[#9F3E1E]"
-            }`}
-          >
-            {replySaving ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : replyRecording ? (
-              <Square className="h-3.5 w-3.5 fill-current" />
-            ) : (
-              <Mic className="h-3.5 w-3.5" />
-            )}
-            {replyRecording ? "Stop Reply" : "Reply by Voice"}
-          </button>
+          {canReply && (
+            <button
+              type="button"
+              onClick={toggleElderReply}
+              disabled={replySaving}
+              className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-semibold text-white transition ${
+                replyRecording ? "bg-[#9F3E1E]" : "bg-[#C2522D] hover:bg-[#9F3E1E]"
+              }`}
+            >
+              {replySaving ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : replyRecording ? (
+                <Square className="h-3.5 w-3.5 fill-current" />
+              ) : (
+                <Mic className="h-3.5 w-3.5" />
+              )}
+              {replyRecording ? "Stop Reply" : "Reply by Voice"}
+            </button>
+          )}
         </div>
 
         {error && (

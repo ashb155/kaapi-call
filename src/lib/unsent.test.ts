@@ -16,19 +16,21 @@ let db: typeof import("./db");
 /** One open page. Loading its files again is what a reload, or a second tab, does. */
 function openPage() {
   for (const file of Object.keys(require.cache)) {
-    if (/[\\/]src[\\/]lib[\\/](drafts|phone-store|note-box|recap-box)\.ts/.test(file)) delete require.cache[file];
+    if (/[\\/]src[\\/]lib[\\/](drafts|phone-store|note-box|recap-box|sample-leftovers)\.ts/.test(file)) delete require.cache[file];
   }
   const store: typeof import("./phone-store") = require("./phone-store");
   const notes: typeof import("./note-box") = require("./note-box");
   assert.equal(notes.hasNotes(), false); // or this isn't a new page
   const recaps: typeof import("./recap-box") = require("./recap-box");
   const drafts: typeof import("./drafts") = require("./drafts");
+  const leftovers: typeof import("./sample-leftovers") = require("./sample-leftovers");
   const { newId } = drafts;
   const page = {
     ...store,
     ...notes,
     ...recaps,
     ...drafts,
+    ...leftovers,
     /** The page goes: what was being written gets written, as when a phone hides it. */
     async close(meId: string) {
       recaps.flushWords();
@@ -582,28 +584,145 @@ test("my recording turning up is not announced to a sister on the same phone", a
   assert.equal(page.boxOf(spoke.me, "newer"), undefined);
 });
 
-test("the sample keeps nothing: not stored, not loaded, and gone when the next visitor comes", async () => {
-  const page = openPage();
-  page.keepNothingFor("diya");
-  const note = page.recording("diya", "one");
-  const log = { id: "c1", memberId: "ajji", callerId: "diya", outcome: "spoke", calledAt: "", recaps: [] } as CallLogEntry;
-  await page.keepNote(note);
-  page.keepRecording("diya", log, new Blob(["two"]));
-  page.writeWords("diya", log, "Words.");
-  page.saveDraft("diya", "drop", "Typed");
-  await page.close("diya");
-  assert.deepEqual([phone.rows.size, page.onlyHere(note.id), page.wouldLose()], [0, true, true]);
-  await page.keepNote(page.recording("asha", "hers")); // someone real is still stored
-  assert.equal(phone.rows.size, 1);
+test("a sample visitor's unsent work survives a reload, and the next visitor in this browser gets none of it", async () => {
+  const visit = () => {
+    const made = db.createSampleCopy()!;
+    const link = db.createLink(made.familyId, made.memberId, "caller");
+    const mine = async () =>
+      (await (await call("api/state", { cookie: link })).json()).notes.filter((n: { sourceMode: string }) => n.sourceMode === "live").length;
+    return { me: made.memberId, link, mine };
+  };
+  const [one, two] = [visit(), visit()];
+  const log = { id: "c1", memberId: "ajji", callerId: one.me, outcome: "spoke", calledAt: "", recaps: [] } as CallLogEntry;
+  cookie = one.link;
+  let page = openPage();
+  net = "dead";
+  await assert.rejects(page.sendNote(page.recording(one.me, "one")));
+  page.keepRecording(one.me, log, new Blob(["two"]));
+  page.writeWords(one.me, log, "Words.");
+  await page.close(one.me);
+  assert.deepEqual([phone.rows.size, page.wouldLose()], [3, false]);
 
-  page.forgetVisitor("diya");
-  await page.close("diya");
-  assert.deepEqual([page.waitingNotes("diya"), page.waitingBoxes("diya"), page.draftOf("diya", "drop"), page.wouldLose()], [[], [], "", false]);
-  assert.equal(page.waitingNotes("asha").length, 1);
-  // One that is in storage from before isn't shown either
-  phone.rows.set("old", { id: "old", meId: "diya", kind: "note", note: { ...note, id: "old", audioBlob: { bytes: new ArrayBuffer(1), type: "" } } } as never);
-  await page.show("diya");
-  assert.deepEqual(page.waitingNotes("diya"), []);
+  page = openPage();
+  await page.show(one.me);
+  page.saveDraft(one.me, "drop", "Typed");
+  assert.deepEqual([await page.waiting(one.me), page.boxOf(one.me, "c1")!.text], [["one"], "Words."]);
+
+  // The next visitor opens a sample of their own. The first one's page is still there, and tries again.
+  net = "ok";
+  cookie = two.link;
+  await assert.rejects(page.sendNote(page.waitingNotes(one.me)[0]), /Someone else's link/);
+  await page.saveRecap(one.me, log, () => assert.fail("saved as someone else"));
+  assert.match(page.boxOf(one.me, "c1")!.problem!, /Someone else's link/);
+  for (const open of [page, openPage()]) {
+    await open.show(two.me);
+    assert.deepEqual([open.waitingNotes(two.me), open.waitingBoxes(two.me), open.draftOf(two.me, "drop")], [[], [], ""]);
+  }
+  assert.deepEqual([await one.mine(), await two.mine()], [0, 0]);
+
+  cookie = one.link;
+  await page.sendNote(page.waitingNotes(one.me)[0]);
+  assert.deepEqual([await one.mine(), await two.mine()], [1, 0]);
+});
+
+/** A real person and a sample's visitor who both left something of every kind on this phone, through one page. */
+async function sharedPhone() {
+  const page = openPage();
+  const log = (callerId: string) => ({ id: "c1", memberId: "ajji", callerId, outcome: "spoke", calledAt: "", recaps: [] }) as CallLogEntry;
+  const call = { real: log("asha"), visitor: log("visitor") };
+  phone.rows.set("before", { id: "before", meId: "asha", kind: "words", call: { ...call.real, id: "c0" }, text: "From before there was a mark." } as never);
+  page.markSample("visitor");
+  net = "dead";
+  for (const [me, log] of [["asha", call.real], ["visitor", call.visitor]] as const) {
+    await assert.rejects(page.sendNote(page.recording(me, `a note of ${me}`)));
+    page.keepRecording(me, log, new Blob(["recap"]));
+    page.writeWords(me, log, "Words.");
+    page.saveDraft(me, "drop", "Typed");
+  }
+  await page.close("nobody");
+  assert.equal(phone.rows.size, 7);
+  return { page, call };
+}
+const ownersOnPhone = () => [...phone.rows.values()].map((r) => r.meId).sort();
+const has = async (page: ReturnType<typeof openPage>, me: string) =>
+  [await page.waiting(me), page.waitingBoxes(me).map((b) => page.unsavedIn(b).length), page.draftOf(me, "drop")];
+const realStays = async (page: ReturnType<typeof openPage>) => {
+  assert.deepEqual(ownersOnPhone(), ["asha", "asha", "asha", "asha"]);
+  assert.deepEqual(await has(page, "asha"), [["a note of asha"], [1], "Typed"]);
+  const next = openPage(); // and after a reload, the one from before the mark too
+  await next.show("asha");
+  assert.deepEqual([await next.waiting("asha"), next.boxOf("asha", "c0")!.text, next.boxOf("asha", "c1")!.text], [["a note of asha"], "From before there was a mark.", "Words."]);
+};
+
+test("a sample that ended leaves nothing on the phone, and a real family's things all stay", async () => {
+  const { page } = await sharedPhone();
+  await page.forgetSamples(null, true); // the server said it ended
+  assert.deepEqual(await has(page, "visitor"), [[], [], ""]);
+  assert.equal(page.wouldLose(), false);
+  await realStays(page);
+});
+
+test("a new sample in the same browser: the last one's things go, in an open page and in a new one", async () => {
+  const { page } = await sharedPhone();
+  const next = openPage(); // where the new visitor starts
+  next.markSample("next");
+  await next.keepNote(next.recording("next", "new"));
+  await next.forgetSamples("next", true);
+  assert.deepEqual([ownersOnPhone(), await next.waiting("next")], [["asha", "asha", "asha", "asha", "next"], ["new"]]);
+  // The first visitor's page is still open, and hears it now
+  page.markSample("next");
+  await page.forgetSamples("next", true);
+  assert.deepEqual(await has(page, "visitor"), [[], [], ""]);
+  phone.rows.delete([...phone.rows.values()].find((r) => r.meId === "next")!.id);
+  await realStays(page);
+});
+
+test("a sample's things go after a day, unless it is the one that is open, and a real family's never do", async () => {
+  await sharedPhone();
+  const later = async (hours: number, open: string | null) => {
+    const then = Date.now() + hours * 3600_000;
+    const clock = mock.method(Date, "now", () => then);
+    await openPage().forgetSamples(open, false);
+    clock.mock.restore();
+    return ownersOnPhone().filter((me) => me === "visitor").length;
+  };
+  assert.deepEqual([await later(23, "asha"), await later(-1000, "asha"), await later(1000, "visitor")], [3, 3, 3]);
+  assert.equal(await later(25, null), 0);
+  await later(24 * 400, null);
+  const page = openPage();
+  await page.show("asha");
+  page.saveDraft("asha", "drop", "Typed");
+  page.boxOf("asha", "c0")!.text = ""; // so has() counts the same as before
+  assert.deepEqual(ownersOnPhone(), ["asha", "asha", "asha", "asha"]);
+  assert.deepEqual(await page.waiting("asha"), ["a note of asha"]);
+});
+
+test("what is being sent when a sample ends finishes first, and nothing comes back afterwards", async () => {
+  for (const how of ["ok", "dead"] as const) {
+    const page = openPage();
+    page.markSample("visitor");
+    const note = page.recording("visitor", "one");
+    let end!: (res: Response) => void;
+    let fail!: (err: Error) => void;
+    const real = globalThis.fetch;
+    globalThis.fetch = (() => new Promise((res, rej) => ((end = res), (fail = rej)))) as typeof fetch;
+    const sending = page.sendNote(note);
+    await until(() => Boolean(end), "nothing was sent");
+    const forgetting = page.forgetSamples(null, true);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual([page.waitingNotes("visitor").length, phone.rows.size], [1, 1], how);
+    if (how === "ok") end(Response.json({ note: { id: note.id, originalTranscript: "" }, notes: [] }));
+    else fail(new TypeError("Failed to fetch"));
+    await sending.catch(() => {});
+    await forgetting;
+    globalThis.fetch = real;
+    // The microphone that was still on gives its last piece only now
+    await page.keepNote(page.recording("visitor", "late"));
+    page.keepRecording("visitor", { id: "c1", memberId: "ajji" } as CallLogEntry, new Blob(["late"]));
+    await page.store([{ id: "words", meId: "visitor", kind: "words", call: {} as CallLogEntry, text: "Late." }]);
+    await page.close("nobody");
+    assert.deepEqual([page.waitingNotes("visitor"), page.waitingBoxes("visitor"), phone.rows.size, page.wouldLose()], [[], [], 0, false], how);
+  }
 });
 
 test("closing the page would lose a recording only until it is stored or let go", async () => {
@@ -696,4 +815,26 @@ test("a recording still in the form is let go once it was saved from another tab
   one.settleRecaps(await f.logs(), f.me);
   const box = one.boxOf(f.me, f.log.id)!;
   assert.deepEqual([box.audio, box.audioId, box.text, one.unsavedIn(box).length], [null, "", "Words.", 1]);
+});
+
+test("a send of an old sample that hangs doesn't take the newest one's recording with it when it ends", async () => {
+  const page = openPage();
+  page.markSample("x");
+  let fail!: (err: Error) => void;
+  globalThis.fetch = (() => new Promise((_, no) => (fail = no))) as typeof fetch;
+  const sending = page.sendNote(page.recording("x", "one"));
+  await until(() => Boolean(fail), "nothing was sent");
+  const cleaning = ["a", "b"].map((me) => {
+    page.markSample(me); // opened one after the other, while the first is still being sent
+    return page.forgetSamples(me, true);
+  });
+  await page.keepNote(page.recording("b", "newest"));
+  // And one more, in another tab: this page has never heard of its visitor
+  const tab = openPage();
+  tab.markSample("c");
+  await tab.keepNote(tab.recording("c", "in a tab"));
+  fail(new TypeError("Failed to fetch"));
+  await sending.catch(() => {});
+  await Promise.all(cleaning);
+  assert.deepEqual([ownersOnPhone(), await page.waiting("b"), await page.waiting("x")], [["b", "c"], ["newest"], []]);
 });

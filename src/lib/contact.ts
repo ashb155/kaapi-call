@@ -21,14 +21,31 @@ const COUNTRY_CODES = new Set(
   ).split(" ")
 );
 
+/** What is wrong with something typed, or null. What is saved already can stay, however long it is. */
+export function checkText(what: string, typed: unknown, most: number, existing = ""): string | null {
+  if (typeof typed !== "string") return `${what} has to be text.`;
+  return typed.trim().length > most && typed.trim() !== existing.trim() ? `${what} can have ${most} characters at most.` : null;
+}
+
+const TEXTS = [
+  ["name", "A name", 60],
+  ["relation", "A relation", 40],
+  ["city", "A city", 60],
+  ["bio", "What you write about them", 500],
+] as const;
+
 /**
- * Checks the phone, country, time zone and language someone sent. Gives what to save, or a sentence saying
- * what is wrong. Only what was sent is checked, and a phone only if it changed: people added before numbers were
+ * Checks the texts, phone, country, time zone and language someone sent. Gives what to save, or a sentence saying
+ * what is wrong. Only what was sent is checked, and a phone or a text only if it changed: people added before these were
  * checked can still be edited.
  */
-export function checkContact(sent: Record<string, unknown>, existing?: Contact): Contact | string {
+export function checkContact(sent: Record<string, unknown>, existing?: Contact & { [field in (typeof TEXTS)[number][0]]: string }): Contact | string {
   const { phone, country, timezone, preferredLang } = sent;
   const save: Contact = {};
+  for (const [field, what, most] of TEXTS) {
+    const problem = sent[field] === undefined ? null : checkText(what, sent[field], most, existing?.[field]);
+    if (problem) return problem;
+  }
   if (preferredLang !== undefined && !(typeof preferredLang === "string" && isSupportedLang(preferredLang))) {
     return "Choose the language from the list.";
   }

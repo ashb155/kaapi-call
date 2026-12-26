@@ -201,13 +201,11 @@ test("a database from before private links keeps every row, and its family becom
   assert.equal(db.undoCall(F, "mem-1", callId), "undone");
   assert.equal(card().group, "wants_call");
 
-  // Its own files stay its own, and a visitor gets in as someone who is really there
+  // Its own files stay its own, and a link made before still works
   for (const url of ["/api/media/notes/a.webm", "/api/media/memories/p.jpg", "/api/media/tts/abc.wav"]) {
     assert.equal(db.mediaBelongsTo(F, url), true, url);
   }
-  const visitor = db.getSampleVisitor();
-  assert.equal(visitor.memberId, "ajji");
-  const session = db.sessionForToken(db.createLink(visitor.familyId, visitor.memberId, "caller"));
+  const session = db.sessionForToken(db.createLink(F, "ajji", "caller"));
   assert.deepEqual({ ...session }, { familyId: F, memberId: "ajji", role: "caller", kind: "sample" });
 
   // A new real family sees none of it

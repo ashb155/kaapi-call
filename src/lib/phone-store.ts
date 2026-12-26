@@ -4,9 +4,10 @@ import type { CallLogEntry } from "./types";
 
 // Keeps what someone recorded and the server hasn't confirmed on this phone, so a reload doesn't lose it.
 // note-box.ts and recap-box.ts hold what is on screen; this only stores and loads it. Each row belongs to
-// one person's id, and only that person's rows are ever read.
+// one person's id, and only that person's rows are ever shown.
 
-export type KeptRow = { id: string; meId: string } & (
+/** `sampleAt`: when a sample's visitor left it. Without it a row is a real family's, or from before there was a mark. */
+export type KeptRow = { id: string; meId: string; sampleAt?: number } & (
   | { kind: "note"; note: UnsentRecording }
   | { kind: "recap"; call: CallLogEntry; text: string; audio: Blob | null }
   | { kind: "words"; call: CallLogEntry; text: string } // typed for a call, not saved yet
@@ -86,10 +87,6 @@ function writeGone(add: string[], done: string[]) {
   }
 }
 
-const sample = new Set<string>();
-/** For the sample family. All its visitors are one person, so the next one on this phone would get what is stored. */
-export const keepNothingFor = (meId: string) => sample.add(meId);
-
 /** True when the phone couldn't store it, so it lasts only until the page closes. */
 export const onlyHere = (id: string) => refused.has(id);
 
@@ -98,19 +95,38 @@ export const recordingNow = new Set<object>();
 /** Whether closing the page now would lose a recording. */
 export const wouldLose = () => recordingNow.size > 0 || unstored.size > 0;
 
+const samples = new Set<string>(); // the server said these are visitors of a sample
+const ended = new Set<string>(); // and that these ones' sample is over
+export const markSample = (meId: string) => void samples.add(meId);
+export const isOver = (meId: string) => ended.has(meId);
+/** Every sample this page has shown is over, except the one of `open`. */
+export function endSamples(open: string | null): string[] {
+  for (const meId of samples) if (meId !== open) ended.add(meId);
+  return [...ended];
+}
+
+/** Removes the rows marked as a sample's that `goes` picks. sample-leftovers.ts says when. */
+export async function dropSampleRows(goes: (row: { meId: string; sampleAt: number }) => boolean): Promise<void> {
+  // After the writes under way, but without their time limit: on a slow phone this must not stop them later
+  const rows = ((await last.then(() => run("readonly", (kept) => kept.getAll())).catch(() => [])) ?? []) as KeptRow[];
+  const drop = rows.filter((row) => row.sampleAt !== undefined && goes({ meId: row.meId, sampleAt: row.sampleAt }));
+  await store([], drop.map((row) => row.id));
+}
+
 /** Stores and deletes in one go. Never throws: ask `onlyHere` how it went. */
-export async function store(all: KeptRow[], drop: string[] = []): Promise<void> {
-  for (const row of all) {
+export async function store(rows: KeptRow[], drop: string[] = []): Promise<void> {
+  rows = rows
+    .filter((row) => !ended.has(row.meId))
+    .map((row) => (samples.has(row.meId) ? { ...row, sampleAt: Date.now() } : row));
+  for (const row of rows) {
     gone.delete(row.id);
     if (row.kind === "note" || (row.kind === "recap" && row.audio)) unstored.add(row.id);
-    if (sample.has(row.meId)) refused.add(row.id);
   }
   for (const id of drop) {
     gone.add(id);
     unstored.delete(id);
   }
-  writeGone(drop, all.map((row) => row.id));
-  const rows = all.filter((row) => !sample.has(row.meId));
+  writeGone(drop, rows.map((row) => row.id));
   if (!rows.length && !drop.length) return;
   try {
     await inTurn(async () => {
@@ -141,7 +157,6 @@ export async function store(all: KeptRow[], drop: string[] = []): Promise<void> 
 
 /** What this person left unsent. Nobody else's is read. */
 export async function load(meId: string): Promise<KeptRow[]> {
-  if (sample.has(meId)) return [];
   const rows = ((await inTurn(() => run("readonly", (kept) => kept.index("meId").getAll(meId))).catch(() => [])) ?? []) as any[];
   const left = goneBefore().filter((id) => rows.some((row) => row.id === id));
   if (left.length) store([], left);

@@ -6,13 +6,14 @@ import { getDaysUntilSundayLabel, LANGUAGES } from "@/lib/languages";
 import { fetchAs, newId, useDraft } from "@/lib/drafts";
 import { downloadReminderIcs, formatReminderWhen } from "@/lib/reminders";
 import { canUse } from "@/lib/features";
+import { TOO_LONG } from "@/lib/note-length";
 import { useUnsent } from "@/lib/phone-store";
 import { othersWaiting, unsavedIn, waitingBoxes } from "@/lib/recap-box";
 import { eveningFor, formatBoth, isTimeZone } from "@/lib/when";
 import { AfterCall, callsToList, Recaps, REMOVED, Unsaved } from "./AfterCall";
 import { AskFamilyBar } from "./AskFamilyBar";
 import { Problem, useProblem } from "./Message";
-import { BUTTON, daysWords, firstName, QUIET, RadarCard, recapSource, whenWords } from "./RadarCard";
+import { BUTTON, daysWords, firstName, QUIET, RadarCard, recapSource, SAMPLE_TAG, SAMPLE_VOICE, whenWords } from "./RadarCard";
 import { callingFirst, type RadarCard as Card } from "@/lib/radar";
 import type { Session } from "@/lib/session";
 import type {
@@ -103,6 +104,7 @@ export function TodayTab({
   onSay,
 }: TodayTabProps) {
   const meId = session.memberId;
+  const isSample = session.kind === "sample";
   const [confirmNoteId, setConfirmNoteId] = useState<string | null>(null);
   const [openCallId, setOpenCallId] = useState<string | null>(null); // the call just logged, or one being added to
   const [asked, setAsked] = useState(() => askedBefore(meId));
@@ -269,6 +271,13 @@ export function TodayTab({
     <div className="space-y-5 pb-6">
       {/* Radar: who needs a call, most urgent first */}
       <section className="space-y-3" aria-labelledby="radar-title">
+        {/* Above the heading, because the first card keeps Call in reach only right after it */}
+        {isSample && others.length > 0 && (
+          <p className="px-0.5 text-sm text-[#4E3F33]">
+            You are {firstName(memberMap.get(meId))} in a made-up family. Open Notes, record one as{" "}
+            {firstName(others[0])}, and see it change this page.
+          </p>
+        )}
         <h2 ref={heading} tabIndex={-1} id="radar-title" className="focus:outline-none px-0.5 font-display text-2xl font-semibold leading-tight text-[#231A14]">
           Who needs a call?
         </h2>
@@ -277,6 +286,7 @@ export function TodayTab({
           <AfterCall
             key={openCall.id}
             meId={meId}
+            kind={session.kind}
             call={openCall}
             member={memberMap.get(openCall.memberId)}
             onData={onData}
@@ -316,7 +326,7 @@ export function TodayTab({
               followUp={followUp}
               followUpFrom={recapSource(followUp, meId, members)}
               missedAt={lastTry?.outcome === "no_answer" ? lastTry.calledAt : undefined}
-              isSample={session.kind === "sample"}
+              isSample={isSample}
               displayLang={displayLang}
               seniorMode={seniorMode}
               asking={member.id === askingId}
@@ -508,6 +518,7 @@ export function TodayTab({
           return (
             <div key={rem.id} className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3">
               <p className="text-xs font-semibold text-[#2F6B55]">
+                {rem.source === "auto" && "Sample · "}
                 {firstName(member)} · {reminderWhen(rem)}
                 {rem.recurrence !== "once" && ` · ${rem.recurrence}`}
                 {from && ` · ${from}`}
@@ -554,7 +565,7 @@ export function TodayTab({
         <div className="mb-2 flex items-center justify-between">
           <div>
             <p className="text-xs font-bold text-[#2F6B55]">
-              This week
+              This week{isSample && " · Sample people"}
             </p>
             <p className="font-display text-base font-semibold text-[#231A14]">
               {reached} of {totalMembers} reached
@@ -658,6 +669,7 @@ export function TodayTab({
                     <span className="min-w-0 text-xs font-semibold wrap-anywhere text-[#231A14]">
                       {member?.name.split(" ")[0] || "Family"}
                     </span>
+                    {isSample && <span className={SAMPLE_TAG}>Sample</span>}
                     {String(note.language) !== "unknown" && (
                       <span className="rounded-md bg-[#FAF5EC] px-1.5 py-0.5 text-[10px] font-medium text-[#6E5B4B]">
                         {LANGUAGES[note.language]?.nativeLabel || note.language}
@@ -704,14 +716,19 @@ export function TodayTab({
                 )}
                 {note.status === "failed" && (
                   <div className="flex items-center justify-between gap-2 text-sm text-[#8A3416]">
-                    <span>We couldn&apos;t read this one.{note.audioUrl && " Tap to listen."}</span>
-                    <button
-                      type="button"
-                      onClick={() => onRetryNote(note.id)}
-                      className={`${BUTTON} shrink-0 bg-[#9F3E1E] text-white`}
-                    >
-                      Try again
-                    </button>
+                    <span>
+                      {note.failReason === "too_long" ? TOO_LONG : "We couldn't read this one."}
+                      {note.audioUrl && " Tap to listen."}
+                    </span>
+                    {note.failReason !== "too_long" && (
+                      <button
+                        type="button"
+                        onClick={() => onRetryNote(note.id)}
+                        className={`${BUTTON} shrink-0 bg-[#9F3E1E] text-white`}
+                      >
+                        Try again
+                      </button>
+                    )}
                   </div>
                 )}
                 {translated && (
@@ -719,6 +736,9 @@ export function TodayTab({
                     <strong className="text-xs text-[#2F6B55]">{LANGUAGES[displayLang].nativeLabel}: </strong>
                     {translated}
                   </p>
+                )}
+                {note.audioUrl && note.sourceMode === "demo" && (
+                  <p className="mt-2 text-xs text-[#4E3F33]">{SAMPLE_VOICE}</p>
                 )}
                 {note.audioUrl && (
                   <audio

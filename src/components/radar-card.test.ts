@@ -172,7 +172,7 @@ test("the recap form shows what isn't saved, also when it is opened again", () =
   const call: CallLogEntry = { id: "c", memberId: "ajji", callerId: "me", outcome: "spoke", calledAt: "2026-12-25T10:00:00.000Z", recaps: [] };
   const recap = { id: "r", text: "Hello.", createdAt: "", triedAt: "", status: "ready" as const };
   const open = (recaps: CallLogEntry["recaps"], meId = "me") =>
-    renderToStaticMarkup(createElement(AfterCall, { meId, call: { ...call, recaps }, member: member(), onData: none, onClose: none, onSay: none }));
+    renderToStaticMarkup(createElement(AfterCall, { meId, kind: "real", call: { ...call, recaps }, member: member(), onData: none, onClose: none, onSay: none }));
   assert.match(open([]), /<textarea/);
   assert.doesNotMatch(open([recap]), /<textarea/);
   writeWords("me", call, "And more.");
@@ -184,7 +184,7 @@ test("the recap form shows what isn't saved, also when it is opened again", () =
 
 test("someone removed: nothing is said to be unsaved when nothing is", () => {
   const call: CallLogEntry = { id: "done", memberId: "ajji", callerId: "me", outcome: "spoke", calledAt: "2026-12-25T10:00:00.000Z", recaps: [] };
-  const html = renderToStaticMarkup(createElement(AfterCall, { meId: "me", call, onData: none, onClose: none, onSay: none }));
+  const html = renderToStaticMarkup(createElement(AfterCall, { meId: "me", kind: "real", call, onData: none, onClose: none, onSay: none }));
   assert.match(html, /This person was removed from your family\./);
   assert.doesNotMatch(html, /can&#x27;t be saved/);
 });
@@ -192,7 +192,7 @@ test("someone removed: nothing is said to be unsaved when nothing is", () => {
 test("a refused recap says why, never that the call is saved, and its recordings can be heard", () => {
   const call: CallLogEntry = { id: "gone", memberId: "ajji", callerId: "me", outcome: "spoke", calledAt: "2026-12-25T10:00:00.000Z", recaps: [] };
   const open = (who?: FamilyMember) =>
-    renderToStaticMarkup(createElement(AfterCall, { meId: "me", call, member: who, onData: none, onClose: none, onSay: none }));
+    renderToStaticMarkup(createElement(AfterCall, { meId: "me", kind: "real", call, member: who, onData: none, onClose: none, onSay: none }));
   keepRecording("me", call, new Blob(["one"]));
   keepRecording("me", call, new Blob(["two"]));
   writeWords("me", call, "She is well.");

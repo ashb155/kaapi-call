@@ -12,12 +12,13 @@ import {
   getVoiceNote,
   insertPendingNote,
   insertPendingRecap,
+  isSampleFamily,
   settleRecap,
 } from "./db";
 import { isSupportedLang } from "./languages";
 import { splitSentences } from "./radar";
 import { readNote } from "./read-note";
-import { chatCompletionJson, hasSarvamKey, transcribeAudio, translateText, type SttResult } from "./sarvam";
+import { chatCompletionJson, hasSarvamKey, TooLong, transcribeAudio, translateText, type SttResult } from "./sarvam";
 import { deleteMediaByUrl, resolveMediaUrl, saveUploadedMedia } from "./storage";
 import type { CallRecap, MoodTag, SupportedLang, VoiceNote } from "./types";
 import { eveningFor, isTimeZone } from "./when";
@@ -104,7 +105,7 @@ export async function processNote(familyId: string, noteId: string): Promise<voi
 
     if (note.audioUrl) {
       if (!hasSarvamKey()) return failVoiceNote(familyId, noteId, "no_key", startedAt);
-      const stt = await hear(note.audioUrl, isSupportedLang(note.language) ? note.language : "unknown");
+      const stt = await hear(familyId, note.audioUrl, isSupportedLang(note.language) ? note.language : "unknown");
       if (!stt.transcript) return failVoiceNote(familyId, noteId, "no_speech", startedAt);
       // Words typed alongside a recording are kept too
       note.originalTranscript = [note.originalTranscript, stt.transcript].filter(Boolean).join("\n");
@@ -112,7 +113,8 @@ export async function processNote(familyId: string, noteId: string): Promise<voi
     }
 
     const speaker = getMemberById(familyId, note.memberId);
-    const languages = [...new Set<SupportedLang>(["en-IN", ...getMembers(familyId).map((m) => m.preferredLang)])];
+    const theirs = [...new Set<SupportedLang>(["en-IN", ...getMembers(familyId).map((m) => m.preferredLang)])];
+    const languages = isSampleFamily(familyId) ? theirs.filter((l) => SAMPLE_LANGUAGES.includes(l)) : theirs;
     const words = note.originalTranscript;
     const [analysis, reading] = await Promise.all([
       analyse(speaker, note.language, words),
@@ -139,7 +141,7 @@ export async function processNote(familyId: string, noteId: string): Promise<voi
   } catch (err) {
     console.error(`Voice note ${noteId} could not be read:`, err instanceof Error ? err.message : err);
     try {
-      failVoiceNote(familyId, noteId, "service", startedAt);
+      failVoiceNote(familyId, noteId, err instanceof TooLong ? "too_long" : "service", startedAt);
     } catch (dbErr) {
       // Still marked processing, so it turns into "interrupted" with a retry after 5 minutes
       console.error(`Voice note ${noteId} could not be marked failed:`, dbErr);
@@ -147,16 +149,26 @@ export async function processNote(familyId: string, noteId: string): Promise<voi
   }
 }
 
-/** Speech to text for a saved recording. */
-async function hear(audioUrl: string, language: SupportedLang | "unknown"): Promise<SttResult> {
+// A sample's people can't be changed. This is a second wall, because each language more is paid for in every note.
+const SAMPLE_LANGUAGES: SupportedLang[] = ["en-IN", "kn-IN", "hi-IN"];
+
+// More than anyone says in 30 seconds, so a sample's visitor can't have a whole book translated
+const SAMPLE_HEARD_MAX = 800;
+
+/** Speech to text for a saved recording. In a sample it takes 30 seconds at most, or throws TooLong. */
+async function hear(familyId: string, audioUrl: string, language: SupportedLang | "unknown"): Promise<SttResult> {
   const media = resolveMediaUrl(audioUrl);
   if (!media) throw new Error("The recording is missing from disk");
-  return transcribeAudio(
+  const sample = isSampleFamily(familyId);
+  const heard = await transcribeAudio(
     new Blob([fs.readFileSync(media.absPath)], { type: media.contentType }),
     path.basename(media.absPath),
     language,
-    "codemix"
+    "codemix",
+    sample
   );
+  if (sample && heard.transcript.length > SAMPLE_HEARD_MAX) throw new TooLong();
+  return heard;
 }
 
 /** What the AI made of the words, or nothing at all if it failed. The caller checks every field. */
@@ -242,7 +254,7 @@ export async function processRecap(familyId: string, recapId: string): Promise<v
     let words = recap.text;
     if (recap.audioUrl) {
       if (!hasSarvamKey()) return void settle({ failReason: "no_key" });
-      const { transcript } = await hear(recap.audioUrl, "unknown");
+      const { transcript } = await hear(familyId, recap.audioUrl, "unknown");
       words = [words, transcript].filter(Boolean).join("\n");
       if (!words) return void settle({ failReason: "no_speech" });
     }
@@ -265,7 +277,7 @@ export async function processRecap(familyId: string, recapId: string): Promise<v
   } catch (err) {
     console.error(`Recap ${recapId} could not be read:`, err instanceof Error ? err.name : err);
     try {
-      settle({ failReason: "service" });
+      settle({ failReason: err instanceof TooLong ? "too_long" : "service" });
     } catch (dbErr) {
       // Still marked processing, so it turns into "interrupted" with a retry after 5 minutes
       console.error(`Recap ${recapId} could not be marked failed:`, dbErr);

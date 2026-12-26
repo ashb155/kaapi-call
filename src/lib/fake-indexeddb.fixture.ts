@@ -29,6 +29,7 @@ Object.assign(globalThis, {
                 changes.push((rows) => rows.set(row.id, copy));
               },
               delete: (id: string) => changes.push((rows) => rows.delete(id)),
+              getAll: () => ({ result: structuredClone([...phone.rows.values()]) }),
               index: () => ({ getAll: (meId: string) => ({ result: structuredClone([...phone.rows.values()].filter((r) => r.meId === meId)) }) }),
             }),
           };

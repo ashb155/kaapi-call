@@ -4,7 +4,7 @@ import { deleteMember, getFullState, getMemberById, updateMember } from "@/lib/d
 import { privateRoute } from "@/lib/session";
 import type { SupportedLang } from "@/lib/types";
 
-export const PATCH = privateRoute({ body: "json" }, async ({ session, params: { id }, body: sent }) => {
+export const PATCH = privateRoute({ body: "json", changesFamily: true }, async ({ session, params: { id }, body: sent }) => {
   try {
     const body = sent as {
       name?: string;
@@ -18,9 +18,6 @@ export const PATCH = privateRoute({ body: "json" }, async ({ session, params: { 
     };
 
     if (body.role !== undefined) {
-      if (session.kind === "sample") {
-        return NextResponse.json({ error: "The sample family has no private links." }, { status: 403 });
-      }
       if (body.role !== "caller" && body.role !== "elder") {
         return NextResponse.json({ error: "Choose what this person can do." }, { status: 400 });
       }
@@ -51,7 +48,7 @@ export const PATCH = privateRoute({ body: "json" }, async ({ session, params: { 
   }
 });
 
-export const DELETE = privateRoute({}, async ({ session, params: { id } }) => {
+export const DELETE = privateRoute({ changesFamily: true }, async ({ session, params: { id } }) => {
   try {
     // So a family always has someone left who can open it
     if (id === session.memberId) {

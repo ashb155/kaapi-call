@@ -1,12 +1,16 @@
 import { after, NextResponse } from "next/server";
 import { getFullState, getVoiceNote, restartVoiceNote } from "@/lib/db";
 import { processNote } from "@/lib/process-note";
+import { overBudget } from "@/lib/sample-budget";
 import { privateRoute } from "@/lib/session";
 
 export const POST = privateRoute({}, async ({ session, params: { id } }) => {
   try {
     // Started here, not inside after(): a callback never runs if the phone has already hung up
-    if (restartVoiceNote(session.familyId, id)) after(processNote(session.familyId, id));
+    let over = null as NextResponse | null;
+    const restarted = restartVoiceNote(session.familyId, id, () => !(over = overBudget(session, "notes")));
+    if (over) return over;
+    if (restarted) after(processNote(session.familyId, id));
 
     const note = getVoiceNote(session.familyId, id);
     if (!note) {
