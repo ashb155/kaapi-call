@@ -89,6 +89,9 @@ export interface EpisodeSegment {
   durationHintSec: number;
   audioUrl?: string; // persisted /api/media/tts/<hash>.wav
   audioBase64?: string;
+  language?: SupportedLang; // when it is not the show's own
+  recording?: true; // someone's own voice, from a real family's note
+  translation?: true; // of the recording before it, read by the app
 }
 
 /** What was said about a call afterwards: typed, spoken or both. */
