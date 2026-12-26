@@ -669,7 +669,7 @@ export function TodayTab({
                     <span className="min-w-0 text-xs font-semibold wrap-anywhere text-[#231A14]">
                       {member?.name.split(" ")[0] || "Family"}
                     </span>
-                    {note.sourceMode === "demo" && <span className={SAMPLE_TAG}>Sample</span>}
+                    {isSample && <span className={SAMPLE_TAG}>Sample</span>}
                     {String(note.language) !== "unknown" && (
                       <span className="rounded-md bg-[#FAF5EC] px-1.5 py-0.5 text-[10px] font-medium text-[#6E5B4B]">
                         {LANGUAGES[note.language]?.nativeLabel || note.language}

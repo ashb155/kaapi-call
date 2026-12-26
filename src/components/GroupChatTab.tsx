@@ -365,7 +365,7 @@ export function GroupChatTab({
                       <span className="text-[11px] font-bold text-[#231A14]">
                         {member?.name.split(" ")[0] || "Family"}
                       </span>
-                      {note.sourceMode === "demo" && <span className={SAMPLE_TAG}>Sample</span>}
+                      {session.kind === "sample" && <span className={SAMPLE_TAG}>Sample</span>}
                       <span className="text-[10px] text-[#6E5B4B]">{member?.city || ""}</span>
                       {String(note.language) !== "unknown" && (
                         <span className="rounded bg-[#FAF5EC] px-1.5 py-0.5 text-[9px] font-semibold text-[#6E5B4B]">

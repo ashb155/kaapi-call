@@ -2,20 +2,26 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, mock, test } from "node:test";
+import { Mic } from "lucide-react";
 import React, { createElement, isValidElement, type ComponentType, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { canUse } from "@/lib/features";
 import { dropNote, keepNote, waitingNotes } from "@/lib/note-box";
+import { markSample } from "@/lib/phone-store";
 import { boxOf, keepRecording, removeUnsaved, saveRecap, unsavedIn, waitingBoxes } from "@/lib/recap-box";
-import { SEED_MEMORIES } from "@/lib/seed";
+import { SEED_EPISODE, SEED_MEMORIES } from "@/lib/seed";
 import { MAX_UPLOAD_BYTES, type CallLogEntry, type FamilyMember, type VoiceNote } from "@/lib/types";
 import { Unsaved } from "./AfterCall";
 import { FamilySheet } from "./FamilySheet";
+import { AskFamilyBar } from "./AskFamilyBar";
 import { GroupChatTab } from "./GroupChatTab";
 import { KaapiCallApp } from "./KaapiCallApp";
 import { MemoriesTab } from "./MemoriesTab";
 import { useProblem } from "./Message";
+import { RadioTab } from "./RadioTab";
 import { RadarCard } from "./RadarCard";
 import { RemoveButton } from "./RemoveButton";
+import { StartForm } from "./StartForm";
 import { TodayTab } from "./TodayTab";
 
 const none = () => {};
@@ -231,10 +237,11 @@ test("the open app asks before a recording is lost, never in front of a call, an
     }
     await look(refused({ ended: true }));
     assert.deepEqual([waitingNotes("second").length, waitingNotes("me").length], [0, 1]);
-    // The real family opens on this page, and then one more sample
-    for (const [memberId, kind] of [["me", "real"], ["third", "sample"]]) {
+    // One more sample, then the real family's link, which says nothing about a sample, then another sample
+    for (const [memberId, kind, fourths] of [["fourth", "sample", 0], ["me", "real", 1], ["third", "sample", 0]] as const) {
       await look(() => Response.json({ session: { ...session, memberId, kind } }));
-      assert.equal(waitingNotes("me").length, 1, kind);
+      assert.deepEqual([waitingNotes("me").length, waitingNotes("fourth").length], [1, fourths], memberId);
+      if (memberId === "fourth") left("r4", "fourth");
     }
   } finally {
     cleanups.forEach((undo) => undo?.());
@@ -298,16 +305,84 @@ test("everything pre-made says Sample, and an AI voice is never called somebody'
     });
   assert.match(notes({}), />Sample<.*>AI voice</);
   assert.match(notes({ audioUrl: "/sample/ajji.wav" }), />Sample<.*>Sample recording, AI voice</);
-  assert.doesNotMatch(notes({ sourceMode: "live", audioUrl: "/api/media/notes/a.webm" }), />Sample<|AI voice/);
+  // A visitor's own recording as Ajji: she is still a sample person, and it is no AI voice
+  const own = notes({ sourceMode: "live", audioUrl: "/api/media/notes/a.webm" });
+  assert.match(own, />Sample</);
+  assert.doesNotMatch(own, /AI voice/);
 
   const people = (kind: "real" | "sample") =>
     html(FamilySheet, { session: { ...session, kind }, open: true, onClose: none, family: null, members: [ajji], onFamilyRenamed: none, onMembersChanged: none });
   assert.match(people("sample"), /Sample · /);
   assert.doesNotMatch(people("real"), /Sample/);
+  // The server refuses these in a sample, so they aren't offered
+  assert.doesNotMatch(people("sample"), /<input|Edit Ajji|Delete Ajji|Add Family Member|Save/);
+  assert.match(people("sample"), /This sample can&#x27;t be changed/);
+  for (const offer of [/<input/, /Edit Ajji/, /Delete Ajji/, /Add Family Member/]) assert.match(people("real"), offer);
 
   const photos = html(MemoriesTab, {
     meId: "me", canChange: false, members: [ajji], displayLang: "en-IN", seniorMode: false, appMode: "live", onMemoriesUpdated: none, onDeleteMemory: none,
     memories: SEED_MEMORIES.map((m) => ({ ...m, createdAt: "" })),
   });
   assert.equal(photos.match(/>Sample photo, made by AI</g)?.length, SEED_MEMORIES.length);
+});
+
+test("a note on Radar says Sample beside a sample person's name, whoever recorded it", () => {
+  const note = { id: "n", memberId: "ajji", createdAt: "2026-12-25T10:00:00.000Z", durationSec: 3, language: "en-IN", originalTranscript: "Words.", englishSummary: "", translations: {}, mood: "", urgency: "calm", sourceLabel: "mic", sourceMode: "live", status: "ready" } as VoiceNote;
+  const radar = (kind: "real" | "sample") =>
+    html(TodayTab, {
+      session: { ...session, kind }, members: [ajji], radar: [], notes: [note], callLogs: [], reminders: [], stats: null, displayLang: "en-IN", seniorMode: false,
+      onOpenDrop: none, onOpenFamily: none, onData: none, onDeleteNote: none, onRetryNote: none, onRemindersChanged: none, onSay: none,
+    });
+  assert.match(radar("sample"), />Ajji<\/span><span[^>]*>Sample</);
+  assert.doesNotMatch(radar("real"), />Sample</);
+});
+
+test("the start page's form clears a sample's things only when it is told that the sample is over", async () => {
+  const opened = async (sampleOver: boolean) => {
+    const effects: (() => void)[] = [];
+    const real = React.useEffect;
+    React.useEffect = (effect) => void effects.push(effect);
+    try {
+      html(StartForm, { signedIn: false, sampleFirst: true, openedAs: null, sampleOver }); // as at /start?sample=ended
+    } finally {
+      React.useEffect = real;
+    }
+    effects.forEach((effect) => effect());
+    for (let i = 0; i < 20; i++) await new Promise(setImmediate);
+    return waitingNotes("visitor").length;
+  };
+  markSample("visitor");
+  keepNote({ id: "v", meId: "visitor", memberId: "visitor", audioBlob: new Blob(["x"]), filename: "a.webm", sourceLabel: "mic", durationSec: 1 });
+  assert.deepEqual([await opened(false), await opened(true)], [1, 0]);
+});
+
+test("no recorder of its own, without the 25 seconds, can be reached in a sample", async () => {
+  // They are rebuilt on useRecorder when they open to real families. A new one has to be looked at here.
+  const src = path.join(__dirname, "..");
+  const own = (fs.readdirSync(src, { recursive: true }) as string[])
+    .filter((f) => /\.tsx?$/.test(f) && !/\.(test|fixture)\.|use-recorder/.test(f) && fs.readFileSync(path.join(src, f), "utf8").includes("new MediaRecorder"))
+    .map((f) => path.basename(f, ".tsx"));
+  assert.deepEqual(own.sort(), ["AskFamilyBar", "MemoriesTab", "RadioTab"]);
+
+  const sample = { ...session, kind: "sample" as const };
+  const today = drawn(TodayTab, {
+    session: sample, members: [ajji], radar: [], notes: [], callLogs: [], reminders: [], stats: null, displayLang: "en-IN", seniorMode: false,
+    onOpenDrop: none, onOpenFamily: none, onData: none, onDeleteNote: none, onRetryNote: none, onRemindersChanged: none, onSay: none,
+  });
+  assert.equal(today.some((e) => e.type === AskFamilyBar), false);
+
+  // A button that records has a microphone on it
+  const radio = (kind: "real" | "sample") =>
+    drawn(RadioTab, {
+      session: { ...session, kind }, episode: SEED_EPISODE, episodes: [SEED_EPISODE], members: [ajji], notes: [], displayLang: "en-IN", seniorMode: false, appMode: "live",
+      onChangeLang: none, onSelectEpisode: none, onEpisodeGenerated: none, onQuickReplySaved: none, onNotSent: none,
+    });
+  const memories = (canChange: boolean) =>
+    drawn(MemoriesTab, {
+      meId: "me", canChange, members: [ajji], displayLang: "en-IN", seniorMode: false, appMode: "live", onMemoriesUpdated: none, onDeleteMemory: none,
+      memories: SEED_MEMORIES.map((m) => ({ ...m, createdAt: "" })),
+    });
+  const mic = (all: { type: unknown }[]) => all.some((e) => e.type === Mic);
+  assert.deepEqual([mic(radio("real")), mic(radio("sample"))], [true, false]);
+  assert.deepEqual([mic(memories(true)), mic(memories(canUse(sample, "memories", "change")))], [true, false]);
 });

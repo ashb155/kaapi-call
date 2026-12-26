@@ -176,7 +176,8 @@ test("one copy can't reach another: the same doors as between two real families"
     ["voice of", call("api/tts", { ...asB, json: { text: "x", memberId: ajji } })],
     ...a.files.map((url): [string, Promise<Response>] => [url, getMedia(url, b.cookie)]),
   ];
-  for (const [what, answer] of tries) assert.equal((await answer).status, 404, what);
+  // Nobody in a sample can change people at all, so those two are refused before anything is looked for
+  for (const [what, answer] of tries) assert.equal((await answer).status, what.endsWith(" member") ? 403 : 404, what);
   assert.equal(JSON.stringify(await getState(a.cookie)), before);
   assert.equal(JSON.stringify(await getState(b.cookie)), ofB);
   for (const secret of ["Private", a.familyId, a.me, note.id, note.audioUrl, callId, recap.id, a.cookie]) {
@@ -717,5 +718,109 @@ test("only what the app itself plays is shared: anything else stays in its copy 
     for (const pace of [0.96, 0.961, 1.7, -3, 1e9, "0.88", null]) urls.add((await (await speak(cookie, "Same", { pace })).json()).audioUrl);
     assert.equal(urls.size, 1);
     assert.notEqual((await (await speak(cookie, "Same", { pace: 0.88 })).json()).audioUrl, [...urls][0]);
+  }
+});
+
+test("the sample family can't be changed, and a real one can", async () => {
+  const v = await visit();
+  const real = await enter(await startFamily());
+  const change = async (who: Visitor, id: string) => {
+    const as = { cookie: who.cookie };
+    return [
+      await call("api/members", { ...as, json: { name: "Kamala", preferredLang: "ta-IN" } }),
+      await call("api/members/[id]", { ...as, method: "PATCH", json: { preferredLang: "ta-IN" }, params: { id } }),
+      await call("api/family", { ...as, method: "PATCH", json: { name: "Mine" } }),
+      await call("api/members/[id]", { ...as, method: "DELETE", params: { id } }),
+    ];
+  };
+  const { members, family } = await getState(v.cookie);
+  for (const res of await change(v, v.id("Ajji"))) {
+    assert.deepEqual([res.status, (await res.json()).error], [403, "You can't change the sample family. Start your own family to do that."]);
+  }
+  const now = await getState(v.cookie);
+  assert.deepEqual([now.members, now.family], [members, family]);
+  // The old shared sample too
+  const shared = db.createLink(db.SAMPLE_FAMILY_ID, "diya", "caller");
+  for (const res of await change({ ...v, cookie: shared }, "ajji")) assert.equal(res.status, 403);
+
+  const { member } = await (await call("api/members", { cookie: real.cookie, json: { name: "Nani" } })).json();
+  for (const res of await change(real, member.id)) assert.equal(res.status, 200);
+  assert.deepEqual((await getState(real.cookie)).family.name, "Mine");
+
+  // Every route that can write to these two tables is one of the ones above, or makes a family or a link
+  const lib = fs.readFileSync(path.join(__dirname, "db.ts"), "utf8");
+  const parts = lib.split(/^(export )?function /m); // text, "export " or nothing, text, ...
+  const writers: string[] = [];
+  for (let i = 1; i < parts.length; i += 2) {
+    const changes = /(INTO|UPDATE|DELETE FROM) (members|families)\b/.test(parts[i + 1]) || writers.some((w) => new RegExp(`\\b${w}\\(`).test(parts[i + 1]));
+    if (parts[i] && changes) writers.push(/^\w+/.exec(parts[i + 1])![0]);
+  }
+  for (const name of ["createFamily", "createLink", "deleteMember", "insertMember", "updateFamilyName", "updateMember"]) assert.ok(writers.includes(name), name);
+  const using = (fs.readdirSync(API, { recursive: true }) as string[])
+    .map((f) => f.replaceAll("\\", "/"))
+    .filter((f) => f.endsWith("route.ts") && new RegExp(`\\b(${writers.join("|")})\\(`).test(fs.readFileSync(path.join(API, f), "utf8")));
+  assert.deepEqual(using.sort(), ["families/route.ts", "family/route.ts", "links/route.ts", "members/[id]/route.ts", "members/route.ts"]);
+});
+
+test("a sample's note is translated into its three languages only, whoever is in the family", async () => {
+  const { familyId, cookie } = await visit();
+  const real = await enter(await startFamily());
+  const translated: string[] = [];
+  const answer = globalThis.fetch;
+  globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+    if (String(url).endsWith("/translate")) translated.push(JSON.parse(String(init?.body)).target_language_code);
+    return answer(url as string, init);
+  }) as typeof fetch;
+  for (const lang of ["ta-IN", "te-IN"] as const) {
+    for (const id of [familyId, real.familyId]) db.insertMember(id, { name: lang, preferredLang: lang });
+  }
+  heard = "One. Two."; // more than one sentence, so the quoted one is translated apart
+  await send(cookie);
+  assert.deepEqual([...new Set(translated)].sort(), ["hi-IN", "kn-IN"]);
+  translated.length = 0;
+  await send(real.cookie);
+  assert.deepEqual([...new Set(translated)].sort(), ["ta-IN", "te-IN"]);
+});
+
+test("a copy is deleted 10 minutes after it ended and not before, so what was arriving is finished with", async () => {
+  const [early, late] = [await visit(), await visit()];
+  setAge(early.familyId, 24 + 9 / 60);
+  setAge(late.familyId, 24 + 11 / 60);
+  await visit();
+  assert.deepEqual([families().includes(early.familyId), families().includes(late.familyId)], [true, false]);
+});
+
+test("the start page: only the server's own word that this phone's sample ended clears it, never the address", async () => {
+  Object.assign(globalThis, { React: require("react") }); // Next adds it to a page by itself
+  const headers = require("next/headers");
+  const { default: StartPage } = require("../app/start/page");
+  const { StartForm } = require("../components/StartForm");
+  const real = headers.cookies;
+  let cookie = "";
+  Object.defineProperty(headers, "cookies", { configurable: true, value: async () => ({ get: () => (cookie ? { value: cookie } : undefined) }) });
+  const given = async (sample?: string) => {
+    let props: { sampleOver: boolean; sampleFirst: boolean; openedAs: string | null } | undefined;
+    const look = (node: any): void => {
+      if (Array.isArray(node)) return node.forEach(look);
+      if (node?.type === StartForm) props = node.props;
+      if (node?.props) look(node.props.children);
+    };
+    look(await StartPage({ searchParams: Promise.resolve({ sample }) }));
+    return [props!.sampleOver, props!.sampleFirst, props!.openedAs];
+  };
+  try {
+    assert.deepEqual(await given("ended"), [false, true, null]); // anyone can send this address
+    const v = await visit();
+    cookie = v.cookie;
+    assert.deepEqual(await given("ended"), [false, true, v.me]); // an old link, while another sample is open
+    setAge(v.familyId, 25);
+    assert.deepEqual(await given(), [true, true, null]);
+    const family = await enter(await startFamily());
+    cookie = family.cookie;
+    assert.deepEqual(await given("ended"), [false, true, family.me]);
+    cookie = "not-a-link";
+    assert.deepEqual(await given("ended"), [false, true, null]);
+  } finally {
+    Object.defineProperty(headers, "cookies", { configurable: true, value: real });
   }
 });

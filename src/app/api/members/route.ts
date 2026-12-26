@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { checkContact } from "@/lib/contact";
-import { getFullState, insertMember } from "@/lib/db";
+import { getFullState, getMembers, insertMember } from "@/lib/db";
 import { privateRoute } from "@/lib/session";
 import type { SupportedLang } from "@/lib/types";
 
-export const POST = privateRoute({ body: "json" }, async ({ session, body: sent }) => {
+const MOST_PEOPLE = 30;
+
+export const POST = privateRoute({ body: "json", changesFamily: true }, async ({ session, body: sent }) => {
   try {
     const body = sent as {
       name?: string;
@@ -17,14 +19,17 @@ export const POST = privateRoute({ body: "json" }, async ({ session, body: sent 
       role?: "caller" | "elder";
     };
 
+    const contact = checkContact(sent);
+    if (typeof contact === "string") return NextResponse.json({ error: contact }, { status: 400 });
     if (!body.name?.trim()) {
       return NextResponse.json({ error: "Name is required" }, { status: 400 });
     }
     if (body.role && body.role !== "caller" && body.role !== "elder") {
       return NextResponse.json({ error: "Choose what this person can do." }, { status: 400 });
     }
-    const contact = checkContact(sent);
-    if (typeof contact === "string") return NextResponse.json({ error: contact }, { status: 400 });
+    if (getMembers(session.familyId).length >= MOST_PEOPLE) {
+      return NextResponse.json({ error: `A family can have ${MOST_PEOPLE} people at most.` }, { status: 400 });
+    }
 
     const member = insertMember(session.familyId, {
       ...contact,

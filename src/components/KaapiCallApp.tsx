@@ -555,7 +555,7 @@ export function KaapiCallApp() {
               onClick={() => setFamilyOpen(true)}
               className="min-h-11 rounded-xl border border-[#DFC9A6] bg-[#FAF5EC] px-3 text-[11px] font-semibold text-[#231A14] transition hover:border-[#2F6B55]"
             >
-              Manage Circle
+              {session?.kind === "sample" ? "See the family" : "Manage Circle"}
             </button>
           </div>
         </div>
@@ -653,8 +653,8 @@ export function KaapiCallApp() {
               <button
                 type="button"
                 onClick={() => setFamilyOpen(true)}
-                title="Manage family circle"
-                aria-label="Manage family circle"
+                title={session?.kind === "sample" ? "See the family" : "Manage family circle"}
+                aria-label={session?.kind === "sample" ? "See the family" : "Manage family circle"}
                 className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] text-[#6E5B4B] hover:border-[#2F6B55] hover:text-[#2F6B55]"
               >
                 <Users className="h-4 w-4" />
