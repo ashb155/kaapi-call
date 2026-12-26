@@ -1,6 +1,6 @@
 export const SITE_COOKIE = "kc_site";
 
-/** SHA-256 as hex. Web Crypto, because middleware runs on the Edge runtime. */
+/** SHA-256 as hex. Only ever given to someone who typed the password. */
 export async function siteToken(password: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(password));
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
