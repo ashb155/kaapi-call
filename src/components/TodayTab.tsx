@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useLayoutEffect, useRef, useState } from "react";
-import { Bell, CalendarPlus, Check, Mic, Plus, Radio, Sparkles, Trash2 } from "lucide-react";
+import { Bell, CalendarPlus, Check, Mic, Plus, Radio, Trash2 } from "lucide-react";
 import { getDaysUntilSundayLabel, LANGUAGES } from "@/lib/languages";
 import { fetchAs, newId, useDraft } from "@/lib/drafts";
 import { downloadReminderIcs, formatReminderWhen } from "@/lib/reminders";
@@ -336,10 +336,10 @@ export function TodayTab({
       <button
         type="button"
         onClick={onOpenDrop}
-        className="flex w-full items-center justify-between rounded-2xl border border-[#C2522D]/25 bg-[#FFFBF4] p-4 text-left shadow-sm transition hover:border-[#C2522D]/50 active:scale-[0.99]"
+        className="flex w-full items-center justify-between rounded-2xl border border-[#C2522D]/25 bg-[#FFFBF4] p-4 text-left transition hover:border-[#C2522D]/50 active:scale-[0.99]"
       >
         <div className="flex items-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#C2522D] text-white shadow-md shadow-[#C2522D]/25">
+          <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#C2522D] text-white">
             <Mic className="h-5 w-5" />
           </span>
           <div>
@@ -351,7 +351,6 @@ export function TodayTab({
             </p>
           </div>
         </div>
-        <Sparkles className="h-4 w-4 shrink-0 text-[#D99429]" />
       </button>
 
       {/* Calls that were made, so a recap can be added, heard or tried again later */}
@@ -551,7 +550,7 @@ export function TodayTab({
       </section>
 
       {others.length > 0 && (
-      <div className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3.5 shadow-sm">
+      <div className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3.5">
         <div className="mb-2 flex items-center justify-between">
           <div>
             <p className="text-xs font-bold text-[#2F6B55]">
@@ -602,15 +601,15 @@ export function TodayTab({
         <button
           type="button"
           onClick={onJumpToRadio}
-          className="group flex w-full items-center justify-between rounded-2xl border border-[#DFC9A6] bg-gradient-to-r from-[#231A14] to-[#3A281E] px-4 py-3 text-left text-[#FAF5EC] shadow-sm transition hover:brightness-105"
+          className="group flex w-full items-center justify-between rounded-2xl border border-[#3B2E25] bg-[#241B15] px-4 py-3 text-left text-[#FAF5EC] transition hover:bg-[#2F241C]"
         >
           <div className="flex items-center gap-3">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#D99429]/25 text-[#F4C465]">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-[#EAB85E]">
               <Radio className="h-4.5 w-4.5" />
             </span>
             <div>
-              <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#F4C465]">
-                Weekly Ritual · {notes.length} clips · {uniqueCities || 1} cities
+              <p className="text-[11px] font-medium text-[#EAB85E]">
+                Weekly ritual · {notes.length} clips · {uniqueCities || 1} cities
               </p>
               <p className="font-display text-sm font-medium">{sundayLabel}</p>
             </div>

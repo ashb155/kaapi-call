@@ -10,6 +10,7 @@ import { MAX_UPLOAD_BYTES, type CallLogEntry, type FamilyMember } from "@/lib/ty
 import { Unsaved } from "./AfterCall";
 import { GroupChatTab } from "./GroupChatTab";
 import { KaapiCallApp } from "./KaapiCallApp";
+import { MemoriesTab } from "./MemoriesTab";
 import { useProblem } from "./Message";
 import { RadarCard } from "./RadarCard";
 import { RemoveButton } from "./RemoveButton";
@@ -38,7 +39,7 @@ afterEach(() => ["me", "small", "big", "diya"].forEach(forgetVisitor)); // a rec
 
 test("the app opens on Radar", () => {
   const lit = [...html(KaapiCallApp, {}).matchAll(/<button[^>]*class="([^"]*)"[^>]*>(?:(?!<\/button>).)*>(Radar|Notes)<\/span><\/button>/g)];
-  assert.deepEqual(lit.map(([, look, name]) => [name, look.includes("text-[#C2522D]")]), [["Radar", true], ["Notes", false]]);
+  assert.deepEqual(lit.map(([, look, name]) => [name, look.includes("text-[#9F3E1E]")]), [["Radar", true], ["Notes", false]]);
 });
 
 test("We spoke sends the id made when Call was tapped", async () => {
@@ -61,6 +62,43 @@ test("We spoke sends the id made when Call was tapped", async () => {
     globalThis.fetch = before;
     Reflect.deleteProperty(globalThis, "sessionStorage");
   }
+});
+
+test("Memories: a blocked or missing microphone, or no key, says so and sends nothing", async () => {
+  const said: string[] = [];
+  let sent = 0;
+  let asked = 0;
+  const before = globalThis.fetch;
+  globalThis.fetch = async () => (sent++, Response.json({ memories: [] }));
+  const refuse = (name: string) =>
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: async () => { asked++; throw new DOMException("no", name); } },
+    });
+  const tapRecord = (appMode: "live" | "demo") =>
+    drawn(MemoriesTab, {
+      meId: "me", canChange: true, members: [ajji], displayLang: "kn-IN", seniorMode: false, appMode,
+      memories: [{ id: "m", title: "Photo", memberId: "ajji", yearLabel: "", placeLabel: "", interviewPrompt: { "en-IN": "Who?" }, createdAt: "", sourceMode: "live" }],
+      onMemoriesUpdated: () => said.push("SAVED"), onDeleteMemory: none, onError: (msg: string) => said.push(msg),
+    } as unknown as Parameters<typeof MemoriesTab>[0])
+      .find((e) => e.type === "button" && JSON.stringify(e.props.children).includes("Story"))!
+      .props.onClick();
+  try {
+    refuse("NotAllowedError");
+    await tapRecord("live");
+    refuse("NotFoundError");
+    await tapRecord("live");
+    assert.equal(asked, 2);
+    await tapRecord("demo"); // no key
+  } finally {
+    globalThis.fetch = before;
+    Reflect.deleteProperty(navigator, "mediaDevices");
+  }
+  assert.deepEqual([asked, sent], [2, 0]);
+  assert.match(said[0], /microphone is blocked.*Nothing was saved/);
+  assert.match(said[1], /No microphone is working.*Nothing was saved/);
+  assert.match(said[2], /can't be recorded/);
+  assert.equal(said.length, 3);
 });
 
 test("a held key on Remove is one tap", () => {

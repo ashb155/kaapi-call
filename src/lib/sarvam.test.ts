@@ -6,6 +6,7 @@ import {
   transcribeAudio,
   translateText,
 } from "./sarvam";
+import { GET as statusRoute } from "../app/api/status/route";
 
 const KEY = "test-key-123456";
 const API = "https://api.sarvam.ai";
@@ -274,17 +275,35 @@ test("a network error on the first translate model tries the backup", async () =
 
 const answer = (content: string | null) => Response.json({ choices: [{ message: { content } }] });
 
-test("empty first answer uses the backup model", async () => {
-  fake((c) => answer(c.body.model === "sarvam-105b" ? null : '{"ok":true}'));
+test("the conversations model is asked first, and sarvam-105b is the backup", async () => {
+  fake((c) => answer(c.body.model === "sarvam-105b-conversations" ? null : '{"ok":true}'));
   assert.deepEqual(await chatCompletionJson("s", "u"), { ok: true });
-  assert.equal(calls[1].body.model, "sarvam-105b-conversations");
+  assert.deepEqual(calls.map((c) => c.body.model), ["sarvam-105b-conversations", "sarvam-105b"]);
+  assert.match(warnings.join(), /sarvam-105b-conversations failed \(empty answer\)/);
 });
 
-test("sarvam-105b is asked not to reason", async () => {
-  fake(() => answer('{"ok":true}'));
-  await chatCompletionJson("s", "u");
-  assert.equal(calls[0].body.reasoning_effort, "none");
-  assert.equal(calls[0].body.max_tokens, 1800);
+test("SARVAM_CHAT_MODEL goes first, and the backup is always the other one", async () => {
+  for (const [first, backup] of [
+    ["sarvam-105b", "sarvam-105b-conversations"],
+    ["sarvam-105b-conversations", "sarvam-105b"],
+    ["", "sarvam-105b"], // an empty line in .env.local is no choice
+  ]) {
+    calls = [];
+    process.env.SARVAM_CHAT_MODEL = first;
+    fake(() => answer(null));
+    await assert.rejects(chatCompletionJson("s", "u"));
+    assert.deepEqual(calls.map((c) => c.body.model), [first || "sarvam-105b-conversations", backup]);
+    const status = await (await statusRoute()).json();
+    assert.equal(status.models.chat, calls[0].body.model);
+  }
+});
+
+test("only sarvam-105b is asked not to reason: the other one never does", async () => {
+  fake(() => answer(null));
+  await assert.rejects(chatCompletionJson("s", "u"));
+  assert.ok(!("reasoning_effort" in calls[0].body));
+  assert.equal(calls[1].body.reasoning_effort, "none");
+  assert.equal(calls[1].body.max_tokens, 1800);
 });
 
 test("a timeout, a network error or broken JSON on the first model uses the backup", async () => {
@@ -294,7 +313,7 @@ test("a timeout, a network error or broken JSON on the first model uses the back
     () => answer("{not json"),
     () => new Response("<html>", { status: 200 }),
   ]) {
-    fake((c) => (c.body.model === "sarvam-105b" ? failure() : answer('{"ok":true}')));
+    fake((c) => (c.body.model === "sarvam-105b-conversations" ? failure() : answer('{"ok":true}')));
     assert.deepEqual(await chatCompletionJson("s", "u"), { ok: true });
   }
 });
@@ -366,9 +385,9 @@ test("a failed first model is warned about without any words, key or link", asyn
       }),
       { status: 400 }
     );
-  fake((c) => (c.body.model === "sarvam-105b" ? body() : answer('{"ok":true}')));
+  fake((c) => (c.body.model === "sarvam-105b-conversations" ? body() : answer('{"ok":true}')));
   await chatCompletionJson("s", "secret words");
-  fake((c) => (c.body.model === "sarvam-105b" ? answer("secret words {") : answer('{"ok":true}')));
+  fake((c) => (c.body.model === "sarvam-105b-conversations" ? answer("secret words {") : answer('{"ok":true}')));
   await chatCompletionJson("s", "u");
   fake((c) => (c.body.model === "mayura:v1" ? body() : Response.json({ translated_text: "ok" })));
   await translateText("secret words", "en-IN", "hi-IN");
@@ -376,8 +395,8 @@ test("a failed first model is warned about without any words, key or link", asyn
   await synthesizeSpeechDetailed("secret words", "hi-IN");
 
   assert.equal(warnings.length, 4);
-  assert.match(warnings[0], /sarvam-105b.*400 invalid_request_error/);
-  assert.match(warnings[1], /sarvam-105b.*SyntaxError/);
+  assert.match(warnings[0], /sarvam-105b-conversations.*400 invalid_request_error/);
+  assert.match(warnings[1], /sarvam-105b-conversations.*SyntaxError/);
   assert.match(warnings[2], /mayura:v1.*400 invalid_request_error/);
   assert.match(warnings[3], /bulbul:v4-flash.*400 invalid_request_error/);
   assert.doesNotMatch(warnings.join(), /secret|test-key|https/i);

@@ -28,7 +28,7 @@ Most people don't stop calling family because they don't care — they stop beca
 | Capability | Sarvam Model / Endpoint | Role in Kaapi & Call |
 |---|---|---|
 | **Speech-to-Text** | `saaras:v4` (`POST /speech-to-text`, `mode=codemix`) | Transcribes Hindi, Kannada, English & code-mixed WhatsApp `.ogg`/`.mp3`/`.wav`/`.webm` voice notes and recaps |
-| **Reasoning & Scripts** | `sarvam-105b` (`reasoning_effort: "low"`) with `sarvam-105b-conversations` fallback (`POST /v2/chat/completions`) | Mood/urgency extraction, non-awkward starters, post-call follow-up plans, weekly Sunday Radio scripts, photo interview prompts, and **"Ask Your Family"** grounded answers |
+| **Reasoning & Scripts** | `sarvam-105b-conversations` with `sarvam-105b` (`reasoning_effort: "none"`) fallback (`POST /v2/chat/completions`) | Mood/urgency extraction, non-awkward starters, post-call follow-up plans, weekly Sunday Radio scripts, photo interview prompts, and **"Ask Your Family"** grounded answers |
 | **Translation** | `mayura:v1` with `sarvam-translate:v1` fallback (`POST /translate`) | Bridges every voice note, starter, prompt, and memory story across `en-IN`, `hi-IN`, and `kn-IN` |
 | **Text-to-Speech** | `bulbul:v4-flash` with `bulbul:v3` fallback (`POST /text-to-speech`) | Warm Indian narration for Sunday Radio episodes, starters, group translations, and memory stories |
 | **Document AI / OCR** | Sarvam Vision (`POST /doc-ai/v1/job/parse`) | Extracts dates, names, and handwritten Indic/English notes from uploaded letters, invites & photo backs |

@@ -5,7 +5,7 @@ import { LANGUAGE_LIST } from "@/lib/languages";
 import { LinkBox } from "./LinkBox";
 
 const FIELD =
-  "mt-1 block min-h-12 w-full rounded-xl border border-[#6E5B4B] bg-white px-4 text-base outline-offset-2 focus-visible:outline-2 focus-visible:outline-[#C2522D]";
+  "mt-1 block min-h-12 w-full rounded-xl border border-[#6E5B4B] bg-[#FFFBF4] px-4 text-base outline-offset-2 focus-visible:outline-2 focus-visible:outline-[#C2522D]";
 
 const BUTTON =
   "min-h-12 w-full rounded-xl bg-[#C2522D] px-4 text-base font-semibold text-white outline-offset-2 hover:bg-[#9F3E1E] focus-visible:outline-2 focus-visible:outline-[#231A14] disabled:opacity-60";

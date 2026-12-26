@@ -194,7 +194,7 @@ export const SEED_EPISODE: WeeklyEpisode = {
   editionLabel: "Sunday Edition · No. 12",
   title: "Rain in Mysuru, Chai in Mumbai",
   subtitle: "4 family voices woven across Kannada, Hindi & English",
-  dateLabel: "Dec 21 – Dec 27",
+  dateLabel: "Sample show", // no real dates, because they would be wrong a week later
   language: "en-IN",
   hostName: "Ananya",
   sourceMode: "demo",
@@ -265,6 +265,56 @@ export const SEED_EPISODE: WeeklyEpisode = {
       englishCaption:
         "Drop a note in Hindi, Kannada, or Hinglish anytime for next Sunday's show.",
       durationHintSec: 9,
+    },
+  ],
+};
+
+/** The same week in Kannada, for Ajji View. Older databases get it once: see addKannadaShow in db.ts. */
+export const SEED_EPISODE_KN: WeeklyEpisode = {
+  id: "ep-sunday-52-kn",
+  editionLabel: "ಮಾದರಿ ಕಾರ್ಯಕ್ರಮ · Sample show",
+  title: "ಮೈಸೂರಿನ ಮಳೆ ಮತ್ತು ಮುಂಬೈ ಚಾಯ್",
+  subtitle: "ಕನ್ನಡ, ಹಿಂದಿ & ಇಂಗ್ಲಿಷ್‌ನ 4 ಕುಟುಂಬ ಧ್ವನಿಗಳು",
+  dateLabel: "Sample show",
+  language: "kn-IN",
+  hostName: "ಚೈತ್ರಾ",
+  sourceMode: "demo",
+  createdAt: new Date(Date.now() - 1000 * 60 * 60 * 3).toISOString(),
+  segments: [
+    {
+      id: "seg-kn-1",
+      speakerLabel: "ಕಾಫಿ & ಕಾಲ್ · ಚೈತ್ರಾ",
+      role: "host",
+      text: "ಶುಭೋದಯ ಕುಟುಂಬದವರೇ! ಕಾಫಿ & ಕಾಲ್‌ನ ಈ ವಾರದ ಭಾನುವಾರದ ಆವೃತ್ತಿಗೆ ಸ್ವಾಗತ. ಬಿಸಿ ಫಿಲ್ಟರ್ ಕಾಫಿ ತಗೊಂಡು ಮೈಸೂರು, ಬೆಂಗಳೂರು, ಜೈಪುರ ಮತ್ತು ಮುಂಬೈ ಸುದ್ದಿ ಕೇಳೋಣ.",
+      englishCaption: "Good morning family! Welcome to this week's Sunday Edition in Kannada.",
+      durationHintSec: 12,
+    },
+    {
+      id: "seg-kn-2",
+      speakerLabel: "ಅಜ್ಜಿ · ಮೈಸೂರು",
+      role: "update",
+      memberId: "ajji",
+      text: "ಮೈಸೂರಿನಲ್ಲಿ ನಿನ್ನೆ ಸಂಜೆ ಮಳೆ ಬಂತು, ಮನೆ ಮುಂದೆ ತುಂಬಾ ಚೆನ್ನಾಗಿ ಘಮಘಮಿಸ್ತಾ ಇತ್ತು. ಅಜ್ಜಿಗೆ ಸ್ವಲ್ಪ ಕಾಲು ನೋವು ಇದೆ, ಇವತ್ತು ಸಂಜೆ 5 ನಿಮಿಷ ಕಾಲ್ ಮಾಡಿ ಮಾತಾಡಿ.",
+      englishCaption: "It rained in Mysuru. Ajji's leg aches a little, so call her this evening.",
+      durationHintSec: 12,
+    },
+    {
+      id: "seg-kn-3",
+      speakerLabel: "ಅಪ್ಪ · ಜೈಪುರ",
+      role: "update",
+      memberId: "papa",
+      text: "ಜೈಪುರದಲ್ಲಿ ಬೆಳಿಗ್ಗೆ ತುಂಬಾ ಚಳಿ ಶುರುವಾಗಿದೆ. ಶನಿವಾರ ಟ್ರೈನ್‌ನಲ್ಲಿ ವಾಪಸ್ ಬರ್ತಿದ್ದಾರೆ, ಅಮ್ಮನಿಗೆ ಸಾಂಗಾನೇರಿ ದುಪಟ್ಟಾ ತರೋಕೆ ನಿಮ್ಮ ಸಲಹೆ ಕೇಳಿದ್ದಾರೆ!",
+      englishCaption: "Papa is back on Saturday from chilly Jaipur, and wants help picking Amma's dupatta.",
+      durationHintSec: 12,
+    },
+    {
+      id: "seg-kn-4",
+      speakerLabel: "ದಿಯಾ & ಅಮ್ಮ",
+      role: "update",
+      memberId: "diya",
+      text: "ಮುಂಬೈನಲ್ಲಿ ದಿಯಾ ಫೈನಲ್ ಜ್ಯೂರಿ ಸೋಮವಾರ ಬೆಳಿಗ್ಗೆ ಇದೆ. ಬೆಂಗಳೂರಿನಲ್ಲಿ ಅಮ್ಮ ಬಿಸಿ ಅವರೆಕಾಳು ಉಪ್ಪಿಟ್ಟು ಮಾಡಿ, ದಿಯಾಗೆ ಸರಿಯಾಗಿ ಊಟ ಮಾಡೋಕೆ ಹೇಳಿದ್ದಾರೆ.",
+      englishCaption: "Diya has her final jury on Monday. Amma made avarekalu upma and wants Diya to eat properly.",
+      durationHintSec: 13,
     },
   ],
 };

@@ -14,7 +14,7 @@ export default async function UnlockPage({
   const message = typeof error === "string" ? ERRORS[error] : undefined;
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-[#FAF5EC] px-6 py-10 text-[#231A14]">
+    <main className="flex min-h-dvh items-center justify-center bg-[#FAF6EE] px-6 py-10 text-[#231A14]">
       {/* A plain form, so it works without JavaScript and inside WhatsApp's browser. */}
       <form method="post" action="/api/unlock" className="w-full max-w-sm">
         <h1 className="font-display text-3xl font-semibold">Kaapi &amp; Call</h1>
@@ -31,7 +31,7 @@ export default async function UnlockPage({
           autoComplete="current-password"
           aria-invalid={message ? true : undefined}
           aria-describedby={message ? "password-error" : undefined}
-          className="mt-2 block min-h-12 w-full rounded-xl border border-[#6E5B4B] bg-white px-4 text-base outline-offset-2 focus-visible:outline-2 focus-visible:outline-[#C2522D]"
+          className="mt-2 block min-h-12 w-full rounded-xl border border-[#6E5B4B] bg-[#FFFBF4] px-4 text-base outline-offset-2 focus-visible:outline-2 focus-visible:outline-[#C2522D]"
         />
         {message && (
           <p id="password-error" role="alert" className="mt-2 text-base text-[#9F3E1E]">

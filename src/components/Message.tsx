@@ -24,7 +24,7 @@ export function Message() {
       {message.text && (
         <p
           key={message.n}
-          className="rounded-2xl bg-[#231A14] px-4 py-3 text-center text-sm font-medium text-[#FAF5EC] shadow-lg"
+          className="rounded-xl border border-[#3B2E25] bg-[#241B15] px-4 py-3 text-center text-sm font-medium text-[#FAF5EC] shadow-md"
         >
           {message.text}
         </p>

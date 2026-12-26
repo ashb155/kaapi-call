@@ -3,7 +3,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { emitLiveUpdate } from "./events";
 import { decideRadar, type NoteReading, type RadarCard } from "./radar";
-import { SEED_EPISODE, SEED_FAMILY, SEED_MEMORIES, SEED_NOTES, SEED_READINGS } from "./seed";
+import { SEED_EPISODE, SEED_EPISODE_KN, SEED_FAMILY, SEED_MEMORIES, SEED_NOTES, SEED_READINGS } from "./seed";
 import type { Session } from "./session";
 import { getDataRoot } from "./storage";
 import type {
@@ -37,6 +37,7 @@ function getDb(): DatabaseSync {
   db.exec("PRAGMA foreign_keys = ON;");
   initSchema(db);
   seedIfEmpty(db);
+  addKannadaShow(db);
   _db = db;
   failInterrupted(db);
   return db;
@@ -369,23 +370,7 @@ function seedIfEmpty(db: DatabaseSync): void {
 
   seedReadings(db);
 
-  db.prepare(`
-    INSERT INTO episodes (id, family_id, week_key, edition_label, title, subtitle, date_label, language, host_name, segments_json, source_mode, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    SEED_EPISODE.id,
-    SAMPLE_FAMILY_ID,
-    getCurrentWeekKey(),
-    SEED_EPISODE.editionLabel,
-    SEED_EPISODE.title,
-    SEED_EPISODE.subtitle,
-    SEED_EPISODE.dateLabel,
-    SEED_EPISODE.language,
-    SEED_EPISODE.hostName,
-    JSON.stringify(SEED_EPISODE.segments),
-    SEED_EPISODE.sourceMode,
-    SEED_EPISODE.createdAt
-  );
+  insertEpisode(db, SAMPLE_FAMILY_ID, SEED_EPISODE);
 
   const insertMem = db.prepare(`
     INSERT INTO memories (id, family_id, title, year_label, place_label, member_id, image_url, illustration_key, extracted_text, doc_ai_status, interview_prompt_json, story_language, story_transcript, story_translations_json, story_audio_url, created_at, source_mode)
@@ -414,6 +399,21 @@ function seedIfEmpty(db: DatabaseSync): void {
   }
 
   seedDefaultReminders(db);
+}
+
+/**
+ * The sample's Kannada show, which came after some databases were made. Added once: user_version remembers
+ * that, so one that was deleted doesn't come back with the next restart.
+ */
+function addKannadaShow(db: DatabaseSync): void {
+  if (Number(db.prepare("PRAGMA user_version").get()?.user_version) >= 1) return;
+  if (!db.prepare("SELECT 1 FROM episodes WHERE id = ?").get(SEED_EPISODE_KN.id)) {
+    // Just behind the newest show, so that one still opens first
+    const newest = db.prepare("SELECT MAX(created_at) AS at FROM episodes WHERE family_id = ?").get(SAMPLE_FAMILY_ID)?.at;
+    const createdAt = newest ? new Date(Date.parse(String(newest)) - 1).toISOString() : SEED_EPISODE_KN.createdAt;
+    insertEpisode(db, SAMPLE_FAMILY_ID, { ...SEED_EPISODE_KN, createdAt });
+  }
+  db.exec("PRAGMA user_version = 1");
 }
 
 function seedDefaultReminders(db: DatabaseSync): void {
@@ -1178,7 +1178,11 @@ export function dismissRecap(familyId: string, id: string): void {
 }
 
 export function saveEpisodeRecord(familyId: string, episode: WeeklyEpisode): void {
-  const db = getDb();
+  insertEpisode(getDb(), familyId, episode);
+  emitLiveUpdate(familyId, "episode");
+}
+
+function insertEpisode(db: DatabaseSync, familyId: string, episode: WeeklyEpisode): void {
   db.prepare(`
     INSERT INTO episodes (id, family_id, week_key, edition_label, title, subtitle, date_label, language, host_name, segments_json, source_mode, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1196,7 +1200,6 @@ export function saveEpisodeRecord(familyId: string, episode: WeeklyEpisode): voi
     episode.sourceMode,
     episode.createdAt
   );
-  emitLiveUpdate(familyId, "episode");
 }
 
 export function insertMemoryRecord(familyId: string, memory: MemoryItem): void {

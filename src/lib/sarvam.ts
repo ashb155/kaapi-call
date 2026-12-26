@@ -335,20 +335,20 @@ async function translatePiece(
   }
 }
 
+/** The model asked first, then the backup. The first one is the quicker: it never spends its answer on thinking. */
+export function chatModels(): [string, string] {
+  const first = process.env.SARVAM_CHAT_MODEL || "sarvam-105b-conversations";
+  return [first, first === "sarvam-105b-conversations" ? "sarvam-105b" : "sarvam-105b-conversations"];
+}
+
 export async function chatCompletionJson<T>(
   systemPrompt: string,
   userPrompt: string,
   temperature = 0.5
 ): Promise<T> {
-  const primaryModel = process.env.SARVAM_CHAT_MODEL || "sarvam-105b";
-  const modelsToTry =
-    primaryModel === "sarvam-105b-conversations"
-      ? [primaryModel]
-      : [primaryModel, "sarvam-105b-conversations"];
-
   let lastError = "Sarvam chat returned empty content";
 
-  for (const model of modelsToTry) {
+  for (const model of chatModels()) {
     const payload: Record<string, unknown> = {
       model,
       temperature,

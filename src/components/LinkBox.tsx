@@ -12,7 +12,7 @@ export function LinkBox({ url, label }: { url: string; label: string }) {
           value={url}
           aria-label={label}
           onFocus={(e) => e.target.select()}
-          className="min-w-0 flex-1 rounded-lg border border-[#E8DCCA] bg-white px-2 text-xs"
+          className="min-w-0 flex-1 rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] px-2 text-xs"
         />
         <button
           type="button"
@@ -24,7 +24,7 @@ export function LinkBox({ url, label }: { url: string; label: string }) {
                 )
               : setCopied("failed")
           }
-          className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg bg-[#2F6B55] px-3 text-sm font-semibold text-white"
+          className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl bg-[#2F6B55] px-3 text-sm font-semibold text-white"
         >
           <Copy className="h-3.5 w-3.5" />
           {copied === "yes" ? "Copied" : "Copy"}

@@ -18,9 +18,13 @@
 
 body {
   font-family: "Plus Jakarta Sans", "Noto Sans Devanagari", "Noto Sans Kannada", system-ui, sans-serif;
-  background-image: radial-gradient(circle at 15% 15%, rgba(217, 148, 41, 0.08), transparent 38%),
-    radial-gradient(circle at 85% 80%, rgba(194, 82, 45, 0.08), transparent 42%);
   min-height: 100dvh;
+}
+
+/* Dark enough to read, also on a cheap phone in the sun */
+::placeholder {
+  color: var(--color-cocoa);
+  opacity: 1;
 }
 
 .font-display {
@@ -71,6 +75,13 @@ body {
 
 .animate-pulse-ring {
   animation: pulse-ring 1.6s cubic-bezier(0.2, 0.6, 0.4, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse-ring,
+  .animate-spin {
+    animation: none;
+  }
 }
 
 /* Clean custom scrollbars inside phone shell */
