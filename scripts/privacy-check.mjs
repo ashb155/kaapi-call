@@ -13,6 +13,8 @@
 //
 // Family A needs one test note with a recording already. It costs no Sarvam credits.
 // Exit code: 0 all passed, 1 something failed, 2 not run or not complete.
+// A run that stops without a last line saying PASSED, FAILED or NOT COMPLETE has not passed. Run it again,
+// and remove any person or reminder named 'Privacy check' from family A.
 // Needs Node 22 or newer. No packages. It never prints a link, password, cookie, name, number or note.
 
 import { randomBytes, randomInt } from "node:crypto";
@@ -30,9 +32,8 @@ const COMMON = new Set("amma appa ajji ajja mom mum dad papa mummy anna akka nan
 const SETTINGS = new Set("status role kind mood urgency mode source sourceMode sourceLabel recurrence group outcome worry failReason accentColor language storyLanguage preferredLang voiceGender timezone country docAiStatus".split(" "));
 
 // The routes under src/app/api that are tried below, and those that can't be tried safely
-const TRIED = "ask calls episode events links media/[category]/[filename] members members/[id] memory memory/[id] memory-story reminders reminders/[id] state unlock voice-note/[id] voice-note/[id]/retry".split(" ");
+const TRIED = "ask calls calls/[id] calls/recap calls/recap/[id]/retry calls/recap/[id]/dismiss episode events links media/[category]/[filename] members members/[id] memory memory/[id] memory-story reminders reminders/[id] state unlock voice-note/[id] voice-note/[id]/retry".split(" ");
 const NOT_TRIED = {
-  "calls/recap": "recap",
   tts: "speech",
   translate: "translation",
   "voice-note": "uploads",
@@ -49,6 +50,7 @@ const uncached = new Set(); // names of replies that a cache could keep
 let privateSeen = 0;
 const shownToB = []; // every reply family B got, errors included
 const interrupted = new AbortController(); // Ctrl+C
+const unproved = []; // what this run couldn't try on family A's data, listed at the end
 
 function report(result, name, why = "") {
   results[result]++;
@@ -165,16 +167,25 @@ function pathOf(res) {
   return to && URL.canParse(to, origin) ? new URL(to, origin).pathname : "";
 }
 
-/** Every string in a reply, with the key it sits under. `skip` leaves out whole objects. */
-function* strings(value, skip, key = "", parent = "") {
+/** Every string in a reply, with the key it sits under. */
+function* strings(value, key = "", parent = "") {
   if (typeof value === "string") yield [key, value, parent];
-  else if (value && typeof value === "object" && !skip?.(value)) {
-    for (const [k, v] of Object.entries(value)) yield* strings(v, skip, Array.isArray(value) ? key : k, key);
+  else if (value && typeof value === "object") {
+    for (const [k, v] of Object.entries(value)) yield* strings(v, Array.isArray(value) ? key : k, key);
   }
 }
 
-// A card the app writes itself for anyone not called in a while. Its wording is the same for every family.
-const appWritten = (object) => typeof object.id === "string" && object.id.startsWith("auto-");
+const sentences = new Intl.Segmenter("en", { granularity: "sentence" });
+
+/** What a text is, for the report. Words are searched for sentence by sentence too, as Radar quotes one. */
+function kindOf(key, parent) {
+  if (parent === "translations" || key === "originalTranscript" || key === "englishSummary") return "note words";
+  if (parent === "recaps" && key === "text") return "recap words";
+  if (parent === "callLogs" && key === "note") return "recap words";
+  if (key === "quote") return "quotes";
+  if (key === "name") return "names";
+  return /(^id|Id)$/.test(key) ? "ids" : "other texts";
+}
 
 /**
  * What must never turn up for family B: every text in family A's state, sorted by kind.
@@ -182,7 +193,7 @@ const appWritten = (object) => typeof object.id === "string" && object.id.starts
  */
 function addSecrets(found, state, namesOfB, tag) {
   const add = (kind, value) => (found.kinds[kind] ??= new Set()).add(value.toLowerCase());
-  for (const [key, raw, parent] of strings(state, appWritten)) {
+  for (const [key, raw, parent] of strings(state)) {
     const value = raw.trim();
     if (!value || value.toLowerCase().includes(tag)) continue; // the test items are searched for by their tag
     if (SETTINGS.has(key) || /^\d{4}-\d\d-\d\d(T|$)|^[a-z]{2}-[A-Z]{2}$|^#[0-9a-f]{6}$/i.test(value)) {
@@ -193,12 +204,13 @@ function addSecrets(found, state, namesOfB, tag) {
     } else if (value.startsWith("/api/media/")) {
       add("file names", value.split("/").at(-1));
     } else {
-      const kind =
-        parent === "translations" || key === "originalTranscript" || key === "englishSummary" ? "note words"
-        : key === "name" ? "names"
-        : /(^id|Id)$/.test(key) ? "ids"
-        : "other texts";
-      for (const part of kind === "names" ? [value, ...value.split(/\s+/)] : [value]) {
+      const kind = kindOf(key, parent);
+      const parts = [value];
+      if (kind === "names") parts.push(...value.split(/\s+/));
+      if (kind.endsWith("words") || kind === "quotes") {
+        parts.push(...[...sentences.segment(value)].map((s) => s.segment.trim()).filter((s) => s.length >= 10));
+      }
+      for (const part of parts) {
         const low = part.toLowerCase();
         if (part.length < 3 || COMMON.has(low) || (kind === "names" && namesOfB.has(low))) found.skipped.add(part);
         else add(kind, part.length > 20 && part.includes(" ") ? part.slice(0, 20) : part);
@@ -266,7 +278,7 @@ async function until(test, ms) {
 }
 
 /** Removes what this run added to family A, then reads A again to be sure. */
-async function cleanUp(asA, tag, added, goneByB) {
+async function cleanUp(asA, tag, added, goneByB, member) {
   const limit = AbortSignal.timeout(CLEANUP_MS); // its own time, even when the run's is up
   const call = (path, method = "GET") =>
     get(path, { ...asA, method, signal: AbortSignal.any([limit, AbortSignal.timeout(5000)]) }).catch(() => ({ status: 0 }));
@@ -278,10 +290,14 @@ async function cleanUp(asA, tag, added, goneByB) {
   async function find() {
     const state = await call("/api/state");
     const list = await call("/api/reminders");
-    if (!Array.isArray(state.data?.members) || !Array.isArray(list.data?.reminders)) return null;
+    const { members, callLogs } = state.data ?? {};
+    if (!Array.isArray(members) || !Array.isArray(callLogs) || !Array.isArray(list.data?.reminders)) return null;
+    const people = members.filter((m) => m.name?.includes(tag)).map((m) => m.id);
+    const theirs = new Set([...people, member].filter(Boolean));
     return [
+      ...callLogs.filter((c) => theirs.has(c.memberId)).map((c) => `/api/calls/${c.id}`),
       ...list.data.reminders.filter((r) => r.title?.includes(tag)).map((r) => `/api/reminders/${r.id}`),
-      ...state.data.members.filter((m) => m.name?.includes(tag)).map((m) => `/api/members/${m.id}`),
+      ...people.map((id) => `/api/members/${id}`),
     ];
   }
   let left = await find();
@@ -315,8 +331,8 @@ function checkRoutes() {
 async function run() {
   origin = siteOrigin(process.argv.slice(2));
   console.log(`Privacy check for ${origin}
-Use two made-up test families, never real ones. It briefly adds a test person and reminder
-to family A and removes them, and tries (expecting to fail) to change A's things as family B.
+Use two made-up test families, never real ones. It briefly adds a test person, reminder and
+call to family A and removes them, and tries (expecting to fail) to change A's things as family B.
 `);
   const password = (process.env.SITE_PASSWORD ?? (await hidden("Site password, or Enter if none"))).trim();
   const tokenA = tokenFrom(process.env.FAMILY_A_LINK || (await hidden("Family A link")), "A");
@@ -361,7 +377,8 @@ to family A and removes them, and tries (expecting to fail) to change A's things
   if (!note) throw new Stop("Send one short test note from family A first.");
   const audio = note.audioUrl;
   const notePath = `/api/voice-note/${note.id}`;
-  const card = (stateA.data.nudges ?? []).find((n) => n.linkedNoteId === note.id)?.id;
+  // A recap costs credits, so one is never made here. Retry and dismiss leave a finished one as it is.
+  const recap = (stateA.data.callLogs ?? []).flatMap((c) => c.recaps ?? []).find((r) => r.status === "ready")?.id;
 
   const tag = `zq${randomBytes(4).toString("hex")}`;
   const phone = `+999 ${randomInt(1e8, 1e9)}`;
@@ -415,7 +432,7 @@ to family A and removes them, and tries (expecting to fail) to change A's things
       check(`family B can't open part of it (${range})`, mine === 206 && theirs === 404, `A got ${mine}, B got ${theirs}`);
     }
     const others = [...new Set([...strings(stateA.data)].map(([, v]) => v).filter((v) => v.startsWith("/api/media/") && v !== audio))].slice(0, 5);
-    if (!others.length) console.log("      (family A's state lists no other saved files)");
+    if (!others.length) unproved.push("Family A's other saved files: it has none besides that recording.");
     for (const [i, url] of others.entries()) {
       const mine = (await get(url, asA, "A's other files")).status;
       const theirs = (await get(url, asB)).status;
@@ -442,10 +459,12 @@ to family A and removes them, and tries (expecting to fail) to change A's things
     const goneByB = new Set();
     let member = "";
     let reminder = "";
+    let aCall = "";
     let streams = [];
     let adding = false;
     let memberPath = "";
     let reminderPath = "";
+    let callPath = "";
 
     /** The things in family A that nothing family B does may change. */
     async function lookAtA() {
@@ -456,6 +475,7 @@ to family A and removes them, and tries (expecting to fail) to change A's things
         "A's recording note": data.notes.find((n) => n.id === note.id),
         "the test person": data.members.find((m) => m.id === member),
         "the test reminder": data.reminders.find((r) => r.id === reminder),
+        "the test call": data.callLogs.find((c) => c.id === aCall),
         "A's call log": data.callLogs,
         state: data,
       };
@@ -487,10 +507,16 @@ to family A and removes them, and tries (expecting to fail) to change A's things
           reminderPath = `/api/reminders/${reminder}`;
           added.unshift(reminderPath);
         }
+        const logged = await get("/api/calls", { ...asA, ...sendJson("POST", { memberId: member, outcome: "spoke" }) }, "a new call");
+        aCall = logged.data?.callId ?? "";
+        if (aCall) {
+          callPath = `/api/calls/${aCall}`;
+          added.unshift(callPath);
+        }
       }
 
       const before = await lookAtA();
-      if (!before || !before["A's recording note"] || (member && !before["the test person"]) || (reminder && !before["the test reminder"])) {
+      if (!before || !before["A's recording note"] || (member && !before["the test person"]) || (reminder && !before["the test reminder"]) || (aCall && !before["the test call"])) {
         throw new Stop("A's state doesn't show what is in family A, so a change couldn't be noticed.");
       }
       addSecrets(secrets, before.state, namesOfB, tag);
@@ -507,8 +533,15 @@ to family A and removes them, and tries (expecting to fail) to change A's things
         "they don't match B's own notes and people"
       );
 
+      const recapPath = `/api/calls/recap/${recap ?? "privacy-check-no-such-id"}`;
+      if (!recap) unproved.push("Retrying or dismissing a recap of A's: it has none, so only a made-up id was tried.");
+
       // Writes as family B, all aimed at A's ids, safest first. {} changes nothing even if it got through.
-      const call = { memberId: member, outcome: "spoke", called: true };
+      const call = { memberId: member, outcome: "spoke" };
+      // No words and no recording: if A's person were let through, this would stop before anything is saved
+      const emptyRecap = new FormData();
+      emptyRecap.append("memberId", member);
+      emptyRecap.append("callId", aCall);
       const extra = { memberId: member, title: `Privacy check ${tag}x`, dueAt: new Date(Date.now() + 86_400_000).toISOString() };
       const writes = [
         ["retry A's note", note.status === "ready" && noteStatus.status === 404, `${notePath}/retry`, { method: "POST" }, "A's note may be read again, which costs credits"],
@@ -517,14 +550,28 @@ to family A and removes them, and tries (expecting to fail) to change A's things
         ["add a reminder for A's person", member, "/api/reminders", sendJson("POST", extra), "family B may now have a reminder named 'Privacy check'"],
         ["make a link for A's person", member, "/api/links", sendJson("POST", { memberId: member }), "a link to the test person, which goes when that person is removed"],
         ["log a call on A's person", member, "/api/calls", sendJson("POST", call), "a call logged against the test person"],
+        ["send a recap for A's person", member, "/api/calls/recap", { method: "POST", body: emptyRecap }, "nothing: the recap was empty"],
+        ["undo A's call", aCall, callPath, { method: "DELETE" }, "the test call is gone"],
+        ...["retry", "dismiss"].map((action) => [
+          `${action} ${recap ? "A's recap" : "a made-up recap"}`,
+          true,
+          `${recapPath}/${action}`,
+          { method: "POST" },
+          "nothing: a finished or made-up recap stays as it is",
+        ]),
         ["delete A's reminder", reminder, reminderPath, { method: "DELETE" }, "the test reminder is gone"],
         ["delete A's person", member, memberPath, { method: "DELETE" }, "the test person is gone"],
         ["delete A's note", noteStatus.status === 404, notePath, { method: "DELETE" }, "family A's test recording is gone"],
       ];
+      // A's own retry and dismiss must work, or a missing route would pass as a refusal
+      for (const action of recap ? ["retry", "dismiss"] : []) {
+        const { status } = await get(`${recapPath}/${action}`, { ...asA, method: "POST" });
+        check(`family A can ${action} its own finished recap`, status === 200, `got ${status}`);
+      }
       for (const [what, safe, path, options, damage] of writes) {
         const name = `family B can't ${what}`;
         if (!safe) {
-          const why = what.includes("note") ? "the note isn't ready, or its status already leaks, so it isn't put at risk" : "the test person or reminder couldn't be added";
+          const why = what.includes("note") ? "the note isn't ready, or its status already leaks, so it isn't put at risk" : "the test person, reminder or call couldn't be added";
           report("SKIP", name, why);
           continue;
         }
@@ -535,6 +582,7 @@ to family A and removes them, and tries (expecting to fail) to change A's things
         if (what.includes("note") && (await get(audio, asA)).status !== 200) changed.push("A's recording");
         if (member && now && !now["the test person"]) goneByB.add(memberPath);
         if (reminder && now && !now["the test reminder"]) goneByB.add(reminderPath);
+        if (aCall && now && !now["the test call"]) goneByB.add(callPath);
         check(name, status === 404 && !changed.length, changed.length ? `answered ${status}, but changed or gone: ${changed.join(", ")}` : `expected 404, got ${status}`);
         // Anything but a plain refusal may have written something
         if (changed.length || status < 400 || status >= 500) {
@@ -544,7 +592,7 @@ to family A and removes them, and tries (expecting to fail) to change A's things
       }
       finished = true;
     } finally {
-      if (adding) await cleanUp(asA, tag, added, goneByB);
+      if (adding) await cleanUp(asA, tag, added, goneByB, member);
 
       const name = "family B's live updates stay silent when A changes";
       const [liveA, liveB] = streams;
@@ -564,13 +612,14 @@ to family A and removes them, and tries (expecting to fail) to change A's things
 
     // Last, because the site may rightly accept it and tell family B's own phones
     if (finished) {
-      member = reminder = "";
+      member = reminder = aCall = "";
       const before = await lookAtA();
-      const body = { memberId: meB, noteId: note.id, nudgeId: card ?? note.id, outcome: "spoke", called: true };
-      const { status } = await get("/api/calls", { ...asB, ...sendJson("POST", body) });
+      const body = { memberId: meB, outcome: "spoke", noteId: note.id };
+      const { status, data } = await get("/api/calls", { ...asB, ...sendJson("POST", body) });
+      if (data?.callId) await get(`/api/calls/${data.callId}`, { ...asB, method: "DELETE" }); // leave B as it was
       const changed = before ? changes(before, await lookAtA()) : ["A's state can't be read"];
       check(
-        "a call by B for B's own person, carrying A's card or note id, changes nothing of A's",
+        "a call by B for B's own person, carrying A's note id, changes nothing of A's",
         status < 500 && !changed.length,
         changed.length ? changed.join(", ") : `got ${status}`
       );
@@ -601,10 +650,15 @@ try {
 
 if (results.PASS + results.FAIL + results.SKIP) {
   console.log(`
-Not tried, because they need Sarvam credits or a new note: recap, speech, translation, uploads, elder links.
-Not tried either: starting a family, renaming your own, and the public status page.
-This can't check: the same steps on two real phones, or whether the host's logs keep private links.
-It also can't find AI speech saved for family A unless A's state lists it.
+Not checked:
+${[
+  ...unproved,
+  "Saving a recap, a new note, speech or a translation: each costs Sarvam credits.",
+  "A recap sent with A's call id: the app puts it on B's own call by design, and it costs credits.",
+  "Uploads, elder links, starting a family, renaming your own, and the public status page.",
+  "Two real phones, and whether the host's logs keep private links.",
+  "AI speech saved for family A, unless A's state lists it.",
+].map((line) => `- ${line}`).join("\n")}
 `);
   const tally = `${results.PASS} passed, ${results.FAIL} failed, ${results.SKIP} skipped`;
   if (results.FAIL) console.log(`FAILED: ${tally}.${results.SKIP ? " The test is also not complete." : ""}`);
