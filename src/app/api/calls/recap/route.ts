@@ -3,7 +3,7 @@ import { callForRecap, getFullState, getMemberById, getRecap } from "@/lib/db";
 import { receiveRecap } from "@/lib/process-note";
 import { overBudget } from "@/lib/sample-budget";
 import { phoneId, privateRoute } from "@/lib/session";
-import { MAX_UPLOAD_BYTES, TOO_BIG } from "@/lib/types";
+import { MAX_TYPED, MAX_UPLOAD_BYTES, TOO_BIG, TOO_LONG } from "@/lib/types";
 
 /** What was said about a call I made. It joins that call and never logs another. */
 export const POST = privateRoute({ body: "form" }, async ({ session, body: form }) => {
@@ -38,6 +38,7 @@ export const POST = privateRoute({ body: "form" }, async ({ session, body: form 
     if (!id || getRecap(session.familyId, id)?.callerId !== session.memberId) {
       const over = overBudget(session, "notes", { words: typedText, audio });
       if (over) return over;
+      if (typedText.length > MAX_TYPED) return NextResponse.json({ error: TOO_LONG }, { status: 413 });
     }
 
     const { recap, done } = await receiveRecap(session.familyId, session.memberId, callId, {

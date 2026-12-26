@@ -636,6 +636,22 @@ test("one request of a sample can't be huge, and a real family's can be as big a
   assert.equal((await send(real.cookie, { file: big(), demoText: long })).status, 200);
 });
 
+test("typed words have a longest size in a real family too, because each note is translated", async () => {
+  const real = await enter(await startFamily());
+  const { member } = await (await call("api/members", { cookie: real.cookie, json: { name: "Asha", preferredLang: "kn-IN" } })).json();
+  const { callId } = await (await call("api/calls", { cookie: real.cookie, json: { memberId: member.id, outcome: "spoke" } })).json();
+  const recap = (text: string) => call("api/calls/recap", { cookie: real.cookie, form: { memberId: member.id, callId, text } });
+  asked = 0;
+  await saidNo(await send(real.cookie, { demoText: "x".repeat(5001) }), /5,000 characters/, 413);
+  await saidNo(await send(real.cookie, { file: recording(), demoText: "x".repeat(5001) }), /5,000 characters/, 413);
+  await saidNo(await recap("x".repeat(5001)), /5,000 characters/, 413);
+  await saidNo(await translate(real.cookie, "x".repeat(10_001)), /too long/, 413);
+  assert.equal(asked, 0);
+  assert.equal((await getState(real.cookie)).notes.length, 0);
+  assert.equal((await send(real.cookie, { demoText: "x".repeat(5000) })).status, 200);
+  assert.equal((await recap("x".repeat(5000))).status, 200);
+});
+
 test("a sample's recording over 30 seconds goes no further than Sarvam's own refusal, also when it is tried again", async () => {
   const v = await visit();
   const ajji = v.id("Ajji");

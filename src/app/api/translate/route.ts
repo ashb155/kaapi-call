@@ -11,6 +11,7 @@ const refuse = (status: number, error: string) => NextResponse.json({ error }, {
 export const POST = privateRoute({ body: "json" }, async ({ session, body }) => {
   const { text, sourceLang = "auto", targetLang = "en-IN" } = body;
   if (typeof text !== "string" || !text.trim()) return refuse(400, "There is nothing to translate.");
+  if (text.length > 10_000) return refuse(413, "This is too long to translate."); // over 10 minutes of speech, as in api/tts
   if (typeof sourceLang !== "string" || typeof targetLang !== "string" || !isSupportedLang(targetLang)) {
     return refuse(400, "We can't translate into that language.");
   }
