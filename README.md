@@ -15,9 +15,9 @@ Built for the Sarvam AI Year-End Hackathon 2026 (Resolution 06, Call Family More
 | **Elder page** (`/elder`, one big button) | Open | Not in the demo: it needs a private link |
 | **Radio** (Sunday show) | Open: the family's own recordings | Look only (made-up sample show) |
 | **Memories** (photo wall) | Open: your own photos, letters and spoken stories | Look only (sample cards) |
-| **Ask Your Family** | Off for now | Off |
+| **Ask Your Family** | Open: answers from your family's own notes, with sources | Off |
 
-Ask is switched off for real families (`src/lib/features.ts`), and in the demo too. In the demo, Radio and Memories can only be looked at. The demo's show is a made-up sample.
+Ask is switched off in the demo (`src/lib/features.ts`). In the demo, Radio and Memories can only be looked at. The demo's show is a made-up sample.
 
 ---
 
@@ -32,6 +32,7 @@ Many people stop calling family, not because they stop caring, but because of la
 - **Elder page.** Each person has a private link to their family. The elder page has one big button. Tap it to start recording, and tap again to stop and send. What is said is kept on the phone while recording.
 - **Radio.** A real family's show plays their own recordings from the last 7 days, up to 3, with a few fixed lines between them. Where a note is in another language, its translation follows, labelled and read by the app. No AI writes a script, and the show is not stored. The demo's show is a made-up sample to look at.
 - **Memories.** An archive for old photos and letters, each with a story in the person's own voice. The recording is saved before it is read, and the question on a card is a fixed line. Writing on a photo is read only if you tick **It has writing on it**. Each family gets 20 readings (photos' writing and stories together) in 24 hours.
+- **Ask.** Type or say a question about your family. The answer is written by AI only from your family's people, Radar, notes, recaps, reminders and memories, and shows up to 3 of them with the saved words. If they don't say, it says it doesn't know. Questions and answers are not saved. Each family gets 20 questions in 24 hours.
 
 Every note is saved before it is read. If a Sarvam call fails, the app says so and offers **Try again**. It never shows made-up text.
 
@@ -45,7 +46,7 @@ The app works in 11 languages: English (with Hinglish), Hindi, Kannada, Tamil, T
 |---|---|---|---|
 | Speech-to-text | `saaras:v4` (`POST /speech-to-text`, `mode=codemix`) | Voice notes and recaps in mixed languages | Open |
 | Call triage | `sarvam-prism` (`POST /v2/systemone`) | Worry and call scores that order Radar | Open |
-| Chat | `sarvam-105b-conversations`, with `sarvam-105b` as backup (`POST /v2/chat/completions`) | Starting lines and follow-up plans for Radar. Also the Radio script and Ask. | Radar open. Radio script and Ask off. |
+| Chat | `sarvam-105b-conversations`, with `sarvam-105b` as backup (`POST /v2/chat/completions`) | Starting lines and follow-up plans for Radar. Also the Radio script, and answers in Ask. | Radar and Ask open. Radio script off. |
 | Translation | `mayura:v1`, with `sarvam-translate:v1` as backup (`POST /translate`) | Translating notes and starting lines | Open |
 | Text-to-speech | `bulbul:v4-flash`, with `bulbul:v3` as backup (`POST /text-to-speech`) | Reading starting lines and notes aloud. Radio audio. | Open. Radio reads only its fixed lines and translations. |
 | Document AI | Sarvam Vision (`POST /doc-ai/v1/job/parse`) | Reading text from photos and letters | Open: in Memories, only when ticked |
@@ -133,7 +134,7 @@ Render asks for these values only when the Blueprint is first created. If the se
 ### The sample family
 
 - Give a judge the address ending in `/try`. One tap makes a sample family of their own. It is deleted, with its recordings, 24 hours after it was made, when the next one is made or the server starts.
-- To cap what samples cost, each takes 10 new notes, recaps and retries, and all together take 40 a day. Set `SAMPLE_NOTES_A_DAY` to change the 40. Reading aloud and translating stop at 8,000 characters a day in one sample and 40,000 in all. A recording in a sample is 30 seconds long at most. Real families don't share these limits. Their one limit is 20 memory readings a day each.
+- To cap what samples cost, each takes 10 new notes, recaps and retries, and all together take 40 a day. Set `SAMPLE_NOTES_A_DAY` to change the 40. Reading aloud and translating stop at 8,000 characters a day in one sample and 40,000 in all. A recording in a sample is 30 seconds long at most. Real families don't share these limits. Theirs are 20 memory readings and 20 Ask questions a day each.
 - One address can open 20 samples and start 5 families an hour, counted by the same address as in step 5 above.
 
 ### The shared password
@@ -170,7 +171,7 @@ Phone browsers only allow the microphone on `https://` pages. Render gives you h
 | `POST /api/tts` · `POST /api/translate` | Read aloud and translate on request | Open |
 | `GET /api/media/[category]/[filename]` | Audio and photo files, with byte ranges | Open |
 | `POST /api/episode` | Build the Sunday Radio episode | Off |
-| `POST /api/ask` | Ask Your Family search | Off |
+| `POST /api/ask` | Answer a question from the family's own notes | Open |
 | `POST /api/memory` · `DELETE /api/memory/[id]` | Photo or letter upload, with Vision reading | Open |
 | `POST /api/memory-story` | Voice story for a memory card, and retry of its reading | Open |
 
@@ -188,10 +189,11 @@ Phone browsers only allow the microphone on `https://` pages. Render gives you h
 ## Known limits
 
 - The live site is on free hosting without a disk, so everything saved there is wiped at each restart. A real family needs the disk that `render.yaml` sets up.
-- Ask is not open to real families yet.
+- Ask reads only the newest 40 notes, 15 recaps, 15 reminders and 20 memories. An AI writes the answer, so check it against the sources.
+- The fixed lines of Ask have not been checked by a reader of every language.
 - The question on a memory card has not been checked by a reader of every language.
 - The Radio show is made on the phone from the last 7 days, so there is no archive of past shows. Its fixed lines have not been checked by a reader of every language.
-- Real families have no spending limit yet. Only the demo has one.
+- Real families have few spending limits: only memory readings and Ask questions. The demo has more.
 - Live updates work within one server process only. Run one server.
 - The app has not been tested widely on real phones.
 - The password page is in English only.

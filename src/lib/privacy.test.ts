@@ -257,12 +257,97 @@ test("a live stream ends once its link is reset, or its person is removed", asyn
   assert.equal((await call("api/state", { cookie: second })).status, 401);
 });
 
-test("real family gets 403 from episode and ask", async () => {
+test("real family gets 403 from episode, and a sample gets 403 from ask", async () => {
   const { a } = await twoFamilies();
+  const sample = cookieFrom(await call("api/families", { json: { sample: true } }));
   sarvamCalls = [];
   assert.equal((await call("api/episode", { cookie: a.cookie, json: { language: "en-IN" } })).status, 403);
-  assert.equal((await call("api/ask", { cookie: a.cookie, json: { question: "How is Ajji?" } })).status, 403);
+  assert.equal((await call("api/ask", { cookie: sample, form: { question: "How is Ajji?" } })).status, 403);
   assert.deepEqual(sarvamCalls, []);
+});
+
+/** Every request to the faked Sarvam, with its words, and the chat answering as told. */
+function watchSarvam(reply: object) {
+  const sent: string[] = [];
+  const usual = globalThis.fetch;
+  globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+    sent.push(typeof init?.body === "string" ? init.body : "");
+    if (!String(url).endsWith("/chat/completions")) return usual(url as string, init);
+    return Response.json({ choices: [{ message: { content: JSON.stringify(reply) } }] });
+  }) as typeof fetch;
+  return sent;
+}
+const ask = (cookie: string, form: Record<string, string | Blob>) => call("api/ask", { cookie, form });
+
+test("family B's question sends nothing of family A's to Sarvam and gets nothing of it back", async () => {
+  const { a, b } = await twoFamilies();
+  const theirs = await addMember(b.cookie, "Meera", "elder", { phone: "+44 7700 900456" });
+  const hers = await call("api/voice-note", { cookie: b.cookie, form: { file: recording(), memberId: theirs, sourceLabel: "whatsapp" } });
+  assert.equal(hers.status, 200);
+  const sent = watchSarvam({ answer: "Meera is fine.", used: [1, 2, 3] });
+  const res = await ask(b.cookie, { question: "How is everyone?", language: "en-IN" });
+  assert.equal(res.status, 200);
+  const back = await res.text();
+  const asked = sent.join(" ");
+  assert.ok(asked.includes("Meera"));
+  for (const secret of ["Secret", "900123", a.familyId]) assert.ok(!asked.includes(secret) && !back.includes(secret), secret);
+  assert.ok(!asked.includes("900456") && !back.includes("900456"));
+  assert.equal(JSON.parse(back).found, true);
+});
+
+test("a line that doesn't exist means not known, and an empty family costs nothing", async () => {
+  const { a, b } = await twoFamilies();
+  sarvamCalls = [];
+  const none = await (await ask(b.cookie, { question: "How is Ajji?", language: "hi-IN" })).json();
+  assert.deepEqual([none.found, none.sources, sarvamCalls], [false, [], []]);
+  watchSarvam({ answer: "Made up.", used: [999] });
+  const res = await (await ask(a.cookie, { question: "How is Ajji?", language: "en-IN" })).json();
+  assert.deepEqual([res.found, res.sources], [false, []]);
+  assert.match(res.answer, /^I don't know that yet/);
+});
+
+test("a question is limited in size, needs a key, fails in plain words, and there are 20 a day", async () => {
+  const { a } = await twoFamilies();
+  sarvamCalls = [];
+  assert.equal((await ask(a.cookie, { question: "x".repeat(301) })).status, 400);
+  assert.equal((await ask(a.cookie, { file: new Blob([new Uint8Array(2 * 1024 * 1024 + 1)]) })).status, 413);
+  delete process.env.SARVAM_API_KEY;
+  const keyless = await ask(a.cookie, { question: "How is Ajji?" });
+  process.env.SARVAM_API_KEY = "fake-key-for-tests";
+  assert.equal(keyless.status, 503);
+  assert.deepEqual(sarvamCalls, []);
+
+  const usual = globalThis.fetch;
+  globalThis.fetch = (async () => new Response("secret upstream words", { status: 500 })) as typeof fetch;
+  const failed = await ask(a.cookie, { question: "How is Ajji?" });
+  assert.equal(failed.status, 502);
+  assert.ok(!(await failed.text()).includes("upstream"));
+  globalThis.fetch = usual;
+
+  watchSarvam({ answer: "Fine.", used: [1] });
+  for (let i = 1; i < 20; i++) assert.equal((await ask(a.cookie, { question: "How is Ajji?" })).status, 200);
+  assert.equal((await ask(a.cookie, { question: "How is Ajji?" })).status, 429);
+});
+
+test("a spoken question is heard, and an English answer for a Kannada asker is translated or said to be English", async () => {
+  const { a } = await twoFamilies();
+  watchSarvam({ answer: "She is fine.", used: [1] });
+  const heard = await (await ask(a.cookie, { file: recording(), language: "kn-IN" })).json();
+  assert.deepEqual([heard.question, heard.answer, heard.language], [HEARD, "[kn-IN] She is fine.", "kn-IN"]);
+  const usual = globalThis.fetch;
+  globalThis.fetch = (async (url: unknown, init?: RequestInit) =>
+    String(url).endsWith("/translate") ? new Response("no", { status: 500 }) : usual(url as string, init)) as typeof fetch;
+  const english = await (await ask(a.cookie, { question: "How?", language: "kn-IN" })).json();
+  assert.deepEqual([english.answer, english.language], ["She is fine.", "en-IN"]);
+});
+
+test("an answer read aloud leaves no clip behind", async () => {
+  const { a } = await twoFamilies();
+  const clips = () => fs.readdirSync(path.join(dataDir, "media"), { recursive: true }).length;
+  const before = clips();
+  const res = await (await call("api/tts", { cookie: a.cookie, json: { text: "An answer.", language: "en-IN", keep: false } })).json();
+  assert.match(res.audioUrl, /^data:audio\/wav/);
+  assert.equal(clips(), before);
 });
 
 test("family B can't see, delete, add to, retry or fetch family A's memory, or make one for A's person", async () => {
@@ -713,7 +798,7 @@ test("JSON that can't be read gets a plain 400, and a form pretending to be JSON
   const routes = (await privateHandlers()).filter((h) => h.body === "json").map((h) => ({ ...h, cookie: a.cookie }));
   assert.ok(routes.length >= 8, `only ${routes.length}`);
   for (const { route, method, cookie } of [...routes, { route: "families", method: "POST", cookie: undefined }]) {
-    if (route === "episode" || route === "ask") continue; // closed to everyone, so refused before the body
+    if (route === "episode") continue; // closed to everyone, so refused before the body
     const send = (raw: string, type: string) =>
       call(`api/${route}`, { method, cookie, raw, params: { id: a.me }, headers: { "content-type": type } });
     for (const raw of ["{nope", "", "null", "[1]", '"x"']) {

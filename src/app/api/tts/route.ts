@@ -61,7 +61,8 @@ export const POST = privateRoute({ body: "json" }, async ({ session, body }) => 
     const spoken = await synthesizeSpeechDetailed(text, language, pace, resolvedGender);
     let audioUrl = `data:audio/wav;base64,${spoken.audio}`;
     // The backup voice is played but never saved, or it would be reused as if it were the real one
-    if (spoken.model === voice.model && spoken.speaker === voice.speaker) {
+    // Nor is a clip the phone says not to keep, such as an answer: it would outlive the note it was made from
+    if (body.keep !== false && spoken.model === voice.model && spoken.speaker === voice.speaker) {
       audioUrl = saveCachedTtsWav(hash, spoken.audio).url;
       setCachedTtsUrl(owner, hash, language, text, audioUrl);
     }

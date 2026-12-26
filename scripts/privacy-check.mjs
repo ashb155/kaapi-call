@@ -495,13 +495,23 @@ If there is no PASSED or FAILED line at the end, it crashed. Run it again.
 
     // Switched-off features. The body is unreadable on purpose: if a switch were open, the route would
     // stop at the body with 400 or 415, so nothing is made and no credits are spent.
-    const shut = ["episode", "ask"].map(async (feature) => {
+    const shut = ["episode"].map(async (feature) => {
       const { status } = await get(`/api/${feature}`, { ...asA, method: "POST", headers: { "content-type": "text/plain" }, body: "x" });
       return [`${feature} is closed to a real family`, status === 403, `expected 403, got ${status}`];
     });
     shut.push(
       get("/api/elder", asB).then(({ status }) => ["the elder page's answer is closed to a caller", status === 403, `expected 403, got ${status}`])
     );
+    // Ask is open to real families. An unreadable body again: it must be refused before any paid call.
+    for (const [who, as, expected] of [["family B", asB, 400], ["someone with no session", {}, 401]]) {
+      shut.push(
+        get("/api/ask", { ...as, method: "POST", headers: { "content-type": "text/plain" }, body: "x" }).then(({ status }) => [
+          `Ask refuses an unreadable question from ${who}`,
+          status === expected,
+          `expected ${expected}, got ${status}`,
+        ])
+      );
+    }
     for (const result of await Promise.all(shut)) check(...result);
 
     const added = []; // paths to delete afterwards, reminder first
