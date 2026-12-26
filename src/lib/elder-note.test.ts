@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { before, beforeEach, mock, test } from "node:test";
+import { afterEach, before, beforeEach, mock, test } from "node:test";
 import { call, until } from "./call-route.fixture";
 import { recordAndSend, sendWaiting } from "./elder-note";
 import { phone } from "./fake-indexeddb.fixture";
@@ -187,7 +187,16 @@ const locks = {
   },
 };
 
+const timers: ReturnType<typeof setInterval>[] = []; // a page that went leaves its recorder's timer in this process
+afterEach(() => timers.splice(0).forEach(clearInterval));
+
 function openTab() {
+  const every = globalThis.setInterval;
+  mock.method(globalThis, "setInterval", (...args: Parameters<typeof every>) => {
+    const timer = every(...args);
+    timers.push(timer);
+    return timer;
+  });
   for (const file of Object.keys(require.cache)) {
     if (/[\\/]src[\\/]lib[\\/](drafts|phone-store|note-box|use-recorder|elder-note)\.ts/.test(file)) delete require.cache[file];
   }
