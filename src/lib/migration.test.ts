@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { SEED_EPISODE_KN } from "./seed";
 
 // The tables exactly as the app made them just before private links (commit ed0f48f)
 const OLD_SCHEMA = `
@@ -166,9 +167,11 @@ test("a database from before private links keeps every row, and its family becom
     ["mem-1", "+91 2", "", "", "", false],
   ]);
 
-  // Every old column still holds what it held, and nothing was added or dropped
+  // Every old column still holds what it held, and nothing was dropped. Only the Kannada sample show was added.
   const now = new DatabaseSync(file, { readOnly: true });
-  rows(now).forEach((table, i) => {
+  rows(now).forEach((all, i) => {
+    const table = all.filter((r) => r.id !== SEED_EPISODE_KN.id);
+    assert.equal(all.length - table.length, tables[i] === "episodes" ? 1 : 0, tables[i]);
     assert.equal(table.length, before[i].length, tables[i]);
     table.forEach((row, j) => {
       const kept = Object.fromEntries(Object.keys(before[i][j]).map((k) => [k, (row as Record<string, unknown>)[k]]));
@@ -176,6 +179,8 @@ test("a database from before private links keeps every row, and its family becom
     });
   });
   now.close();
+  // The show the family already had still opens first
+  assert.deepEqual(state.episodes.map((e) => e.id), ["ep-1", SEED_EPISODE_KN.id]);
 
   // The old call counts as one where they spoke, and the old card decides nothing. A note from before
   // readings asks for a call until somebody speaks to them later than it.

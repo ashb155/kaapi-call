@@ -135,7 +135,7 @@ export function KaapiCallApp() {
   const [callLogs, setCallLogs] = useState<CallLogEntry[]>([]);
   const [reminders, setReminders] = useState<CallReminder[]>([]);
   const [episodes, setEpisodes] = useState<WeeklyEpisode[]>([]);
-  const [pickedEpisodeId, setPickedEpisodeId] = useState<string | null>(null);
+  const [pickedEpisode, setPickedEpisode] = useState<string | null>(null); // a show's id, or a language
   // The sample's notes are written by hand, so nothing over them says they are live
   const isReal = session?.kind === "real";
   const canRadio = session !== null && canUse(session, "radio", "view");
@@ -160,7 +160,7 @@ export function KaapiCallApp() {
     setCallLogs([]);
     setReminders([]);
     setEpisodes([]);
-    setPickedEpisodeId(null);
+    setPickedEpisode((picked) => (isSupportedLang(picked) ? picked : null)); // a language is from the web address
     setMemories([]);
     setStats(null);
     sayNow("");
@@ -316,7 +316,10 @@ export function KaapiCallApp() {
     const s = params.get("senior");
     if (t === "radar") setTab("today");
     else if (t === "today" || t === "group" || t === "radio" || t === "memories") setTab(t);
-    if (isSupportedLang(l)) setDisplayLang(l);
+    if (isSupportedLang(l)) {
+      setDisplayLang(l);
+      if (t === "radio") setPickedEpisode(l);
+    }
     if (s === "1" || s === "true") setSeniorMode(true);
 
     hydrateFromBackend();
@@ -537,6 +540,7 @@ export function KaapiCallApp() {
                   setTab("radio");
                   setDisplayLang("kn-IN");
                   setSeniorMode(true);
+                  setPickedEpisode("kn-IN");
                   sayNow("Previewing Ajji's Kannada Senior view");
                 }}
                 className="rounded-full bg-[#231A14] px-3 py-1.5 text-[11px] font-semibold text-[#FAF5EC] transition hover:bg-[#3A281E]"
@@ -760,7 +764,7 @@ export function KaapiCallApp() {
               {shownTab === "radio" && episodes.length > 0 && (
                 <RadioTab
                   session={session}
-                  episode={chooseEpisode(episodes, pickedEpisodeId)}
+                  episode={chooseEpisode(episodes, pickedEpisode)}
                   episodes={episodes}
                   members={members}
                   notes={notes}
@@ -768,9 +772,9 @@ export function KaapiCallApp() {
                   seniorMode={seniorMode}
                   appMode={appMode}
                   onChangeLang={setDisplayLang}
-                  onSelectEpisode={(ep) => setPickedEpisodeId(ep.id)}
+                  onSelectEpisode={(ep) => setPickedEpisode(ep.id)}
                   onEpisodeGenerated={mine((ep, archive) => {
-                    setPickedEpisodeId(ep.id);
+                    setPickedEpisode(ep.id);
                     setEpisodes(archive);
                     hydrateFromBackend();
                     sayNow("Fresh Sunday edition saved to archive!");

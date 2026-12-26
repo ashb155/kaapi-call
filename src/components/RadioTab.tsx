@@ -106,6 +106,13 @@ export function RadioTab({
     };
   }, []);
 
+  // Another show starts at its beginning, wherever it was chosen
+  useEffect(() => {
+    stopAllAudio();
+    setPlaying(false);
+    setActiveIdx(0);
+  }, [episode.id]);
+
   function stopVisualizerLoop() {
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
@@ -685,12 +692,7 @@ export function RadioTab({
                 <button
                   key={ep.id}
                   type="button"
-                  onClick={() => {
-                    stopAllAudio();
-                    setPlaying(false);
-                    setActiveIdx(0);
-                    onSelectEpisode(ep);
-                  }}
+                  onClick={() => onSelectEpisode(ep)}
                   className={`flex w-full items-center justify-between rounded-2xl border px-3.5 py-2.5 text-left text-xs transition ${
                     selected
                       ? "border-[#231A14] bg-[#231A14] text-[#FAF5EC]"
