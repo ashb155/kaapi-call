@@ -433,6 +433,25 @@ export function RadioTab({
           </span>
         </div>
 
+        {/* Warm Gouache Filter-Kaapi & Pocket Radio Cover Art */}
+        <div className="relative mt-4 overflow-hidden rounded-xl border border-white/10 bg-[#FAF6EE]">
+          <img
+            src="/art/sunday-radio-kaapi.jpg"
+            alt="Brass filter kaapi tumbler beside a warm vintage tabletop radio in morning light"
+            className="h-36 w-full object-cover object-center sm:h-40"
+          />
+          {playing && (
+            <div
+              aria-hidden
+              className="pointer-events-none absolute bottom-[48%] left-[31%] flex gap-2.5 motion-reduce:hidden"
+            >
+              <span className="animate-kaapi-steam-1 h-7 w-1.5 rounded-full bg-white/70 blur-[2px]" />
+              <span className="animate-kaapi-steam-2 h-9 w-2 rounded-full bg-white/65 blur-[2.5px]" />
+              <span className="animate-kaapi-steam-3 h-6 w-1.5 rounded-full bg-white/60 blur-[2px]" />
+            </div>
+          )}
+        </div>
+
         <h2 className={`relative mt-4 font-display font-semibold leading-tight text-[#FFF8EE] ${seniorMode ? "text-3xl" : "text-2xl"}`}>
           {episode.title}
         </h2>

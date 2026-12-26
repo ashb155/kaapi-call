@@ -12,6 +12,7 @@ import { eveningFor, formatBoth, isTimeZone } from "@/lib/when";
 import { AfterCall, callsToList, Recaps, REMOVED, Unsaved } from "./AfterCall";
 import { AskFamilyBar } from "./AskFamilyBar";
 import { Problem, useProblem } from "./Message";
+import { MemberAvatar } from "./MemberAvatar";
 import { BUTTON, daysWords, firstName, QUIET, RadarCard, recapSource, whenWords } from "./RadarCard";
 import { callingFirst, type RadarCard as Card } from "@/lib/radar";
 import type { Session } from "@/lib/session";
@@ -649,12 +650,7 @@ export function TodayTab({
               >
                 <div className="mb-1 flex items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span
-                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-bold text-white"
-                      style={{ backgroundColor: member?.accentColor || "#6E5B4B" }}
-                    >
-                      {member?.avatarInitials || "FM"}
-                    </span>
+                    <MemberAvatar member={member} className="h-6 w-6 rounded-full" textClassName="text-[9px]" />
                     <span className="min-w-0 text-xs font-semibold wrap-anywhere text-[#231A14]">
                       {member?.name.split(" ")[0] || "Family"}
                     </span>

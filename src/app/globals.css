@@ -84,6 +84,31 @@ body {
   }
 }
 
+/* Gentle rising steam over the filter kaapi illustration while Sunday Radio plays */
+@keyframes kaapi-steam {
+  0% {
+    transform: translateY(4px) scaleX(0.9);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translateY(-28px) translateX(4px) scaleX(1.25);
+    opacity: 0;
+  }
+}
+
+.animate-kaapi-steam-1 {
+  animation: kaapi-steam 3.2s ease-out infinite;
+}
+.animate-kaapi-steam-2 {
+  animation: kaapi-steam 3.8s ease-out infinite 1.1s;
+}
+.animate-kaapi-steam-3 {
+  animation: kaapi-steam 3.5s ease-out infinite 2.1s;
+}
+
 /* Clean custom scrollbars inside phone shell */
 .no-scrollbar::-webkit-scrollbar {
   display: none;

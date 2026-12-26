@@ -21,6 +21,7 @@ import { clock, NOTE_SECONDS, recordClip, RECORDER_ERRORS, useRecorder, useRest,
 import { ListenHere } from "./AfterCall";
 import { Problem, useProblem } from "./Message";
 import { OnlyHere, RemoveButton } from "./RemoveButton";
+import { MemberAvatar } from "./MemberAvatar";
 
 interface VoiceDropSheetProps {
   session: Session;
@@ -313,12 +314,7 @@ export function VoiceDropSheet({
                         : "border-[#E8DCCA] bg-[#FFFBF4] text-[#231A14]"
                     }`}
                   >
-                    <span
-                      className="inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold text-white"
-                      style={{ backgroundColor: m.accentColor }}
-                    >
-                      {m.avatarInitials}
-                    </span>
+                    <MemberAvatar member={m} className="h-6 w-6 rounded-full" textClassName="text-[10px]" />
                     {m.name.split(" ")[0]}
                   </button>
                 );

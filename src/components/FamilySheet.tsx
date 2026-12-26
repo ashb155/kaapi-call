@@ -10,6 +10,7 @@ import type { Session } from "@/lib/session";
 import type { FamilyMember, FamilyProfile, SupportedLang } from "@/lib/types";
 import { LinkBox } from "./LinkBox";
 import { Problem, useProblem } from "./Message";
+import { MemberAvatar } from "./MemberAvatar";
 
 type Role = NonNullable<FamilyMember["role"]>;
 
@@ -309,12 +310,7 @@ export function FamilySheet({
             <div key={m.id} className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-3">
-                  <span
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-bold text-white"
-                    style={{ backgroundColor: m.accentColor }}
-                  >
-                    {m.avatarInitials}
-                  </span>
+                  <MemberAvatar member={m} className="h-10 w-10 rounded-xl" textClassName="text-xs" />
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold text-[#231A14]">
                       {m.name}

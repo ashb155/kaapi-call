@@ -468,7 +468,14 @@ export function KaapiCallApp() {
         </div>
 
         {/* This Week's Circle Card */}
-        <div className="rounded-2xl border border-[#E2D5C0] bg-[#FAF6EE] p-5">
+        <div className="overflow-hidden rounded-2xl border border-[#E2D5C0] bg-[#FAF6EE] p-5">
+          <div className="-mx-5 -mt-5 mb-4 border-b border-[#E8DCCA] bg-[#FAF6EE]">
+            <img
+              src="/art/sunday-radio-kaapi.jpg"
+              alt="Brass filter kaapi tumbler beside a vintage tabletop radio"
+              className="h-32 w-full object-cover object-center"
+            />
+          </div>
           <div className="mb-3.5 flex items-center justify-between border-b border-[#E8DCCA] pb-2.5">
             <p className="text-[11px] font-medium text-[#6E5B4B]">
               This week in your circle

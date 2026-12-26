@@ -21,6 +21,7 @@ import { oneAtATime } from "@/lib/drafts";
 import { needsShowing, type NoteReason as Note, type RadarCard as Card } from "@/lib/radar";
 import type { CallLogEntry, CallReminder, FamilyMember, SupportedLang, VoiceNote } from "@/lib/types";
 import { Problem } from "./Message";
+import { MemberAvatar } from "./MemberAvatar";
 
 export const BUTTON =
   "inline-flex min-h-11 min-w-0 max-w-full items-center justify-center gap-2 rounded-xl px-3 py-1.5 text-center text-sm font-semibold wrap-anywhere disabled:opacity-60 [&>svg]:shrink-0";
@@ -368,13 +369,7 @@ export function RadarCard({
     >
       <div ref={top} className="space-y-2.5">
         <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
-          <div
-            aria-hidden
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-sm font-bold text-white"
-            style={{ backgroundColor: member.accentColor }}
-          >
-            {member.avatarInitials}
-          </div>
+          <MemberAvatar member={member} className="h-11 w-11 rounded-xl" textClassName="text-sm" />
           <div className="min-w-0 flex-1 basis-24">
             <h3 className={`break-words font-semibold text-[#231A14] ${seniorMode ? "text-xl" : "text-base"}`}>
               {member.name}
