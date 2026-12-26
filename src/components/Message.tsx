@@ -6,8 +6,9 @@ import { onSay, say } from "@/lib/say";
 /**
  * The one place for messages. Under the top bar, so it is on screen however far the page is scrolled and
  * never on Call or the tab bar, which sit at the bottom. Above the sheets, and taps go through it.
+ * `heard` is for a page that already shows the same words: then it is only for a screen reader.
  */
-export function Message() {
+export function Message({ heard = false }: { heard?: boolean }) {
   const [message, setMessage] = useState({ text: "", n: 0 });
   useEffect(() => {
     onSay((text) => setMessage(({ n }) => ({ text, n: n + 1 })));
@@ -20,7 +21,7 @@ export function Message() {
   }, [message]);
   return (
     // Always here and only its words change, or a screen reader may miss them
-    <div role="status" className="pointer-events-none fixed inset-x-4 top-24 z-[55] mx-auto max-w-[400px]">
+    <div role="status" className={heard ? "sr-only" : "pointer-events-none fixed inset-x-4 top-24 z-[55] mx-auto max-w-[400px]"}>
       {message.text && (
         <p
           key={message.n}

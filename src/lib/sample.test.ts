@@ -705,6 +705,10 @@ test("a sample's recorder stops at 25 seconds and says so, and a real family's a
   const dir = path.join(__dirname, "../components");
   for (const f of fs.readdirSync(dir).filter((f) => /(?<!test)\.tsx$/.test(f))) {
     const source = fs.readFileSync(path.join(dir, f), "utf8");
+    if (f === "ElderPage.tsx") {
+      assert.match(source, /useRecorder\(\{ maxSeconds: NOTE_SECONDS \}\)/); // an elder is always in a real family
+      continue;
+    }
     for (const [, seconds] of source.matchAll(/useRecorder\(\{ maxSeconds: ([^}]*) \}/g)) assert.match(seconds, /^longest\(/, f);
     assert.doesNotMatch(source, /whyItStopped|NOTE_SECONDS/, f);
   }

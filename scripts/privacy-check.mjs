@@ -33,7 +33,7 @@ const COMMON = new Set("amma appa ajji ajja mom mum dad papa mummy anna akka nan
 const SETTINGS = new Set("status role kind mood urgency mode source sourceMode sourceLabel recurrence group outcome worry failReason accentColor language storyLanguage preferredLang voiceGender timezone country docAiStatus".split(" "));
 
 // The routes under src/app/api that are tried below, and those that can't be tried safely
-const TRIED = "ask calls calls/[id] calls/recap calls/recap/[id]/retry calls/recap/[id]/dismiss episode events links media/[category]/[filename] members members/[id] memory memory/[id] memory-story reminders reminders/[id] state unlock voice-note/[id] voice-note/[id]/retry".split(" ");
+const TRIED = "ask calls calls/[id] calls/recap calls/recap/[id]/retry calls/recap/[id]/dismiss elder episode events links media/[category]/[filename] members members/[id] memory memory/[id] memory-story reminders reminders/[id] state unlock voice-note/[id] voice-note/[id]/retry".split(" ");
 const NOT_TRIED = {
   tts: "speech",
   translate: "translation",
@@ -444,7 +444,7 @@ If there is no PASSED or FAILED line at the end, it crashed. Run it again.
     const nobody = "/api/reminders/privacy-check-no-such-id";
     const strangers = [["no cookie", []], ...(site ? [["only the site password", [site]]] : [])];
     const barred = strangers.flatMap(([who, cookies]) =>
-      [["state", "/api/state"], ["A's audio link", audio], ["a write", nobody, "DELETE"]].map(async ([what, path, method]) => {
+      [["state", "/api/state"], ["A's audio link", audio], ["the elder page", "/api/elder"], ["a write", nobody, "DELETE"]].map(async ([what, path, method]) => {
         const { status } = await get(path, { cookies, method });
         return [`${who}: ${what} is refused`, status === 401, `expected 401, got ${status}`];
       })
@@ -502,6 +502,9 @@ If there is no PASSED or FAILED line at the end, it crashed. Run it again.
         status === 403,
         `expected 403, got ${status}`,
       ])
+    );
+    shut.push(
+      get("/api/elder", asB).then(({ status }) => ["the elder page's answer is closed to a caller", status === 403, `expected 403, got ${status}`])
     );
     for (const result of await Promise.all(shut)) check(...result);
 
