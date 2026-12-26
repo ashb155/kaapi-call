@@ -1,13 +1,14 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { Bell, CalendarPlus, Check, Mic, Plus, Radio, Sparkles, Trash2 } from "lucide-react";
 import { getDaysUntilSundayLabel, LANGUAGES } from "@/lib/languages";
-import { fetchAs, useDraft, type UnsentRecording } from "@/lib/drafts";
+import { fetchAs, useDraft } from "@/lib/drafts";
 import { downloadReminderIcs, formatReminderWhen } from "@/lib/reminders";
 import { canUse } from "@/lib/features";
+import { othersWaiting, useRecapBoxes, waitingBoxes } from "@/lib/recap-box";
 import { eveningFor, formatBoth, isTimeZone } from "@/lib/when";
-import { AfterCall, callsToList, Recaps, wordsWaiting } from "./AfterCall";
+import { AfterCall, callsToList, Recaps } from "./AfterCall";
 import { AskFamilyBar } from "./AskFamilyBar";
 import { BUTTON, daysWords, firstName, QUIET, RadarCard, recapSource, whenWords } from "./RadarCard";
 import type { RadarCard as Card } from "@/lib/radar";
@@ -48,11 +49,30 @@ interface TodayTabProps {
   onDeleteNote: (noteId: string) => void;
   onRetryNote: (noteId: string) => void;
   onRemindersChanged: (reminders: CallReminder[], msg: string) => void;
-  onNotSent: (recording: UnsentRecording) => void;
+  onRecapKept: () => void;
   onError?: (msg: string) => void;
 }
 
 const FIELD = "min-h-11 rounded-xl border border-[#CDBBA2] bg-white px-3 text-sm text-[#231A14]";
+
+// Who I tapped Call for. Kept through a reload, because a phone can drop the page while it is in the dialler.
+const ASKING = "kaapi-asking";
+function askedBefore(meId: string): string | null {
+  try {
+    const last = JSON.parse(sessionStorage.getItem(ASKING) ?? "null");
+    return last?.meId === meId && Date.now() - last.at < 12 * 3600_000 ? last.memberId : null;
+  } catch {
+    return null;
+  }
+}
+function rememberAsking(meId: string, memberId: string | null) {
+  try {
+    if (memberId) sessionStorage.setItem(ASKING, JSON.stringify({ meId, memberId, at: Date.now() }));
+    else sessionStorage.removeItem(ASKING);
+  } catch {
+    // Storage can be off. Then it only lasts until a reload.
+  }
+}
 
 export function TodayTab({
   session,
@@ -71,12 +91,23 @@ export function TodayTab({
   onDeleteNote,
   onRetryNote,
   onRemindersChanged,
-  onNotSent,
+  onRecapKept,
   onError,
 }: TodayTabProps) {
   const meId = session.memberId;
   const [confirmNoteId, setConfirmNoteId] = useState<string | null>(null);
   const [openCallId, setOpenCallId] = useState<string | null>(null); // the call just logged, or one being added to
+  const [askingId, setAskingId] = useState(() => askedBefore(meId));
+  useRecapBoxes();
+  function ask(memberId: string | null) {
+    rememberAsking(meId, memberId);
+    if (!memberId) return setAskingId(null);
+    // Not until the tap has opened the dialler, because this takes the link that was tapped off the page
+    setTimeout(() => {
+      setAskingId(memberId);
+      setOpenCallId(null); // so the card is right under the heading, where its next step stays in view
+    });
+  }
 
   // Reminder creation form
   const [showAddRem, setShowAddRem] = useState(false);
@@ -97,9 +128,33 @@ export function TodayTab({
   const totalMembers = stats?.totalMembers ?? others.length;
   const rhythmPct = Math.round((reached / Math.max(1, totalMembers)) * 100);
   const pendingReminders = reminders.filter((r) => r.status !== "done");
-  const openCall = callLogs.find((c) => c.id === openCallId);
+  const openCall =
+    callLogs.find((c) => c.id === openCallId) ?? waitingBoxes(meId).find((box) => box.call.id === openCallId)?.call;
+  const notSaved = waitingBoxes(meId).filter((box) => box.call.id !== openCallId);
   const spokenCalls = callLogs.filter((c) => c.outcome === "spoke" && c.id !== openCallId && memberMap.has(c.memberId));
+  // What isn't saved comes first, also when its call is too old to be in the list
+  const listedCalls = [
+    ...notSaved.map((box) => callLogs.find((c) => c.id === box.call.id) ?? box.call),
+    ...callsToList(spokenCalls).filter((c) => !notSaved.some((box) => box.call.id === c.id)),
+  ];
   const needsCall = radar.some((card) => card.group !== "good");
+  // The person I'm calling stays on top, whatever arrives meanwhile
+  const cards = radar
+    .filter((card) => memberMap.has(card.memberId))
+    .sort((a, b) => Number(b.memberId === askingId) - Number(a.memberId === askingId));
+  const asking = cards[0]?.memberId === askingId;
+
+  // Just after the cards change places, or Call turns into the next step, a tap was meant for what was there before
+  const layout = [asking, ...cards.map((card) => card.memberId)].join();
+  const lastLayout = useRef(layout);
+  const [paused, setPaused] = useState(false);
+  useLayoutEffect(() => {
+    if (lastLayout.current === layout) return;
+    lastLayout.current = layout;
+    setPaused(true);
+    const timer = setTimeout(() => setPaused(false), 500);
+    return () => clearTimeout(timer);
+  }, [layout]);
   // Mine, or one from someone who isn't on my Radar. Until it is read, nobody can say who needs a call.
   const beingRead = notes.find((n) => n.status === "processing");
 
@@ -142,6 +197,7 @@ export function TodayTab({
     const data = await res?.json().catch(() => null);
     if (!res?.ok || !data) throw new Error("That wasn't saved. Please try again.");
     onData(data);
+    ask(null);
     setOpenCallId(data.callId);
   }
 
@@ -211,7 +267,7 @@ export function TodayTab({
             member={memberMap.get(openCall.memberId)}
             onData={onData}
             onClose={() => setOpenCallId(null)}
-            onNotSent={onNotSent}
+            onKept={onRecapKept}
           />
         )}
 
@@ -223,7 +279,8 @@ export function TodayTab({
             </button>
           </div>
         ) : (
-          !needsCall && (
+          !needsCall &&
+          !asking && (
             <p className="rounded-2xl border border-[#2F6B55]/40 bg-[#2F6B55]/10 px-3 py-3 text-sm text-[#225241]">
               {beingRead
                 ? `Listening to ${beingRead.memberId === meId ? "your" : `${firstName(memberMap.get(beingRead.memberId))}'s`} new note.`
@@ -232,9 +289,8 @@ export function TodayTab({
           )
         )}
 
-        {radar.map((card) => {
-          const member = memberMap.get(card.memberId);
-          if (!member) return null;
+        {cards.map((card) => {
+          const member = memberMap.get(card.memberId)!;
           const followUp = reminders.find((r) => r.id === card.followUpId);
           const lastTry = callLogs.find((c) => c.memberId === member.id); // the newest is first
           return (
@@ -249,6 +305,10 @@ export function TodayTab({
               isSample={session.kind === "sample"}
               displayLang={displayLang}
               seniorMode={seniorMode}
+              asking={member.id === askingId}
+              paused={paused}
+              onCall={() => ask(member.id)}
+              onSkip={() => ask(null)}
               onLog={(outcome) => logCall(member.id, outcome)}
               onRetryNote={onRetryNote}
               onEditFamily={onOpenFamily}
@@ -280,13 +340,20 @@ export function TodayTab({
       </button>
 
       {/* Calls that were made, so a recap can be added, heard or tried again later */}
-      {spokenCalls.length > 0 && (
+      {othersWaiting(meId) && (
+        <p className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3 text-sm text-[#231A14]">
+          What someone else said about a call isn&apos;t saved yet. Open their link on this phone, then come back to
+          this tab to save it.
+        </p>
+      )}
+      {listedCalls.length > 0 && (
         <section className="space-y-2" aria-labelledby="calls-title">
           <h2 id="calls-title" className="px-0.5 font-display text-lg font-semibold text-[#231A14]">
             Recent calls
           </h2>
-          {callsToList(spokenCalls).map((call) => {
+          {listedCalls.map((call) => {
             const caller = memberMap.get(call.callerId);
+            const box = notSaved.find((b) => b.call.id === call.id);
             return (
               <div key={call.id} className="space-y-2 rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3">
                 <p className="text-sm font-semibold text-[#231A14]">
@@ -295,10 +362,14 @@ export function TodayTab({
                   <span className="block text-xs font-normal text-[#6E5B4B]">{whenWords(call.calledAt)}</span>
                 </p>
                 <Recaps meId={meId} call={call} onData={onData} />
-                {call.callerId === meId &&
-                  ((!call.note && call.recaps.length === 0) || wordsWaiting(meId, call)) && (
+                {box && (
+                  <p className="text-sm font-semibold text-[#8A3416]">
+                    {box.saving ? "Saving what you added." : "What you added isn't saved yet."}
+                  </p>
+                )}
+                {(box || (call.callerId === meId && !call.note && call.recaps.length === 0)) && (
                   <button type="button" onClick={() => setOpenCallId(call.id)} className={QUIET}>
-                    Add what you talked about
+                    {box ? "Open it" : "Add what you talked about"}
                   </button>
                 )}
               </div>

@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { saveDraft, sendId } from "@/lib/drafts";
+import { COUNTRIES } from "@/lib/countries";
+import { keepRecording, writeWords } from "@/lib/recap-box";
 import type { RadarCard as Card } from "@/lib/radar";
 import type { CallLogEntry, CallReminder, FamilyMember, SupportedLang, VoiceNote } from "@/lib/types";
-import { AfterCall, wordsWaiting } from "./AfterCall";
+import { AfterCall } from "./AfterCall";
 import { RadarCard, recapSource } from "./RadarCard";
 
 const KANNADA = "ನನಗೆ ಎದೆ ನೋವು ಇದೆ.";
@@ -24,11 +25,11 @@ const note = (over: Partial<VoiceNote> = {}): VoiceNote => ({
   audioUrl: "/api/media/notes/a.webm", sourceMode: "live", status: "ready", ...over,
 });
 const none = () => {};
-function show({ note: only, notes, ...props }: { card?: Card; member?: FamilyMember; note?: VoiceNote; notes?: VoiceNote[]; followUp?: CallReminder; followUpFrom?: string; isSample?: boolean; displayLang?: SupportedLang } = {}) {
+function show({ note: only, notes, ...props }: { card?: Card; member?: FamilyMember; note?: VoiceNote; notes?: VoiceNote[]; followUp?: CallReminder; followUpFrom?: string; isSample?: boolean; asking?: boolean; paused?: boolean; displayLang?: SupportedLang } = {}) {
   const html = renderToStaticMarkup(
     createElement(RadarCard, {
       card: card(), member: member(), notes: notes ?? [only ?? note()], isSample: false, displayLang: "en-IN" as const, seniorMode: false,
-      onLog: async () => {}, onRetryNote: none, onEditFamily: none, ...props,
+      asking: false, paused: false, onCall: none, onSkip: none, onLog: async () => {}, onRetryNote: none, onEditFamily: none, ...props,
     })
   );
   return { html, text: html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ") };
@@ -37,7 +38,7 @@ function show({ note: only, notes, ...props }: { card?: Card; member?: FamilyMem
 test("a worry now: her words, the labelled translation, where it came from, and Call now with her country's number", () => {
   const { html, text } = show();
   for (const words of [`“${KANNADA}”`, "In English My chest hurts.", "From Ajji's voice note in Kannada, Fri 25 Dec", "Listen to Ajji",
-    "Call now: Ajji", "United Kingdom's emergency number: 999", "This app can miss things."]) {
+    "Call now: Ajji", "Emergency number (United Kingdom): 999", "This app can miss things."]) {
     assert.ok(text.includes(words), `${words} is missing from: ${text}`);
   }
   assert.ok(html.includes('href="tel:+447700900123"'));
@@ -144,16 +145,38 @@ test("a follow-up says whose recap it is from", () => {
   assert.equal(recapSource({ ...reminder, source: "manual" }, "asha", family), undefined);
 });
 
-test("words left in the form are shown again when it opens, also after the first ones turned out to be saved", () => {
-  const recap = { id: sendId("me", "recap:c", "Hello.", null), text: "Hello.", createdAt: "", triedAt: "", status: "ready" as const };
-  const open = (recaps: CallLogEntry["recaps"]) => {
-    const call: CallLogEntry = { id: "c", memberId: "ajji", callerId: "me", outcome: "spoke", calledAt: "2026-12-25T10:00:00.000Z", recaps };
-    const html = renderToStaticMarkup(createElement(AfterCall, { meId: "me", call, member: member(), onData: none, onClose: none, onNotSent: none }));
-    return { form: html.includes("<textarea"), waiting: wordsWaiting("me", call) };
-  };
-  saveDraft("me", "recap:c", "Hello.");
-  assert.deepEqual(open([]), { form: true, waiting: true });
-  assert.deepEqual(open([recap]), { form: false, waiting: false });
-  saveDraft("me", "recap:c", "Hello. And more.");
-  assert.deepEqual(open([recap]), { form: true, waiting: true });
+test("after Call, the next step takes its place, with the emergency number and a way to call again", () => {
+  const { html, text } = show({ asking: true });
+  assert.match(text, /This app can miss things\. Emergency number \(United Kingdom\): 999 How did it go\? We spoke No answer Call again Skip/);
+  assert.doesNotMatch(text, /Call now: Ajji/);
+  assert.equal(html.split("tel:").length, 2);
+  assert.match(show({ asking: true, isSample: true }).text, /nothing is dialled.*We spoke No answer Skip/);
+  assert.ok(!show({ asking: true, isSample: true }).html.includes("tel:"));
+  assert.match(show({ asking: true, member: member({ phone: "" }) }).text, /We spoke No answer Skip/);
+});
+
+test("Call is marked as off for the moment after somebody else came to the top", () => {
+  assert.match(show({ paused: true }).html, /aria-disabled="true"/);
+  assert.doesNotMatch(show().html, /aria-disabled="true"/);
+});
+
+test("the emergency line reads right for every country", () => {
+  for (const { code, name, emergency } of COUNTRIES) {
+    const { text } = show({ member: member({ country: code, phone: "" }) });
+    assert.equal(text.includes(`Emergency number (${name}): ${emergency}`), emergency !== null, name);
+  }
+});
+
+test("the recap form shows what isn't saved, also when it is opened again", () => {
+  const call: CallLogEntry = { id: "c", memberId: "ajji", callerId: "me", outcome: "spoke", calledAt: "2026-12-25T10:00:00.000Z", recaps: [] };
+  const recap = { id: "r", text: "Hello.", createdAt: "", triedAt: "", status: "ready" as const };
+  const open = (recaps: CallLogEntry["recaps"], meId = "me") =>
+    renderToStaticMarkup(createElement(AfterCall, { meId, call: { ...call, recaps }, member: member(), onData: none, onClose: none, onKept: none }));
+  assert.match(open([]), /<textarea/);
+  assert.doesNotMatch(open([recap]), /<textarea/);
+  writeWords("me", call, "And more.");
+  assert.match(open([recap]), /<textarea[^>]*>And more\./);
+  assert.doesNotMatch(open([recap], "ravi"), /And more/);
+  keepRecording("me", call, new Blob(["x"]));
+  assert.match(open([recap]), /Recording ready.*Remove/);
 });

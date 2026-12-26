@@ -6,7 +6,9 @@ import { DatabaseSync } from "node:sqlite";
 import { before, beforeEach, mock, test } from "node:test";
 import { callsToList } from "../components/AfterCall";
 import { call } from "./call-route.fixture";
-import { recapForm } from "./drafts";
+import { boxOf, hasRecording, keepRecording, othersWaiting, saveRecap, settleRecaps, waitingBoxes, writeWords } from "./recap-box";
+import { recordClip, type Recorder } from "./use-recorder";
+import type { CallLogEntry } from "./types";
 import type { RadarCard } from "./radar";
 
 // Calls, recaps, follow-ups and Radar, used through the routes as a phone would. Sarvam is never called.
@@ -597,17 +599,204 @@ test("an extreme date is refused, and one already saved can't stop the server", 
   }
 });
 
-test("a recap kept in Group is saved once, however often it is sent", async () => {
-  const f = await family();
+/** The browser's side of a recap. `net` decides what happens to each request, and whether its answer comes back. */
+async function browser(f: Awaited<ReturnType<typeof family>>) {
   const { callId } = await f.spoke();
-  const kept = { memberId: f.ajji, sendId: "cd".repeat(16), text: "Hello.", audioBlob: recording(), filename: "recap.webm" };
-  const send = (more: object = {}) =>
-    f.recap(Object.fromEntries(recapForm({ ...kept, ...more }).entries()) as Record<string, string | Blob>);
-  assert.equal((await send({ callId })).status, 200); // from the form, and the answer was lost
-  assert.equal((await send()).recap.id, kept.sendId); // from Group
-  assert.equal((await send({ text: undefined })).recap.id, kept.sendId);
-  const { recaps, note } = (await f.state()).callLogs[0];
-  assert.deepEqual([recaps.length, note], [1, "Hello.\nShe sounded fine."]);
+  const find = async (): Promise<CallLogEntry> => (await f.state()).callLogs.find((c: CallLogEntry) => c.id === callId);
+  const log = await find();
+  const sarvam = globalThis.fetch;
+  const gates: Array<() => void> = [];
+  const page = {
+    net: "ok" as "ok" | "slow" | "lost" | "dead" | "silent",
+    sent: [] as string[],
+    me: f.me,
+    log,
+    box: () => boxOf(f.me, callId),
+    answer: () => gates.shift()!(),
+    type: (text: string) => writeWords(f.me, log, text),
+    record: (words: string) => keepRecording(f.me, log, new Blob([words], { type: "audio/webm" })),
+    save: () => saveRecap(f.me, log, () => {}),
+    turnsUp: async () => settleRecaps((await f.state()).callLogs),
+    /** What the server has: the words typed, and what is in each recording. */
+    async saved() {
+      const { recaps } = await find();
+      const files = recaps.filter((r) => r.audioUrl).map((r) => path.join(dataDir, "media", r.audioUrl!.replace("/api/media/", "")));
+      return { typed: recaps.map((r) => r.text.split("\n")[0]).filter((t) => t !== "She sounded fine."), audio: files.map((file) => fs.readFileSync(file, "utf8")).sort() };
+    },
+  };
+  globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+    if (url !== "/api/calls/recap") return sarvam(url as string, init);
+    const mode = page.net;
+    const form = Object.fromEntries((init!.body as FormData).entries()) as Record<string, string | Blob>;
+    page.sent.push(String(form.id));
+    if (mode === "dead") throw new TypeError("Failed to fetch");
+    if (mode === "silent") {
+      return new Promise((_, reject) => init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason)));
+    }
+    if (mode === "slow") await new Promise<void>((go) => gates.push(go));
+    const headers = Object.fromEntries(new Headers(init!.headers).entries());
+    const res = await call("api/calls/recap", { cookie: f.cookie, form, headers });
+    if (mode === "lost") throw new TypeError("Failed to fetch");
+    return res;
+  }) as typeof fetch;
+  return page;
+}
+
+test("only one save of a recap is under way, whatever is tapped or opened", async () => {
+  const p = await browser(await family());
+  p.type("Hello.");
+  p.record("one");
+  p.net = "slow";
+  const first = p.save();
+  assert.deepEqual([p.box()!.saving, p.box()!.text, p.box()!.audio], [true, "", null]);
+  // The tab was changed and the form opened again: more is typed and recorded, and Save tapped twice
+  p.type("She fell.");
+  p.record("two");
+  await Promise.all([p.save(), p.save()]);
+  assert.equal(p.sent.length, 1);
+  assert.equal(p.box()!.text, "She fell."); // still in the form, not saved
+  p.answer();
+  await first;
+  assert.deepEqual(await p.saved(), { typed: ["Hello."], audio: ["one"] });
+  assert.deepEqual([p.box()!.saving, p.box()!.text, p.box()!.items.length], [false, "She fell.", 0]);
+  p.net = "ok";
+  await p.save();
+  assert.deepEqual(await p.saved(), { typed: ["Hello.", "She fell."], audio: ["one", "two"] });
+  assert.equal(p.box(), undefined);
+});
+
+test("a recording still being made when a lost save turns up is kept, and is the only one left to save", async () => {
+  const p = await browser(await family());
+  p.type("Hello.");
+  p.record("one");
+  p.net = "lost";
+  await p.save();
+  let stop!: () => void;
+  const rec: Recorder = {
+    state: "recording", seconds: 3, blob: null, error: null,
+    start: () => new Promise((done) => (stop = () => ((rec.blob = new Blob(["two"], { type: "audio/webm" })), done()))),
+    stop: () => stop(),
+    clear: () => (rec.blob = null),
+  };
+  const clip = recordClip(rec).then((made) => keepRecording(p.me, p.log, made!.blob));
+  await p.turnsUp();
+  assert.equal(p.box(), undefined); // the first was saved
+  rec.stop(); // the form may have closed by now
+  await clip;
+  assert.deepEqual([p.box()!.items, await p.box()!.audio!.text()], [[], "two"]);
+  p.net = "ok";
+  await p.save();
+  assert.deepEqual(await p.saved(), { typed: ["Hello."], audio: ["one", "two"] });
+});
+
+test("words added after a save that worked are never dropped when the next save fails", async () => {
+  const p = await browser(await family());
+  p.type("Hello.");
+  p.net = "slow";
+  const first = p.save();
+  p.type("She fell.");
+  p.answer();
+  await first;
+  p.net = "dead";
+  await p.save();
+  assert.deepEqual(p.box()!.items.map((i) => i.text), ["She fell."]);
+  assert.match(p.box()!.problem!, /connection/);
+  p.net = "ok";
+  await p.save();
+  assert.deepEqual((await p.saved()).typed, ["Hello.", "She fell."]);
+});
+
+test("a lost answer: whatever happens next, each recording and each sentence is saved exactly once", async () => {
+  const more = {
+    nothing: () => {},
+    "a new recording": (p: Awaited<ReturnType<typeof browser>>) => p.record("two"),
+    words: (p: Awaited<ReturnType<typeof browser>>) => p.type("More."),
+    both: (p: Awaited<ReturnType<typeof browser>>) => (p.record("two"), p.type("More.")),
+  };
+  for (const [name, add] of Object.entries(more)) {
+    for (const net of ["lost", "dead"] as const) {
+      for (const seen of [true, false]) {
+        const p = await browser(await family());
+        p.type("Hello.");
+        p.record("one");
+        p.net = net;
+        await p.save();
+        const [item] = p.box()!.items;
+        assert.equal(p.box()!.saving, false);
+        add(p);
+        if (seen) await p.turnsUp();
+        assert.equal(p.box()?.items.length ?? 0, seen && net === "lost" ? 0 : 1, name);
+        p.net = "ok";
+        await p.save();
+        const want = {
+          typed: ["Hello.", ...(/words|both/.test(name) ? ["More."] : [])],
+          audio: ["one", ...(/recording|both/.test(name) ? ["two"] : [])],
+        };
+        assert.deepEqual(await p.saved(), want, `${name}, ${net}, ${seen}`);
+        assert.equal(p.box(), undefined);
+        assert.ok(p.sent.filter((id) => id === item.id).length >= 1);
+      }
+    }
+  }
+});
+
+test("a save that never answers stops waiting, and goes out again with the same id", async () => {
+  const p = await browser(await family());
+  p.record("one");
+  p.net = "silent";
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const saving = p.save();
+    await Promise.resolve();
+    mock.timers.tick(59_000);
+    assert.equal(p.box()!.saving, true);
+    mock.timers.tick(2_000);
+    await saving;
+  } finally {
+    mock.timers.reset();
+  }
+  assert.deepEqual([p.box()!.saving, p.box()!.items.length], [false, 1]);
+  p.net = "ok";
+  await p.save();
+  assert.equal(p.sent[0], p.sent[1]);
+  assert.deepEqual((await p.saved()).audio, ["one"]);
+});
+
+test("a save that turns up while it is still waiting doesn't hold back the next one, and shows no error", async () => {
+  const p = await browser(await family());
+  p.type("Hello.");
+  p.net = "dead";
+  await p.save();
+  p.type("More.");
+  p.net = "lost";
+  await p.save(); // sends the first again, and its answer is lost
+  await p.turnsUp();
+  assert.deepEqual(p.box()!.items.map((i) => i.text), ["More."]);
+  p.net = "ok";
+  await p.save();
+  assert.deepEqual((await p.saved()).typed, ["Hello.", "More."]);
+});
+
+test("a second recording never replaces the first, and what isn't saved is only shown to whoever made it", async () => {
+  const f = await family();
+  const p = await browser(f);
+  p.record("one");
+  p.record("two");
+  p.type("  ");
+  assert.equal(hasRecording(), true);
+  assert.deepEqual(waitingBoxes(f.me).map((b) => b.call.id), [p.log.id]);
+  assert.deepEqual([waitingBoxes("ravi"), boxOf("ravi", p.log.id), othersWaiting("ravi"), othersWaiting(f.me)], [[], undefined, true, false]);
+  await p.save();
+  assert.deepEqual(await p.saved(), { typed: [], audio: ["one", "two"] });
+  assert.deepEqual([waitingBoxes(f.me), hasRecording()], [[], false]);
+
+  // Another person's link was opened on this phone meanwhile: the server refuses, and it all stays
+  p.record("three");
+  const other = await family();
+  f.cookie = other.cookie;
+  await p.save();
+  assert.match(p.box()!.problem!, /Someone else's link/);
+  assert.equal(p.box()!.items.length, 1);
 });
 
 test("a recap with no words in it can be dismissed, and keeps its recording", async () => {
@@ -649,6 +838,14 @@ test("one bad reminder never stops the page loading", async () => {
         assert.equal((await call("api/state", { cookie: f.cookie })).status, 200, `${due} ${recurrence} ${zone}`);
       }
     }
+  }
+  // Done on a date nobody can read works as if it were due now, so the next one is tomorrow
+  for (const due of ["soon", ""]) {
+    sql("UPDATE call_reminders SET due_at = ?, recurrence = 'daily' WHERE id = ?", due, reminder.id);
+    const done = await post("api/reminders/[id]", f.cookie, { method: "PATCH", params: { id: reminder.id }, json: { status: "done" } });
+    assert.equal(done.status, 200, due);
+    const ahead = Date.parse(done.reminder.dueAt) - Date.now();
+    assert.ok(ahead > 0.9 * DAY && ahead < 1.1 * DAY, done.reminder.dueAt);
   }
   sql("UPDATE call_reminders SET due_at = ?, recurrence = 'daily'", latest);
   assert.equal((await f.card()).followUpId, null); // it isn't due yet

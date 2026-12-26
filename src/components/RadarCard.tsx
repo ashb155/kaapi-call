@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Bell,
   Check,
@@ -26,8 +26,9 @@ export const BUTTON =
 export const QUIET = `${BUTTON} border border-[#CDBBA2] bg-[#FAF5EC] text-[#4E3F33]`;
 
 // However long the card right under the heading is, Call waits just above the tab bar until you scroll down
-// to it. From md up the tab bar is outside the part that scrolls.
-const IN_REACH = "in-[h2+article]:sticky bottom-[4.25rem] z-10 bg-[#FFFBF4] pb-2 md:bottom-0";
+// to it. From md up the tab bar is outside the part that scrolls. The scroll margins clear both bars.
+const BLOCK = "z-10 space-y-2 bg-[#FFFBF4] pb-2 bottom-[4.25rem] scroll-mb-[4.25rem] scroll-mt-24 md:bottom-0 md:scroll-mb-0";
+const IN_REACH = "in-[h2+article]:sticky";
 
 /** In this phone's own time zone. */
 export const whenWords = (iso: string) =>
@@ -258,6 +259,10 @@ interface RadarCardProps {
   isSample: boolean;
   displayLang: SupportedLang;
   seniorMode: boolean;
+  asking: boolean; // did they call? then how did it go?
+  paused: boolean; // the cards just moved, so a tap may be meant for someone else
+  onCall: () => void;
+  onSkip: () => void;
   onLog: (outcome: CallLogEntry["outcome"]) => Promise<void>;
   onRetryNote: (noteId: string) => void;
   onEditFamily: () => void;
@@ -274,15 +279,48 @@ export function RadarCard({
   isSample,
   displayLang,
   seniorMode,
+  asking,
+  paused,
+  onCall,
+  onSkip,
   onLog,
   onRetryNote,
   onEditFamily,
 }: RadarCardProps) {
-  const [asking, setAsking] = useState(false); // did they call? then how did it go?
-  const [sampleNotice, setSampleNotice] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [guard] = useState(oneAtATime);
+  const block = useRef<HTMLDivElement | null>(null);
+  const top = useRef<HTMLDivElement | null>(null);
+  const [tall, setTall] = useState(false); // fixed in place, it would hide too much of the card
+
+  function measure() {
+    const height = block.current!.offsetHeight;
+    const room = window.innerHeight - parseFloat(getComputedStyle(block.current!).bottom);
+    // With the page at its top, the name, the badge and what else is waiting have to stay clear of it
+    const topEnds = top.current!.getBoundingClientRect().bottom + window.scrollY;
+    setTall(height > window.innerHeight / 3 || topEnds + height > room);
+  }
+  useLayoutEffect(measure); // each time, because something above the card may have come or gone
+  useLayoutEffect(() => {
+    const sizes = new ResizeObserver(measure); // larger text, or a font that arrives late
+    sizes.observe(block.current!);
+    sizes.observe(top.current!);
+    window.addEventListener("resize", measure);
+    return () => {
+      sizes.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+
+  // The next step is on screen after tapping Call, and again on coming back from the phone's dialler
+  useEffect(() => {
+    if (!asking) return;
+    const show = () => block.current?.scrollIntoView({ block: "nearest" });
+    show();
+    document.addEventListener("visibilitychange", show);
+    return () => document.removeEventListener("visibilitychange", show);
+  }, [asking, tall]);
 
   const name = firstName(member);
   const badge = badgeFor(card);
@@ -294,7 +332,9 @@ export function RadarCard({
   const emergency = card.callNow ? COUNTRIES.find((c) => c.code === member.country) : undefined;
   const number = normalisePhone(member.phone, member.country ?? "");
   const small = seniorMode ? "text-base" : "text-sm";
-  const callButton = `${BUTTON} min-h-12 w-full text-base text-white ${card.callNow ? "bg-[#9F3E1E]" : "bg-[#2F6B55]"}`;
+  const off = { "aria-disabled": paused || undefined };
+  const dim = paused ? "opacity-60" : "";
+  const callButton = `${BUTTON} ${dim} min-h-12 w-full text-base text-white ${card.callNow ? "bg-[#9F3E1E]" : "bg-[#2F6B55]"}`;
   const callLabel = (
     <>
       <Phone className="h-4 w-4" />
@@ -307,8 +347,6 @@ export function RadarCard({
     setError(null);
     try {
       await onLog(outcome);
-      setAsking(false);
-      setSampleNotice(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "That wasn't saved. Please try again.");
     } finally {
@@ -323,33 +361,35 @@ export function RadarCard({
         card.callNow ? "border-[#9F3E1E]" : "border-[#E8DCCA]"
       }`}
     >
-      <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
-        <div
-          aria-hidden
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-sm font-bold text-white"
-          style={{ backgroundColor: member.accentColor }}
-        >
-          {member.avatarInitials}
+      <div ref={top} className="space-y-2.5">
+        <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+          <div
+            aria-hidden
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-sm font-bold text-white"
+            style={{ backgroundColor: member.accentColor }}
+          >
+            {member.avatarInitials}
+          </div>
+          <div className="min-w-0 flex-1 basis-24">
+            <h3 className={`break-words font-semibold text-[#231A14] ${seniorMode ? "text-xl" : "text-base"}`}>
+              {member.name}
+            </h3>
+            <p className="text-xs text-[#6E5B4B]">
+              {isSample && <strong className="text-[#6B4212]">Sample · </strong>}
+              {card.daysSinceCall === null ? "No call saved yet" : `Last call: ${daysWords(card.daysSinceCall)} ago`}
+            </p>
+          </div>
+          <span
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${badge.style}`}
+          >
+            <badge.Icon className="h-3.5 w-3.5" />
+            {badge.label}
+          </span>
         </div>
-        <div className="min-w-0 flex-1 basis-24">
-          <h3 className={`break-words font-semibold text-[#231A14] ${seniorMode ? "text-xl" : "text-base"}`}>
-            {member.name}
-          </h3>
-          <p className="text-xs text-[#6E5B4B]">
-            {isSample && <strong className="text-[#6B4212]">Sample · </strong>}
-            {card.daysSinceCall === null ? "No call saved yet" : `Last call: ${daysWords(card.daysSinceCall)} ago`}
-          </p>
-        </div>
-        <span
-          className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${badge.style}`}
-        >
-          <badge.Icon className="h-3.5 w-3.5" />
-          {badge.label}
-        </span>
-      </div>
 
-      {/* Up here and not by the button, so it is seen before calling however long the card is */}
-      {waiting && <p className={`font-semibold text-[#8A3416] ${small}`}>{waiting}</p>}
+        {/* Up here and not by the button, so it is seen before calling however long the card is */}
+        {waiting && <p className={`font-semibold text-[#8A3416] ${small}`}>{waiting}</p>}
+      </div>
 
       {card.noteId ? (
         <NoteWords reason={{ ...card, noteId: card.noteId }} note={noteWith(card.noteId)} {...wordsProps} />
@@ -362,8 +402,6 @@ export function RadarCard({
         </p>
       )}
 
-      {card.group === "worry" && <p className="text-xs text-[#4E3F33]">This app can miss things.</p>}
-
       {missedAt && (
         <p className="flex items-center gap-1.5 text-xs font-semibold text-[#6B4212]">
           <PhoneMissed className="h-3.5 w-3.5" />
@@ -371,25 +409,67 @@ export function RadarCard({
         </p>
       )}
 
-      <div className={`${IN_REACH} space-y-2`}>
+      <div
+        ref={block}
+        className={`${BLOCK} ${tall ? "" : IN_REACH}`}
+        onClickCapture={(e) => {
+          if (!paused) return;
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+      >
+        {card.group === "worry" && <p className="text-xs text-[#4E3F33]">This app can miss things.</p>}
         {emergency?.emergency && (
           <p className="text-sm font-bold text-[#8A3416]">
-            {emergency.name}&apos;s emergency number: {emergency.emergency}
+            Emergency number ({emergency.name}): {emergency.emergency}
           </p>
         )}
-        {isSample ? (
-          <button
-            type="button"
-            onClick={() => {
-              setSampleNotice(true);
-              setAsking(true);
-            }}
-            className={callButton}
-          >
+        {asking ? (
+          <div role="group" aria-label={`How did the call with ${name} go?`} className="space-y-2">
+            <p className="text-sm font-semibold text-[#231A14]">
+              {isSample
+                ? "This is a sample person, so nothing is dialled. In your own family, this opens your phone."
+                : "How did it go?"}
+            </p>
+            <div className={`grid grid-cols-2 gap-2 ${dim}`}>
+              <button
+                type="button"
+                disabled={saving}
+                {...off}
+                onClick={() => log("spoke")}
+                className={`${BUTTON} border border-[#2F6B55] bg-[#2F6B55]/12 text-[#225241]`}
+              >
+                We spoke
+              </button>
+              <button type="button" disabled={saving} {...off} onClick={() => log("no_answer")} className={QUIET}>
+                No answer
+              </button>
+              {!isSample && number && (
+                <a href={`tel:${number}`} {...off} className={QUIET}>
+                  <Phone className="h-4 w-4" />
+                  Call again
+                </a>
+              )}
+              <button
+                type="button"
+                disabled={saving}
+                {...off}
+                onClick={() => {
+                  setError(null);
+                  onSkip();
+                }}
+                className={`${QUIET} ${isSample || !number ? "col-span-2" : ""}`}
+              >
+                Skip
+              </button>
+            </div>
+          </div>
+        ) : isSample ? (
+          <button type="button" {...off} onClick={onCall} className={callButton}>
             {callLabel}
           </button>
         ) : number ? (
-          <a href={`tel:${number}`} onClick={() => setAsking(true)} className={callButton}>
+          <a href={`tel:${number}`} {...off} onClick={onCall} className={callButton}>
             {callLabel}
           </a>
         ) : (
@@ -403,53 +483,18 @@ export function RadarCard({
               <button type="button" onClick={onEditFamily} className={`${BUTTON} flex-1 bg-[#2F6B55] text-white`}>
                 {member.phone ? "Edit number" : "Add number"}
               </button>
-              {!asking && (
-                <button type="button" onClick={() => setAsking(true)} className={`${QUIET} flex-1`}>
-                  I called already
-                </button>
-              )}
+              <button type="button" onClick={onCall} className={`${QUIET} flex-1`}>
+                I called already
+              </button>
             </div>
           </div>
         )}
+        {error && (
+          <p role="alert" className="text-sm font-semibold text-[#8A3416]">
+            {error}
+          </p>
+        )}
       </div>
-      {sampleNotice && (
-        <p role="status" className="text-sm text-[#4E3F33]">
-          This is a sample person, so nothing is dialled. In your own family, this opens your phone.
-        </p>
-      )}
-
-      {asking && (
-        <div role="group" aria-label={`How did the call with ${name} go?`} className="flex flex-wrap gap-2 *:flex-1">
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => log("spoke")}
-            className={`${BUTTON} border border-[#2F6B55] bg-[#2F6B55]/12 text-[#225241]`}
-          >
-            We spoke
-          </button>
-          <button type="button" disabled={saving} onClick={() => log("no_answer")} className={QUIET}>
-            No answer
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => {
-              setAsking(false);
-              setSampleNotice(false);
-              setError(null);
-            }}
-            className={QUIET}
-          >
-            Skip
-          </button>
-        </div>
-      )}
-      {error && (
-        <p role="alert" className="text-sm font-semibold text-[#8A3416]">
-          {error}
-        </p>
-      )}
 
       {card.more.length > 0 && (
         <ul aria-label={`More from ${name}`} className="space-y-3">

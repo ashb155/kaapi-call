@@ -1490,7 +1490,10 @@ export function updateReminder(
   let finalStatus = status;
   if (status === "done" && recurrence !== "once") {
     const zone = getMemberById(familyId, String(existing.member_id))?.timezone;
-    const [, next] = repeatsAround(new Date(dueAt), recurrence === "daily" ? 1 : 7, new Date(), zone);
+    const due = new Date(dueAt);
+    const now = new Date();
+    // With a date nobody can read, it counts as due now
+    const [, next] = repeatsAround(Number.isNaN(due.getTime()) ? now : due, recurrence === "daily" ? 1 : 7, now, zone);
     dueAt = next.toISOString();
     finalStatus = "pending";
   }

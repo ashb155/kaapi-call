@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Accessibility, Images, Loader2, MessageCircleHeart, PhoneCall, Radio, Users } from "lucide-react";
 import { stopSound } from "@/lib/audio";
 import { chooseEpisode } from "@/lib/choose-episode";
 import { fetchAs, onlyWhile, type UnsentRecording } from "@/lib/drafts";
 import { canUse } from "@/lib/features";
 import { isSupportedLang, LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
+import { hasRecording, settleRecaps, useRecapBoxes } from "@/lib/recap-box";
 import type { RadarCard } from "@/lib/radar";
 import type { Session } from "@/lib/session";
 import type {
@@ -258,6 +259,16 @@ export function KaapiCallApp() {
     };
   }, []);
 
+  useRecapBoxes();
+  useEffect(() => settleRecaps(callLogs), [callLogs]);
+
+  // A tab opens at its top, or Radar could hide the person who needs a call. On a phone the page scrolls.
+  const content = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+    content.current?.scrollTo(0, 0);
+  }, [shownTab]);
+
   // Live updates can stop for good when the server restarts, so ask too while a note or recap is being read
   const listening = [...notes, ...callLogs.flatMap((c) => c.recaps)].some((n) => n.status === "processing");
   useEffect(() => {
@@ -332,7 +343,6 @@ export function KaapiCallApp() {
     return onlyWhile(meId, () => loadedFor.current, fn);
   }
   const say = mine(showToast);
-  const savedRecaps = new Set<string | undefined>(callLogs.flatMap((c) => c.recaps.map((r) => r.id)));
 
   const show = mine((d: FamilyData & { memories?: MemoryItem[] }) => {
     if (Array.isArray(d.members)) setMembers(d.members);
@@ -626,6 +636,7 @@ export function KaapiCallApp() {
 
         {/* Scrollable Content */}
         <div
+          ref={content}
           className={`no-scrollbar flex-1 px-4 pt-3 ${
             // On a phone the whole page scrolls. A second scrolling box here would stop Call from staying in reach.
             shownTab === "group" ? "flex flex-col overflow-hidden" : "overflow-x-clip md:overflow-y-auto"
@@ -676,7 +687,7 @@ export function KaapiCallApp() {
                   onData={show}
                   onDeleteNote={handleDeleteNote}
                   onRetryNote={handleRetryNote}
-                  onNotSent={keepUnsent}
+                  onRecapKept={() => say("Not saved yet. The recording is kept on Radar.")}
                   onRemindersChanged={mine((updated, msg) => {
                     setReminders(updated);
                     hydrateFromBackend();
@@ -693,8 +704,7 @@ export function KaapiCallApp() {
                   notes={notes}
                   displayLang={displayLang}
                   seniorMode={seniorMode}
-                  // A recap can be saved although its answer was lost. Once it shows up there is nothing to send.
-                  unsent={unsent.filter((r) => !savedRecaps.has(r.sendId))}
+                  unsent={unsent}
                   onNotSent={keepUnsent}
                   onSentAgain={(recording) => setUnsent((list) => list.filter((r) => r !== recording))}
                   onMessageCreated={mine((updatedNotes, _oldCards, msg) => {
@@ -847,7 +857,7 @@ export function KaapiCallApp() {
             {locked === "link"
               ? "This phone can't show your family any more. Open your private link again."
               : "Enter the site password again."}
-            {unsent.length > 0 && " Your recording is kept here. Come back to this tab to send it."}
+            {(unsent.length > 0 || hasRecording()) && " Your recording is kept here. Come back to this tab to send it."}
           </span>
           <a
             href={

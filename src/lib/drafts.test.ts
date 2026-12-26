@@ -6,15 +6,10 @@ import {
   canSend,
   draftOf,
   fetchAs,
-  handOver,
   holdAudio,
-  lastSent,
-  leftToSend,
   oneAtATime,
   onlyWhile,
   saveDraft,
-  sendId,
-  sentOk,
   whyFailed,
   type UnsentRecording,
 } from "./drafts";
@@ -139,25 +134,6 @@ test("every tab and sheet starts again for a new person", () => {
   assert.equal(app.split("key={session.memberId}").length - 1, keyed.length);
 });
 
-test("the same thing sent again has the same id, and anything else has a new one", () => {
-  const audio = new Blob(["a"]);
-  const first = sendId("asha", "recap:1", "Hello", audio);
-  assert.match(first, /^[0-9a-f]{32}$/);
-  assert.equal(sendId("asha", "recap:1", "Hello", audio), first);
-  // Changed words must not be swallowed as a repeat
-  assert.notEqual(sendId("asha", "recap:1", "Hello again", audio), first);
-  const now = sendId("asha", "recap:1", "Hello", audio);
-  for (const [me, field, text, clip] of [
-    ["diya", "recap:1", "Hello", audio],
-    ["asha", "recap:2", "Hello", audio],
-    ["asha", "recap:1", "Hello", new Blob(["a"])],
-  ] as const) assert.notEqual(sendId(me, field, text, clip), now);
-  // Once it is saved, the same words are a new thing to say
-  const again = sendId("asha", "recap:1", "Hello", null);
-  sentOk("asha", "recap:1");
-  assert.notEqual(sendId("asha", "recap:1", "Hello", null), again);
-});
-
 test("three taps in the same instant do one thing, and a later tap works again", async () => {
   const guard = oneAtATime();
   let done = 0;
@@ -167,50 +143,4 @@ test("three taps in the same instant do one thing, and a later tap works again",
   await assert.rejects(guard(async () => { throw new Error("no network"); }));
   await tap();
   assert.equal(done, 2);
-});
-
-test("when a lost save turns up, only what was sent with it is cleared", () => {
-  const [A, B] = [new Blob(["a"]), new Blob(["b"])];
-  const sent = { id: "1", text: "Hello", audio: A };
-  assert.deepEqual(leftToSend(sent, { text: "Hello", audio: A }), { text: "", audio: null }, "nothing new");
-  assert.deepEqual(leftToSend(sent, { text: "Hello", audio: B }), { text: "", audio: B }, "a new recording");
-  assert.deepEqual(leftToSend(sent, { text: "Hello again", audio: A }), { text: "Hello again", audio: null }, "changed words");
-  assert.deepEqual(leftToSend(sent, { text: "Hello again", audio: B }), { text: "Hello again", audio: B }, "both");
-  assert.deepEqual(leftToSend({ ...sent, audio: null }, { text: "Hello", audio: B }), { text: "", audio: B }, "only words were sent");
-  assert.deepEqual(leftToSend(sent, { text: "", audio: null }), { text: "", audio: null }, "already emptied");
-
-  // Still recording: the one that was sent is let go, and the new one is taken when it ends
-  const kept: Blob[] = [];
-  const hold = holdAudio<Blob>((audio) => kept.push(audio));
-  hold.put(A);
-  hold.sending();
-  hold.sent(false); // the answer was lost
-  assert.equal(leftToSend(sent, { text: "Hello", audio: A }).audio, null);
-  hold.sent(true); // it turned up
-  hold.put(B);
-  assert.deepEqual(kept, []);
-  hold.leave();
-  assert.deepEqual(kept, [B]);
-});
-
-test("a recording handed to Group takes its id along, and words are in one place only", () => {
-  const [A, B] = [new Blob(["a"]), new Blob(["b"])];
-  const id = sendId("asha", "recap:9", "Hello", A);
-  const sent = lastSent("asha", "recap:9");
-  assert.deepEqual(sent, { id, text: "Hello", audio: A });
-  // Recorded again: the form is still open, so the words stay there
-  assert.deepEqual(handOver(sent, A, "Hello", true), { sendId: id, text: "" });
-  // The form was closed: the words go too, unless they changed. Group can't add words to something already saved.
-  assert.deepEqual(handOver(sent, A, "Hello", false), { sendId: id, text: "Hello" });
-  assert.deepEqual(handOver(sent, A, "Hello again", false), { sendId: id, text: "" });
-  // Never sent. The words go along, unless they may have been saved with the first one: then they wait in the form.
-  for (const [before, words] of [[undefined, "Hello"], [sent, ""]] as const) {
-    const { sendId: fresh, text } = handOver(before, B, "Hello", false);
-    assert.match(fresh, /^[0-9a-f]{32}$/);
-    assert.notEqual(fresh, id);
-    assert.equal(text, words);
-  }
-  assert.equal(lastSent("asha", "recap:9")!.id, id); // still waiting to hear about it
-  sentOk("asha", "recap:9");
-  assert.equal(lastSent("asha", "recap:9"), undefined);
 });

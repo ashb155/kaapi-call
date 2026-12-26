@@ -6,14 +6,12 @@ import { useEffect, useRef, useState } from "react";
 /** Something recorded that the server hasn't confirmed. */
 export interface UnsentRecording {
   meId: string; // whose link was open when it was made
-  memberId: string; // who is speaking, or who was called for a recap. "" when nobody has said yet.
+  memberId: string; // who is speaking. "" when nobody has said yet.
   audioBlob: Blob;
   filename: string;
   sourceLabel: "mic" | "whatsapp";
   durationSec: number;
   text?: string; // words typed with it
-  recap?: boolean; // about a call, not a voice note
-  sendId?: string; // the server saves an id once, so it can be sent again after a lost answer
 }
 
 export function canSend(recording: UnsentRecording, meId: string): boolean {
@@ -94,76 +92,9 @@ export function useGone() {
   return gone;
 }
 
-interface Said {
-  text: string;
-  audio: Blob | null;
-}
-type Sent = Said & { id: string };
-const sending = new Map<string, Sent>();
-
-// Not randomUUID, which browsers only have on https
-const newId = () =>
+/** For something new. The server saves an id once, so it can be sent again after a lost answer. */
+export const newId = () => // not randomUUID, which browsers only have on https
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
-
-/**
- * The id to send with something new. The server saves an id once, so sending the same words and recording
- * again after a lost reply adds nothing. Anything changed gets a new id, or the change would be dropped.
- * Call sentOk() once it is saved.
- */
-export function sendId(meId: string, field: string, text: string, audio: Blob | null): string {
-  const key = `${meId}:${field}`;
-  const last = sending.get(key);
-  if (last && last.text === text && last.audio === audio) return last.id;
-  const id = newId();
-  sending.set(key, { id, text, audio });
-  return id;
-}
-
-export function sentOk(meId: string, field: string): void {
-  sending.delete(`${meId}:${field}`);
-}
-
-/** What was sent last and may or may not be saved. Undefined once sentOk() says it is. */
-export function lastSent(meId: string, field: string): Sent | undefined {
-  return sending.get(`${meId}:${field}`);
-}
-
-/** `sent` turned out to be saved. What is in the form now that wasn't part of it, and still has to be sent. */
-export function leftToSend(sent: Said, now: Said): Said {
-  return {
-    text: now.text === sent.text ? "" : now.text,
-    audio: now.audio === sent.audio ? null : now.audio,
-  };
-}
-
-/**
- * For a recording that leaves the form for the list in Group. If it was sent before, it keeps that id, so
- * the server saves it once. The words go with it only when the form closes and they can't have been saved
- * another way. Otherwise `text` is "" and they stay in the form.
- */
-export function handOver(
-  sent: Sent | undefined,
-  audio: Blob,
-  text: string,
-  formOpen: boolean
-): { sendId: string; text: string } {
-  const same = sent?.audio === audio;
-  const wordsGo = !formOpen && (!sent || (same && sent.text === text));
-  return { sendId: same ? sent!.id : newId(), text: wordsGo ? text : "" };
-}
-
-/** What the recap route takes, from the form and from Group alike. */
-export function recapForm(
-  recap: Pick<UnsentRecording, "memberId" | "text" | "sendId" | "filename"> & { audioBlob: Blob | null; callId?: string }
-): FormData {
-  const form = new FormData();
-  form.append("memberId", recap.memberId);
-  if (recap.callId) form.append("callId", recap.callId);
-  if (recap.sendId) form.append("id", recap.sendId);
-  if (recap.text) form.append("text", recap.text);
-  if (recap.audioBlob) form.append("file", recap.audioBlob, recap.filename);
-  return form;
-}
 
 /** Runs one thing at a time and ignores the rest. Two quick taps can both arrive before a button is drawn as disabled. */
 export function oneAtATime() {

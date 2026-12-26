@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { LANGUAGES } from "@/lib/languages";
 import { playAudioUrl, readAudioDuration, speakFallback } from "@/lib/audio";
-import { canSend, fetchAs, recapForm, useDraft, useGone, whyFailed, type UnsentRecording } from "@/lib/drafts";
+import { canSend, fetchAs, useDraft, useGone, whyFailed, type UnsentRecording } from "@/lib/drafts";
 import { translateOnce } from "@/lib/translate-once";
 import type { Session } from "@/lib/session";
 import type {
@@ -154,22 +154,16 @@ export function GroupChatTab({
     setError(null);
     rec.clear();
     try {
-      const fd = recording?.recap ? recapForm(recording) : new FormData();
-      if (!recording?.recap) {
-        if (recording) fd.append("file", recording.audioBlob, recording.filename);
-        fd.append("memberId", from.id);
-        fd.append("demoText", recording ? (recording.text ?? "") : cleanText);
-        fd.append("language", recording ? "unknown" : from.preferredLang);
-        const durationSec = recording && (recording.durationSec || (await readAudioDuration(recording.audioBlob)));
-        fd.append("durationSec", String(durationSec ?? 0));
-        fd.append("sourceLabel", recording?.sourceLabel ?? "mic");
-      }
+      const fd = new FormData();
+      if (recording) fd.append("file", recording.audioBlob, recording.filename);
+      fd.append("memberId", from.id);
+      fd.append("demoText", recording ? (recording.text ?? "") : cleanText);
+      fd.append("language", recording ? "unknown" : from.preferredLang);
+      const durationSec = recording && (recording.durationSec || (await readAudioDuration(recording.audioBlob)));
+      fd.append("durationSec", String(durationSec ?? 0));
+      fd.append("sourceLabel", recording?.sourceLabel ?? "mic");
 
-      const res = await fetchAs(
-        recording?.meId ?? meId,
-        recording?.recap ? "/api/calls/recap" : "/api/voice-note",
-        { method: "POST", body: fd }
-      );
+      const res = await fetchAs(recording?.meId ?? meId, "/api/voice-note", { method: "POST", body: fd });
       const d = await res.json();
       if (!res.ok) throw new Error(d.error || "Could not send message");
 
@@ -178,7 +172,7 @@ export function GroupChatTab({
       onMessageCreated(
         d.notes || (d.note ? [d.note, ...notes] : notes),
         d.nudges || [],
-        recording?.recap ? "Recap saved." : recording ? "Saved. Listening to it now." : `Sent as ${from.name.split(" ")[0]}`
+        recording ? "Saved. Listening to it now." : `Sent as ${from.name.split(" ")[0]}`
       );
     } catch (err) {
       if (recording) onNotSent(recording);
@@ -551,9 +545,8 @@ export function GroupChatTab({
               className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[#C2522D]/30 bg-[#FFFBF4] px-2.5 py-1.5 text-[11px] text-[#231A14]"
             >
               <span>
-                Not sent yet: {r.recap ? "call recap" : "recording"}
-                {memberMap.has(r.memberId) &&
-                  `${r.recap ? " about" : ","} ${memberMap.get(r.memberId)!.name.split(" ")[0]}`}
+                Not sent yet: recording
+                {memberMap.has(r.memberId) && `, ${memberMap.get(r.memberId)!.name.split(" ")[0]}`}
                 {r.durationSec > 0 && ` (${clock(r.durationSec)})`}
               </span>
               {!r.memberId && (
