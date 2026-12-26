@@ -212,7 +212,7 @@ test("the slowest possible note still ends inside the 5 minutes", async () => {
     const started = Date.now();
     stt = slow(180, () => false, () => Response.json({ transcript: "It rained. My chest hurts.", language_code: "kn-IN" }));
     prism = slow(25, () => false, () => Response.json({ answers: PAST_WORRY }));
-    chat = (b) => slow(25, () => b.model === "sarvam-105b", () => chatSays({ sentence: 2 }))(b);
+    chat = (b) => slow(25, () => b.model === "sarvam-105b-conversations", () => chatSays({ sentence: 2 }))(b);
     translate = (b) => slow(15, () => b.model === "mayura:v1", () => Response.json({ translated_text: `[${b.target_language_code}] ${b.input}` }))(b);
     let done = false;
     const run = processNote(FAMILY, note.id).then(() => (done = true));
