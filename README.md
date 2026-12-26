@@ -4,7 +4,7 @@ A voice circle for one family. Each person sends short voice notes in their own 
 
 Built for the Sarvam AI Year-End Hackathon 2026 (Resolution 06, Call Family More).
 
-**Live site:** [https://kaapi-call.onrender.com](https://kaapi-call.onrender.com). Click **Open demo**. No password or sign-up is needed. You get a made-up family of your own, which lasts up to 24 hours and starts with 10 new notes.
+**Live site:** [https://kaapi-call.onrender.com](https://kaapi-call.onrender.com). Click **Open demo**. No password or sign-up is needed. You get a made-up family of your own, which lasts up to 24 hours and has room for 10 new notes. It runs on free hosting: the first visit can take a minute to wake up, and everything saved there is wiped at each restart.
 
 ## What is open
 
@@ -12,7 +12,7 @@ Built for the Sarvam AI Year-End Hackathon 2026 (Resolution 06, Call Family More
 |---|---|---|
 | **Group** (voice-note chat) | Open | Open |
 | **Radar** (who to call) | Open | Open |
-| **Elder page** (`/elder`, one big button) | Open | Open |
+| **Elder page** (`/elder`, one big button) | Open | Not in the demo: it needs a private link |
 | **Radio** (Sunday show) | Off for now | Look only (sample show) |
 | **Memories** (photo wall) | Off for now | Look only (sample cards) |
 | **Ask Your Family** | Off for now | Off |
@@ -181,14 +181,13 @@ Phone browsers only allow the microphone on `https://` pages. Render gives you h
 1. **Start:** open the live site and click **Open demo**. You get your own made-up family.
 2. **Group:** play a voice note and read its translation. Post a voice note as someone else with the **Speak as** picker. This picker is in the demo only.
 3. **Radar:** open a card and read the person's own words. Tap **Listen**, then **Call now**. Mark **We spoke**, then add a recap by voice or by typing it.
-4. **Elder page:** open one person's private link from the family sheet. Tap the big button, speak, and tap again to send.
-5. **Radio and Memories:** look only. Open the sample show and the sample cards. Ask is off.
+4. **Radio and Memories:** look only. Open the sample show and the sample cards. Ask is off.
 
 ---
 
 ## Known limits
 
-- The data lives on one 1 GB disk at `/app/data`. If that disk is lost or reset, the family's recordings go with it.
+- The live site is on free hosting without a disk, so everything saved there is wiped at each restart. A real family needs the disk that `render.yaml` sets up.
 - Radio, Memories and Ask are not open to real families yet.
 - Real families have no spending limit yet. Only the demo has one.
 - Live updates work within one server process only. Run one server.
