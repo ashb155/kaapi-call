@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { getCachedTtsUrl, getMemberById, setCachedTtsUrl } from "@/lib/db";
+import { getCachedTtsUrl, getMemberById, setCachedTtsUrl, SHARED_CLIPS } from "@/lib/db";
 import { isSupportedLang } from "@/lib/languages";
 import { firstVoice, hasSarvamKey, synthesizeSpeechDetailed } from "@/lib/sarvam";
+import { SEED_WORDS } from "@/lib/seed";
 import { hashTtsKey, saveCachedTtsWav } from "@/lib/storage";
 import { privateRoute } from "@/lib/session";
 
@@ -29,8 +30,10 @@ export const POST = privateRoute({ body: "json" }, async ({ session, body }) => 
       gender === "male" || gender === "female" ? gender : member?.voiceGender || "female";
 
     const voice = firstVoice(language, resolvedGender);
-    const hash = hashTtsKey(session.familyId, text, language, pace, voice);
-    const cachedUrl = getCachedTtsUrl(session.familyId, hash);
+    // The sample's own words are the same in every copy, so they are made once. A visitor's words stay in theirs.
+    const owner = session.kind === "sample" && SEED_WORDS.has(text) ? SHARED_CLIPS : session.familyId;
+    const hash = hashTtsKey(owner, text, language, pace, voice);
+    const cachedUrl = getCachedTtsUrl(owner, hash);
     if (cachedUrl) {
       return NextResponse.json({
         mode: hasSarvamKey() ? "live" : "demo",
@@ -55,7 +58,7 @@ export const POST = privateRoute({ body: "json" }, async ({ session, body }) => 
     // The backup voice is played but never saved, or it would be reused as if it were the real one
     if (spoken.model === voice.model && spoken.speaker === voice.speaker) {
       audioUrl = saveCachedTtsWav(hash, spoken.audio).url;
-      setCachedTtsUrl(session.familyId, hash, language, text, audioUrl);
+      setCachedTtsUrl(owner, hash, language, text, audioUrl);
     }
     return NextResponse.json({ mode: "live", cached: false, gender: resolvedGender, audioUrl });
   } catch (err) {

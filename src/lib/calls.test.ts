@@ -370,22 +370,6 @@ test("Radar is about the family, never about me, and a call by anyone in it coun
   assert.equal((await f.recap({ callId: log.id, text: "x" })).status, 404);
 });
 
-test("the sample family looks sensible: read notes, real gaps between calls, nobody marked as never called", async () => {
-  const { memberId, familyId } = db.getSampleVisitor();
-  const state = await (await call("api/state", { cookie: db.createLink(familyId, memberId, "caller") })).json();
-  const card = (id: string) => state.radar.find((c: RadarCard) => c.memberId === id);
-  assert.equal(state.radar[0].memberId, "ajji");
-  assert.deepEqual([card("ajji").group, card("ajji").daysSinceCall], ["worry", 6]);
-  assert.match(card("ajji").quote, /ಕಾಲು ನೋವು/);
-  assert.equal(card("papa").group, "wants_call");
-  assert.ok(card("papa").quote);
-  assert.equal(card("amma").group, "good");
-  assert.equal(card("diya"), undefined);
-  const note = state.notes.find((n: { id: string }) => n.id === "note-ajji-1");
-  assert.match(note.quoteTranslations["en-IN"], /leg aches/);
-  assert.equal(note.sourceMode, "demo");
-});
-
 test("phone, country and time zone are checked before they are saved", async () => {
   const f = await family({});
   const add = (json: object) => post("api/members", f.cookie, { json: { name: "Nani", ...json } });

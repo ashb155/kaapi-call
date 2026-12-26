@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { sessionForToken } from "@/lib/db";
+import { isSampleToken, sessionForToken } from "@/lib/db";
 import { setSessionCookie } from "@/lib/session";
 
 /**
@@ -13,7 +13,9 @@ export async function GET(_req: NextRequest, context: { params: Promise<{ token:
     status: 303,
     headers: {
       // Relative, because behind Render's proxy the request URL can hold an internal host
-      Location: !session ? "/start?error=link" : session.role === "elder" ? "/elder" : "/",
+      Location: !session
+        ? isSampleToken(token) ? "/start?sample=ended" : "/start?error=link"
+        : session.role === "elder" ? "/elder" : "/",
       "Cache-Control": "no-store",
       "Referrer-Policy": "no-referrer",
     },

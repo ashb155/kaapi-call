@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { sessionForToken } from "./db";
+import { isSampleToken, sessionForToken } from "./db";
 import { canUse, type Feature } from "./features";
 
 export interface Session {
@@ -33,8 +33,8 @@ export const phoneId = (value: unknown): string | undefined =>
 
 export const NO_STORE = "private, no-store";
 
-function refuse(status: number, code: string, error: string): NextResponse {
-  return NextResponse.json({ error, code }, { status, headers: { "Cache-Control": NO_STORE } });
+function refuse(status: number, code: string, error: string, more = {}): NextResponse {
+  return NextResponse.json({ error, code, ...more }, { status, headers: { "Cache-Control": NO_STORE } });
 }
 
 /** A JSON object, or the answer to send instead. Also stops another site's plain form from posting here. */
@@ -63,7 +63,11 @@ interface Rule<B extends keyof Bodies> {
 /** Whoever is asking, or the answer to send instead. */
 function check(req: NextRequest, { who, feature }: Rule<keyof Bodies>): Session | NextResponse {
   const session = getSession(req);
-  if (!session) return refuse(401, "no_session", "Open your private family link first.");
+  if (!session) {
+    return isSampleToken(req.cookies.get(SESSION_COOKIE)?.value ?? "")
+      ? refuse(401, "no_session", "This sample has ended. You can open a new one.", { ended: true })
+      : refuse(401, "no_session", "Open your private family link first.");
+  }
   // The page says whose it is. If another person's link was opened on this phone since, an old page
   // or draft must not save the first person's words or recording as the second one's.
   const pageIsFor = req.headers.get("x-kaapi-me");
