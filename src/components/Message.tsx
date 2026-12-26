@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { next, onSay, say } from "@/lib/say";
+import { onSay, say } from "@/lib/say";
 
 /**
  * The one place for messages. Under the top bar, so it is on screen however far the page is scrolled and
@@ -10,7 +10,7 @@ import { next, onSay, say } from "@/lib/say";
 export function Message() {
   const [message, setMessage] = useState({ text: "", n: 0 });
   useEffect(() => {
-    onSay((text, isProblem) => setMessage((shown) => next(shown, text, isProblem)));
+    onSay((text) => setMessage(({ n }) => ({ text, n: n + 1 })));
     return () => onSay(() => {});
   }, []);
   useEffect(() => {
@@ -33,8 +33,17 @@ export function Message() {
   );
 }
 
+/**
+ * Like useState for what went wrong, with how often something did. Give that number to `Problem` as its key:
+ * then the same words are said again when another try fails, and not when the screen is only drawn again.
+ */
+export function useProblem(): [string | null, (text: string | null) => void, number] {
+  const [{ text, tries }, set] = useState<{ text: string | null; tries: number }>({ text: null, tries: 0 });
+  return [text, (now) => set((last) => ({ text: now, tries: last.tries + (now === null ? 0 : 1) })), tries];
+}
+
 /** What went wrong, beside the button it is about, and said in the one place too, because this may be off the screen. */
 export function Problem({ children, className = "font-semibold text-[#8A3416]" }: { children: string; className?: string }) {
-  useEffect(() => say(children, true), [children]);
+  useEffect(() => say(children), [children]);
   return <p className={`text-sm ${className}`}>{children}</p>;
 }

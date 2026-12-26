@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { before, beforeEach, mock, test } from "node:test";
+import { afterEach, before, beforeEach, mock, test } from "node:test";
 import { call, until } from "./call-route.fixture";
 import { phone } from "./fake-indexeddb.fixture";
 import type { CallLogEntry } from "./types";
@@ -24,7 +24,7 @@ function openPage() {
   const recaps: typeof import("./recap-box") = require("./recap-box");
   const drafts: typeof import("./drafts") = require("./drafts");
   const { newId } = drafts;
-  return {
+  const page = {
     ...store,
     ...notes,
     ...recaps,
@@ -46,7 +46,10 @@ function openPage() {
     }),
     waiting: async (meId: string) => Promise.all(notes.waitingNotes(meId).map((n) => n.audioBlob.text())),
   };
+  pages.push(page);
+  return page;
 }
+const pages: { close(meId: string): Promise<void> }[] = [];
 
 let net: "ok" | "lost" | "dead" | "slow";
 let gates: (() => void)[];
@@ -76,6 +79,12 @@ beforeEach(() => {
     if (mode === "lost") throw new TypeError("Failed to fetch");
     return res;
   }) as typeof fetch;
+});
+
+// A page left open would store its words half a second later, in the next test's phone
+afterEach(async () => {
+  phone.works = "yes";
+  for (const page of pages.splice(0)) await page.close("nobody");
 });
 
 const post = async (route: string, as: string, options: object) => {

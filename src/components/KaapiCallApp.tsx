@@ -258,15 +258,22 @@ export function KaapiCallApp() {
       if (document.visibilityState === "visible") hydrateFromBackend();
       else flushWords();
     };
+    // Opening the dialler counts as leaving in Chrome, but the page stays. No question in front of a call.
+    let calledAt = -Infinity;
+    const calling = (e: MouseEvent) => {
+      if ((e.target as Element).closest('a[href^="tel:"]')) calledAt = performance.now();
+    };
     const leaving = (e: BeforeUnloadEvent) => {
       flushWords();
-      if (wouldLose()) e.preventDefault(); // the browser asks first
+      if (wouldLose() && performance.now() - calledAt > 2000) e.preventDefault(); // the browser asks first
     };
+    document.addEventListener("click", calling, true);
     window.addEventListener("beforeunload", leaving);
     window.addEventListener("focus", lookAgain);
     window.addEventListener("pageshow", lookAgain); // the Back button can bring back an old page as it was
     document.addEventListener("visibilitychange", lookAgain);
     return () => {
+      document.removeEventListener("click", calling, true);
       window.removeEventListener("beforeunload", leaving);
       window.removeEventListener("focus", lookAgain);
       window.removeEventListener("pageshow", lookAgain);
@@ -359,7 +366,8 @@ export function KaapiCallApp() {
     return onlyWhile(meId, () => loadedFor.current, fn);
   }
   const say = mine(sayNow);
-  const notSent = () => say("Not sent. The recording is kept in Notes.");
+  const notSent = (typed = false) =>
+    say(typed ? "Not sent. Your words are kept in Drop a voice note." : "Not sent. The recording is kept in Notes.");
 
   // What this person left unsent before the page was reloaded or closed
   useEffect(() => {

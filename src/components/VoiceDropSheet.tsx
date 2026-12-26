@@ -19,7 +19,7 @@ import type { Session } from "@/lib/session";
 import { TOO_BIG, type FamilyMember, type SupportedLang, type VoiceNote } from "@/lib/types";
 import { clock, NOTE_SECONDS, recordClip, RECORDER_ERRORS, useRecorder, useRest, whyItStopped } from "@/lib/use-recorder";
 import { ListenHere } from "./AfterCall";
-import { Problem } from "./Message";
+import { Problem, useProblem } from "./Message";
 import { OnlyHere, RemoveButton } from "./RemoveButton";
 
 interface VoiceDropSheetProps {
@@ -29,7 +29,7 @@ interface VoiceDropSheetProps {
   members: FamilyMember[];
   appMode: "live" | "demo";
   onCreated: (notes: VoiceNote[]) => void;
-  onNotSent: () => void; // a recording is kept, and the sheet can't say so because it has closed
+  onNotSent: (typed?: boolean) => void; // a recording or typed words are kept, and the sheet can't say so because it has closed
 }
 
 export function VoiceDropSheet({
@@ -53,7 +53,7 @@ export function VoiceDropSheet({
   const [demoText, setDemoText] = useDraft(meId, "drop");
   const [sending, setSending] = useState(false);
   const submitting = sending || (audio !== undefined && isSending(audio.id));
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError, tries] = useProblem();
   const [failedId, setFailedId] = useState(""); // the recording `error` is about, or "words", if it is about one
   function problemWith(text: string, about = "") {
     setError(text);
@@ -152,7 +152,7 @@ export function VoiceDropSheet({
       onClose();
     } catch (err) {
       problemWith(whyFailed(err, "Couldn't send."), audio?.id ?? "words");
-      if (audio && !openNow.current) onNotSent();
+      if (!openNow.current) onNotSent(!audio);
     } finally {
       setSending(false);
     }
@@ -338,7 +338,7 @@ export function VoiceDropSheet({
         />
 
         {problem && (
-          <Problem className="mb-3 rounded-xl bg-[#C2522D]/10 px-3 py-2 text-[#9F3E1E]">{problem}</Problem>
+          <Problem key={tries} className="mb-3 rounded-xl bg-[#C2522D]/10 px-3 py-2 text-[#9F3E1E]">{problem}</Problem>
         )}
 
         <button

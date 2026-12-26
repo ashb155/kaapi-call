@@ -17,7 +17,7 @@ import {
 } from "@/lib/recap-box";
 import type { CallLogEntry, CallRecap, CallReminder, FamilyMember } from "@/lib/types";
 import { clock, NOTE_SECONDS, recordClip, useRecorder, useRest, whyItStopped } from "@/lib/use-recorder";
-import { Problem } from "./Message";
+import { Problem, useProblem } from "./Message";
 import { BUTTON, firstName, Listen, QUIET } from "./RadarCard";
 import { OnlyHere, RemoveButton } from "./RemoveButton";
 
@@ -129,7 +129,7 @@ export function AfterCall({ meId, call, member, onData, onClose, onSay }: AfterC
   const recording = rec.state === "recording";
   const [resting, rest] = useRest();
   const [undoing, setUndoing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError, tries] = useProblem();
   const [guard] = useState(oneAtATime);
   const panel = useRef<HTMLElement | null>(null);
   const recordButton = useRef<HTMLButtonElement | null>(null);
@@ -281,7 +281,7 @@ export function AfterCall({ meId, call, member, onData, onClose, onSay }: AfterC
           )}
         </>
       )}
-      {shownError && <Problem>{shownError}</Problem>}
+      {shownError && <Problem key={tries}>{shownError}</Problem>}
       <div className="flex flex-wrap gap-2">
         {showForm && (
           <button

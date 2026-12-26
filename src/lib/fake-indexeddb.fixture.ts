@@ -21,15 +21,20 @@ Object.assign(globalThis, {
         createObjectStore: () => ({ createIndex() {} }),
         close() {},
         transaction() {
-          const next = new Map(phone.rows);
+          const changes: ((rows: typeof phone.rows) => void)[] = [];
           const all: Record<string, any> = {
             objectStore: () => ({
-              put: (row: Row) => next.set(row.id, structuredClone(row)),
-              delete: (id: string) => next.delete(id),
+              put(row: Row) {
+                const copy = structuredClone(row);
+                changes.push((rows) => rows.set(row.id, copy));
+              },
+              delete: (id: string) => changes.push((rows) => rows.delete(id)),
               index: () => ({ getAll: (meId: string) => ({ result: structuredClone([...phone.rows.values()].filter((r) => r.meId === meId)) }) }),
             }),
           };
           later(() => {
+            const next = new Map(phone.rows); // only now, or it would undo what another tab wrote meanwhile
+            changes.forEach((change) => change(next));
             if (phone.works === "full" && next.size > phone.rows.size) {
               all.error = new DOMException("Full", "QuotaExceededError");
               return all.onabort();

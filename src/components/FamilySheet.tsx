@@ -9,7 +9,7 @@ import { phoneField, zoneFits, zonesIn } from "@/lib/member-form";
 import type { Session } from "@/lib/session";
 import type { FamilyMember, FamilyProfile, SupportedLang } from "@/lib/types";
 import { LinkBox } from "./LinkBox";
-import { Problem } from "./Message";
+import { Problem, useProblem } from "./Message";
 
 type Role = NonNullable<FamilyMember["role"]>;
 
@@ -69,7 +69,7 @@ export function FamilySheet({
   // The server keeps only a hash of a link, so this is the one time it can be shown
   const [madeLink, setMadeLink] = useState<{ memberId: string; url: string } | null>(null);
   const hasLinks = session.kind === "real";
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError, tries] = useProblem();
 
   useEffect(() => {
     if (family?.name) setFamilyName(family.name);
@@ -247,7 +247,7 @@ export function FamilySheet({
 
   // Beside the form's Save button when the form is open, or it would be off the screen
   const errorBox = error && (
-    <Problem className="mb-3 rounded-xl bg-[#C2522D]/10 px-3 py-2 text-[#9F3E1E]">{error}</Problem>
+    <Problem key={tries} className="mb-3 rounded-xl bg-[#C2522D]/10 px-3 py-2 text-[#9F3E1E]">{error}</Problem>
   );
 
   return (

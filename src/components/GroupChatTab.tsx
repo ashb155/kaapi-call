@@ -31,7 +31,7 @@ import type { Session } from "@/lib/session";
 import { TOO_BIG, type FamilyMember, type SupportedLang, type VoiceNote } from "@/lib/types";
 import { clock, NOTE_SECONDS, recordClip, RECORDER_ERRORS, useRecorder, useRest, whyItStopped } from "@/lib/use-recorder";
 import { ListenHere } from "./AfterCall";
-import { Problem } from "./Message";
+import { Problem, useProblem } from "./Message";
 import { QUIET } from "./RadarCard";
 import { OnlyHere, RemoveButton } from "./RemoveButton";
 
@@ -98,7 +98,7 @@ export function GroupChatTab({
   const [sending, setSending] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [confirmNoteId, setConfirmNoteId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError, tries] = useProblem();
   const [failedId, setFailedId] = useState(""); // the recording `error` is about, or "words", if it is about one
   function problemWith(text: string, about = "") {
     setError(text);
@@ -538,7 +538,7 @@ export function GroupChatTab({
         )}
 
         {problem && (
-          <Problem className="mb-2 rounded-xl bg-[#C2522D]/10 px-2.5 py-1.5 text-[#9F3E1E]">{problem}</Problem>
+          <Problem key={tries} className="mb-2 rounded-xl bg-[#C2522D]/10 px-2.5 py-1.5 text-[#9F3E1E]">{problem}</Problem>
         )}
 
         {waiting.map((r) => {

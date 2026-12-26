@@ -11,7 +11,7 @@ import { othersWaiting, unsavedIn, waitingBoxes } from "@/lib/recap-box";
 import { eveningFor, formatBoth, isTimeZone } from "@/lib/when";
 import { AfterCall, callsToList, Recaps, REMOVED, Unsaved } from "./AfterCall";
 import { AskFamilyBar } from "./AskFamilyBar";
-import { Problem } from "./Message";
+import { Problem, useProblem } from "./Message";
 import { BUTTON, daysWords, firstName, QUIET, RadarCard, recapSource, whenWords } from "./RadarCard";
 import { callingFirst, type RadarCard as Card } from "@/lib/radar";
 import type { Session } from "@/lib/session";
@@ -130,7 +130,7 @@ export function TodayTab({
   const [remCustomAt, setRemCustomAt] = useState("");
   const [remRecurrence, setRemRecurrence] = useState<CallReminder["recurrence"]>("once");
   const [savingRem, setSavingRem] = useState(false);
-  const [remError, setRemError] = useState<string | null>(null);
+  const [remError, setRemError, tries] = useProblem();
 
   const memberMap = new Map(members.map((m) => [m.id, m]));
   const others = members.filter((m) => m.id !== meId); // I never need to call myself
@@ -485,7 +485,7 @@ export function TodayTab({
               </p>
             )}
             {remError && (
-              <Problem>{remError}</Problem>
+              <Problem key={tries}>{remError}</Problem>
             )}
             <button
               type="button"

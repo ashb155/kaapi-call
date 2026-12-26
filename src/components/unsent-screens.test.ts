@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { createElement, isValidElement, type ComponentType, type ReactElement, type ReactNode } from "react";
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, mock, test } from "node:test";
+import React, { createElement, isValidElement, type ComponentType, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { keepNote } from "@/lib/note-box";
-import { boxOf, keepRecording, saveRecap } from "@/lib/recap-box";
-import { next } from "@/lib/say";
+import { keepNote, waitingNotes } from "@/lib/note-box";
+import { boxOf, forgetVisitor, keepRecording, saveRecap } from "@/lib/recap-box";
 import { MAX_UPLOAD_BYTES, type CallLogEntry, type FamilyMember } from "@/lib/types";
 import { Unsaved } from "./AfterCall";
 import { GroupChatTab } from "./GroupChatTab";
 import { KaapiCallApp } from "./KaapiCallApp";
+import { useProblem } from "./Message";
 import { RadarCard } from "./RadarCard";
 import { RemoveButton } from "./RemoveButton";
 import { TodayTab } from "./TodayTab";
@@ -31,6 +33,8 @@ function drawn<P>(component: (props: P) => ReactNode, props: P): ReactElement<Re
   return all;
 }
 const html = <P extends object>(component: ComponentType<P>, props: P) => renderToStaticMarkup(createElement(component, props));
+
+afterEach(() => ["me", "small", "big", "diya"].forEach(forgetVisitor)); // a recording left here would be asked about
 
 test("the app opens on Radar", () => {
   const lit = [...html(KaapiCallApp, {}).matchAll(/<button[^>]*class="([^"]*)"[^>]*>(?:(?!<\/button>).)*>(Radar|Notes)<\/span><\/button>/g)];
@@ -93,10 +97,79 @@ test("nothing can be removed while it is being saved", () => {
   assert.doesNotMatch(show(), />Remove</);
 });
 
-test("the same problem again isn't read aloud twice while it is on screen. The same news is.", () => {
-  const shown = next({ text: "", n: 0 }, "Couldn't send.", true);
-  assert.deepEqual(next(shown, "Couldn't send.", true), shown);
-  assert.notEqual(next(shown, "Couldn't save.", true).n, shown.n);
-  assert.notEqual(next({ ...shown, text: "" }, "Couldn't send.", true).n, shown.n); // it had gone
-  assert.notEqual(next(shown, "Couldn't send.").n, shown.n);
+test("the same problem is a new one each time it is set, and not when the screen is only drawn again", () => {
+  let seen: unknown[] = [];
+  const Form = ({ sets }: { sets: (string | null)[] }) => {
+    const [error, setError, tries] = useProblem();
+    if (sets.length) setError(sets.shift()!); // React draws it again for each one
+    seen = [error, tries];
+    return null;
+  };
+  html(Form, { sets: ["Couldn't send.", "Couldn't send.", "Couldn't send."] });
+  assert.deepEqual(seen, ["Couldn't send.", 3]);
+  html(Form, { sets: ["Couldn't send.", null] });
+  assert.deepEqual(seen, [null, 1]); // taking it away is no news
+
+  // A new number has to draw a new Problem, because that is what says it
+  for (const name of ["VoiceDropSheet", "GroupChatTab", "AfterCall", "FamilySheet", "TodayTab", "RadioTab"]) {
+    const source = fs.readFileSync(path.join(__dirname, `${name}.tsx`), "utf8");
+    assert.match(source, /tries\] = useProblem\(\)/, name);
+    assert.match(source, /<Problem key=\{tries\}/, name);
+  }
+});
+
+test("the open app asks before a recording is lost, never in front of a call, and clears the last sample visitor", async () => {
+  const effects: (() => void | (() => void))[] = [];
+  const real = React.useEffect;
+  React.useEffect = (effect) => void effects.push(effect); // a server render leaves them out
+  try {
+    html(KaapiCallApp, {});
+  } finally {
+    React.useEffect = real;
+  }
+  let visit = "first";
+  let now = 100_000;
+  const globals = {
+    window: Object.assign(new EventTarget(), { location: { search: "", pathname: "/" }, fetch: none, setTimeout, clearTimeout, setInterval, clearInterval }),
+    document: Object.assign(new EventTarget(), { visibilityState: "visible" }),
+    EventSource: class { close() {} },
+  };
+  const before = globalThis.fetch;
+  Object.assign(globalThis, globals, {
+    fetch: async () => Response.json({ session: { ...session, memberId: "diya", kind: "sample" }, visit }),
+  });
+  const clock = mock.method(performance, "now", () => now);
+  const settled = async () => { for (let i = 0; i < 20; i++) await new Promise(setImmediate); };
+  const asks = () => !globals.window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  const tap = (href: string) => {
+    const link = { closest: (what: string) => (what === 'a[href^="tel:"]' && href.startsWith("tel:") ? link : null) };
+    globals.document.dispatchEvent(Object.defineProperty(new Event("click"), "target", { value: link }));
+  };
+  const cleanups = effects.map((effect) => effect());
+  try {
+    await settled();
+    assert.equal(asks(), false);
+    keepNote({ id: "r", meId: "diya", memberId: "diya", audioBlob: new Blob(["x"]), filename: "a.webm", sourceLabel: "mic", durationSec: 1 });
+    assert.equal(asks(), true);
+    tap("https://example.org");
+    assert.equal(asks(), true);
+    tap("tel:+447700900123");
+    now += 500;
+    assert.equal(asks(), false);
+    now += 2500;
+    assert.equal(asks(), true); // a real reload, 3 seconds later
+
+    globals.window.dispatchEvent(new Event("focus"));
+    await settled();
+    assert.equal(waitingNotes("diya").length, 1); // the same visitor
+    visit = "second";
+    globals.window.dispatchEvent(new Event("focus"));
+    await settled();
+    assert.deepEqual([waitingNotes("diya"), asks()], [[], false]);
+  } finally {
+    cleanups.forEach((undo) => undo?.());
+    clock.mock.restore();
+    globalThis.fetch = before;
+    for (const name of Object.keys(globals)) Reflect.deleteProperty(globalThis, name);
+  }
 });

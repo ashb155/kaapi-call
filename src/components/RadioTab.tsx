@@ -26,7 +26,7 @@ import type {
   VoiceNote,
   WeeklyEpisode,
 } from "@/lib/types";
-import { Problem } from "./Message";
+import { Problem, useProblem } from "./Message";
 
 interface RadioTabProps {
   session: Session;
@@ -71,7 +71,7 @@ export function RadioTab({
   const [playing, setPlaying] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
   const [generating, setGenerating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError, tries] = useProblem();
   const [replyRecording, setReplyRecording] = useState(false);
   const [replySaving, setReplySaving] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -623,7 +623,7 @@ export function RadioTab({
         </div>
 
         {error && (
-          <Problem className="mt-2 rounded-xl bg-[#C2522D]/10 px-3 py-2 text-[#9F3E1E]">{error}</Problem>
+          <Problem key={tries} className="mt-2 rounded-xl bg-[#C2522D]/10 px-3 py-2 text-[#9F3E1E]">{error}</Problem>
         )}
       </div>
 
