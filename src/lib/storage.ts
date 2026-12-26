@@ -101,11 +101,13 @@ export function hashTtsKey(
   text: string,
   language: string,
   pace: number,
-  gender: "female" | "male" = "female"
+  gender: "female" | "male" = "female",
+  model = "",
+  speaker = ""
 ): string {
   return crypto
     .createHash("sha256")
-    .update(`${language}|${gender}|${pace.toFixed(2)}|${text.trim()}`)
+    .update(`${model}|${speaker}|${language}|${gender}|${pace.toFixed(2)}|${text.trim()}`)
     .digest("hex")
     .slice(0, 24);
 }

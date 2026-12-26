@@ -7,6 +7,8 @@ services:
     numInstances: 1
     healthCheckPath: /api/status
     envVars:
+      - key: TZ
+        value: Asia/Kolkata
       - key: SARVAM_API_KEY
         sync: false
       - key: SITE_PASSWORD

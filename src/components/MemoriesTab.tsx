@@ -207,17 +207,7 @@ export function MemoriesTab({
       recorder.start();
       setRecordingMemoryId(memoryId);
     } catch {
-      // Fallback: save a demo story prompt reply if mic unavailable
-      setSavingStoryId(memoryId);
-      const fd = new FormData();
-      fd.append("memoryId", memoryId);
-      fd.append("language", displayLang);
-      const res = await fetch("/api/memory-story", { method: "POST", body: fd });
-      const data = await res.json();
-      if (res.ok && Array.isArray(data.memories)) {
-        onMemoriesUpdated(data.memories, "Voice story saved onto Memory Wall!");
-      }
-      setSavingStoryId(null);
+      onError?.("Microphone access was blocked — allow mic access to record a real voice story.");
     }
   }
 

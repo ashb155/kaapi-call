@@ -12,7 +12,7 @@ export const SEED_FAMILY: FamilyMember[] = [
     name: "Ajji (Shanta)",
     relation: "Grandmother",
     city: "Mysuru",
-    phone: "+91 98450 11220",
+    phone: "+91 00000 00001",
     preferredLang: "kn-IN",
     avatarInitials: "AJ",
     accentColor: "#C2522D",
@@ -25,7 +25,7 @@ export const SEED_FAMILY: FamilyMember[] = [
     name: "Amma (Meenakshi)",
     relation: "Mom",
     city: "Bengaluru",
-    phone: "+91 98451 33441",
+    phone: "+91 00000 00002",
     preferredLang: "kn-IN",
     avatarInitials: "AM",
     accentColor: "#2F6B55",
@@ -38,7 +38,7 @@ export const SEED_FAMILY: FamilyMember[] = [
     name: "Papa (Rajesh)",
     relation: "Dad",
     city: "Jaipur",
-    phone: "+91 98290 77812",
+    phone: "+91 00000 00003",
     preferredLang: "hi-IN",
     avatarInitials: "PA",
     accentColor: "#8C5E2A",
@@ -51,7 +51,7 @@ export const SEED_FAMILY: FamilyMember[] = [
     name: "Diya",
     relation: "Sister",
     city: "Mumbai",
-    phone: "+91 98201 55690",
+    phone: "+91 00000 00004",
     preferredLang: "en-IN",
     avatarInitials: "DY",
     accentColor: "#5C4D7D",
@@ -311,6 +311,59 @@ export const SEED_EPISODE: WeeklyEpisode = {
       englishCaption:
         "Drop a note in Hindi, Kannada, or Hinglish anytime for next Sunday's show.",
       durationHintSec: 9,
+    },
+  ],
+};
+
+export const SEED_EPISODE_KN: WeeklyEpisode = {
+  id: "ep-sunday-52-kn",
+  editionLabel: "ಭಾನುವಾರದ ಆವೃತ್ತಿ · ನಂ. 12",
+  title: "ಮೈಸೂರಿನ ಮಳೆ ಮತ್ತು ಮುಂಬೈ ಚಾಯ್",
+  subtitle: "ಕನ್ನಡ, ಹಿಂದಿ & ಇಂಗ್ಲಿಷ್‌ನ 4 ಕುಟುಂಬ ಧ್ವನಿಗಳು",
+  dateLabel: "Dec 21 – Dec 27",
+  language: "kn-IN",
+  hostName: "ಚೈತ್ರಾ",
+  sourceMode: "demo",
+  createdAt: new Date(Date.now() - 1000 * 60 * 60 * 3).toISOString(),
+  segments: [
+    {
+      id: "seg-kn-1",
+      speakerLabel: "ಕಾಫಿ & ಕಾಲ್ · ಚೈತ್ರಾ",
+      role: "host",
+      text: "ಶುಭೋದಯ ಕುಟುಂಬದವರೇ! ಕಾಫಿ & ಕಾಲ್‌ನ ಈ ವಾರದ ಭಾನುವಾರದ ಆವೃತ್ತಿಗೆ ಸ್ವಾಗತ. ಬಿಸಿ ಫಿಲ್ಟರ್ ಕಾಫಿ ತಗೊಂಡು ಮೈಸೂರು, ಬೆಂಗಳೂರು, ಜೈಪುರ ಮತ್ತು ಮುಂಬೈ ಸುದ್ದಿ ಕೇಳೋಣ.",
+      englishCaption:
+        "Good morning family! Welcome to this week's Sunday Edition in Kannada.",
+      durationHintSec: 12,
+    },
+    {
+      id: "seg-kn-2",
+      speakerLabel: "ಅಜ್ಜಿ · ಮೈಸೂರು",
+      role: "update",
+      memberId: "ajji",
+      text: "ಮೈಸೂರಿನಲ್ಲಿ ನಿನ್ನೆ ಸಂಜೆ ಮಳೆ ಬಂತು, ಮನೆ ಮುಂದೆ ತುಂಬಾ ಚೆನ್ನಾಗಿ ಘಮಘಮಿಸ್ತಾ ಇತ್ತು. ಅಜ್ಜಿಗೆ ಸ್ವಲ್ಪ ಕಾಲು ನೋವು ಇದೆ, ಇವತ್ತು ಸಂಜೆ 5 ನಿಮಿಷ ಕಾಲ್ ಮಾಡಿ ಮಾತಾಡಿ.",
+      englishCaption:
+        "Ajji shared about Mysuru rain and mild knee pain — call her this evening.",
+      durationHintSec: 12,
+    },
+    {
+      id: "seg-kn-3",
+      speakerLabel: "ಅಪ್ಪ · ಜೈಪುರ",
+      role: "update",
+      memberId: "papa",
+      text: "ಜೈಪುರದಲ್ಲಿ ಬೆಳಿಗ್ಗೆ ತುಂಬಾ ಚಳಿ ಶುರುವಾಗಿದೆ. ಶನಿವಾರ ಟ್ರೈನ್‌ನಲ್ಲಿ ವಾಪಸ್ ಬರ್ತಿದ್ದಾರೆ, ಅಮ್ಮನಿಗೆ ಸಾಂಗಾನೇರಿ ದುಪಟ್ಟಾ ತರೋಕೆ ನಿಮ್ಮ ಸಲಹೆ ಕೇಳಿದ್ದಾರೆ!",
+      englishCaption:
+        "Papa is returning Saturday from chilly Jaipur and wants help picking Amma's dupatta.",
+      durationHintSec: 12,
+    },
+    {
+      id: "seg-kn-4",
+      speakerLabel: "ದಿಯಾ & ಅಮ್ಮ",
+      role: "update",
+      memberId: "diya",
+      text: "ಮುಂಬೈನಲ್ಲಿ ದಿಯಾ ಫೈನಲ್ ಜ್ಯೂರಿ ಸೋಮವಾರ ಬೆಳಿಗ್ಗೆ ಇದೆ. ಬೆಂಗಳೂರಿನಲ್ಲಿ ಅಮ್ಮ ಬಿಸಿ ಅವರೆಕಾಳು ಉಪ್ಪಿಟ್ಟು ಮಾಡಿ, ದಿಯಾಗೆ ಸರಿಯಾಗಿ ಊಟ ಮಾಡೋಕೆ ಹೇಳಿದ್ದಾರೆ.",
+      englishCaption:
+        "Diya has her Monday jury; Amma made avarekalu upma and sent a dinner reminder.",
+      durationHintSec: 13,
     },
   ],
 };

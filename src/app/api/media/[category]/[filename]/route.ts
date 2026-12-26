@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { NextRequest, NextResponse } from "next/server";
+import { parseByteRange } from "@/lib/byte-range";
 import { resolveSafeMediaPath } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
@@ -18,17 +19,16 @@ export async function GET(
   const total = stat.size;
   const range = req.headers.get("range");
 
-  // Support HTTP 206 byte ranges for smooth audio scrubbing on Safari/iOS/Chrome
+  // Support HTTP 206 byte ranges (including suffix bytes=-N) for smooth Safari/iOS/Chrome scrubbing
   if (range) {
-    const match = /bytes=(\d*)-(\d*)/.exec(range);
-    const start = match && match[1] ? Number(match[1]) : 0;
-    const end = match && match[2] ? Math.min(total - 1, Number(match[2])) : total - 1;
-    if (start >= total || start > end) {
+    const parsed = parseByteRange(range, total);
+    if (!parsed) {
       return new NextResponse(null, {
         status: 416,
         headers: { "Content-Range": `bytes */${total}` },
       });
     }
+    const { start, end } = parsed;
     const chunk = fs.readFileSync(resolved.absPath).subarray(start, end + 1);
     return new NextResponse(chunk, {
       status: 206,

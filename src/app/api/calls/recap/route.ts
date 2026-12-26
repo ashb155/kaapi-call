@@ -32,7 +32,10 @@ export async function POST(req: NextRequest) {
     }
 
     if (!recapText) {
-      recapText = `Caught up warmly with ${memberName} — schedule a friendly follow-up check-in.`;
+      return NextResponse.json(
+        { error: "Record a short recap or type what happened first." },
+        { status: 400 }
+      );
     }
 
     let parsed: RecapJson = {

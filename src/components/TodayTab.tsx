@@ -302,7 +302,11 @@ export function TodayTab({
         });
         setRecapMemberId(null);
         setRecapText("");
+      } else {
+        onError?.(d.error || "Could not save recap.");
       }
+    } catch {
+      onError?.("Network error while saving recap.");
     } finally {
       setRecapSaving(false);
     }
@@ -496,15 +500,36 @@ export function TodayTab({
                 )}
 
                 <div className="mt-3 flex gap-2">
-                  <a
-                    href={`tel:${member.phone.replace(/\s+/g, "")}`}
-                    className={`flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#2F6B55] font-semibold text-white transition hover:bg-[#245543] ${
-                      seniorMode ? "py-3.5 text-base" : "py-2.5 text-xs"
-                    }`}
-                  >
-                    <Phone className="h-4 w-4" />
-                    Call {member.name.split(" ")[0]}
-                  </a>
+                  {member.phone.replace(/\D/g, "").endsWith("00001") ||
+                  member.phone.replace(/\D/g, "").endsWith("00002") ||
+                  member.phone.replace(/\D/g, "").endsWith("00003") ||
+                  member.phone.replace(/\D/g, "").endsWith("00004") ||
+                  member.phone.includes("00000") ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onError?.(
+                          `Sample number for ${member.name.split(" ")[0]} — add a real number in Manage Circle to dial.`
+                        )
+                      }
+                      className={`flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#2F6B55] font-semibold text-white transition hover:bg-[#245543] ${
+                        seniorMode ? "py-3.5 text-base" : "py-2.5 text-xs"
+                      }`}
+                    >
+                      <Phone className="h-4 w-4" />
+                      Call {member.name.split(" ")[0]}
+                    </button>
+                  ) : (
+                    <a
+                      href={`tel:${member.phone.replace(/\s+/g, "")}`}
+                      className={`flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#2F6B55] font-semibold text-white transition hover:bg-[#245543] ${
+                        seniorMode ? "py-3.5 text-base" : "py-2.5 text-xs"
+                      }`}
+                    >
+                      <Phone className="h-4 w-4" />
+                      Call {member.name.split(" ")[0]}
+                    </a>
+                  )}
                   <button
                     type="button"
                     onClick={() => {

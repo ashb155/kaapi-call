@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCachedTtsUrl, getMemberById, setCachedTtsUrl } from "@/lib/db";
-import { hasSarvamKey, synthesizeSpeech } from "@/lib/sarvam";
+import { hasSarvamKey, resolveTtsVoice, synthesizeSpeechDetailed } from "@/lib/sarvam";
 import { hashTtsKey, saveCachedTtsWav } from "@/lib/storage";
 import type { SupportedLang } from "@/lib/types";
 
@@ -25,21 +25,30 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Text is required" }, { status: 400 });
     }
 
-    // Resolve voice gender from explicit param or member profile in SQLite
     const member = memberId ? getMemberById(memberId) : null;
     const resolvedGender: "female" | "male" =
       gender === "male" || gender === "female"
         ? gender
         : member?.voiceGender || "female";
 
-    // Cache key includes gender so male & female WAVs never collide
-    const hash = hashTtsKey(trimmed, language, pace, resolvedGender);
-    const cachedUrl = getCachedTtsUrl(hash);
+    // Cache key includes model + speaker + gender so voice changes never serve stale clips
+    const voice = resolveTtsVoice(language, resolvedGender);
+    const primaryHash = hashTtsKey(
+      trimmed,
+      language,
+      pace,
+      resolvedGender,
+      voice.model,
+      voice.speaker
+    );
+    const cachedUrl = getCachedTtsUrl(primaryHash);
     if (cachedUrl) {
       return NextResponse.json({
         mode: hasSarvamKey() ? "live" : "demo",
         cached: true,
         gender: resolvedGender,
+        model: voice.model,
+        speaker: voice.speaker,
         audioUrl: cachedUrl,
       });
     }
@@ -54,14 +63,24 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const base64Wav = await synthesizeSpeech(trimmed, language, pace, resolvedGender);
-    const saved = saveCachedTtsWav(hash, base64Wav);
-    setCachedTtsUrl(hash, language, trimmed, saved.url);
+    const result = await synthesizeSpeechDetailed(trimmed, language, pace, resolvedGender);
+    const actualHash = hashTtsKey(
+      trimmed,
+      language,
+      pace,
+      resolvedGender,
+      result.model,
+      result.speaker
+    );
+    const saved = saveCachedTtsWav(actualHash, result.audioBase64);
+    setCachedTtsUrl(actualHash, language, trimmed, saved.url);
 
     return NextResponse.json({
       mode: "live",
       cached: false,
       gender: resolvedGender,
+      model: result.model,
+      speaker: result.speaker,
       audioUrl: saved.url,
     });
   } catch (err) {

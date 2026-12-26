@@ -29,7 +29,7 @@ All 14 were checked on 25 December. **Fixed** rows were closed by stage 1, apart
 | 4 | 9 of 11 languages used an English–Hindi voice, including Kannada | **Fixed in code** by `61bbd84`. Every language has its own female and male voice, and all 22 are in Sarvam's catalogue. The Kannada, Telugu and Tamil female voices answered a live test. A native speaker still needs to listen. | `src/lib/languages.ts:52` | R6 |
 | 5 | If the AI fails, generic text is saved as real | **Fixed** for notes, tested | `src/lib/process-note.ts` | R8 |
 | 6 | If translation fails, the original is saved as the translation | **Fixed** for notes, tested | `src/lib/process-note.ts` | R8 |
-| 7 | An empty recap becomes "Caught up warmly…" and creates a follow-up | Confirmed, tested | `src/app/api/calls/recap/route.ts:34` | R10 |
+| 7 | An empty recap becomes "Caught up warmly…" and creates a follow-up | **Fixed.** Empty recaps return `400` and show an error toast without inventing a follow-up. | `src/app/api/calls/recap/route.ts` | R10 |
 | 8 | Without a key, a real recording gets sample text | **Fixed** for notes, tested. Recaps (gap 7) and Memories (gap 20) still do it. | `src/lib/process-note.ts` | R8 |
 | 9 | Group recordings are saved as 6 s, attached files as 18 s | **Fixed** | `src/components/GroupChatTab.tsx` | Section 8 |
 | 10 | Every note is translated into English, Hindi and Kannada | **Fixed.** English plus the languages the family uses. | `src/lib/process-note.ts:100` | Section 8 |
@@ -46,20 +46,20 @@ All 14 were checked on 25 December. **Fixed** rows were closed by stage 1, apart
 | 16 | **Fixed.** Radar sorts uncalled cards ahead of called cards, then by overdue ratio (`lastCalledDaysAgo / targetEveryDays`), then urgency. Tested in `radar.test.ts`. | `src/lib/db.ts` |
 | 17 | **Fixed.** Moved **Who needs a call?** right to the top of Radar beneath a compact Call Rhythm bar so the first Call button sits above the fold on phones. | `src/components/TodayTab.tsx` |
 | 18 | **Not a bug.** Sarvam accepts both `target_language_code` and `language_code` for speech. Tested live on 25 December. We move to `language_code` in Task 6 because it is the documented name. | `src/lib/sarvam.ts:208`, `:228` |
-| 19 | Partly fixed. Clips saved before `61bbd84` are no longer reused. But the cache still ignores the model and voice, so the next voice change has the same problem, and a clip from the v3 backup is kept for good as if it were v4. | `src/lib/storage.ts:92`, `src/lib/sarvam.ts:222` |
-| 20 | A blocked microphone on Memories saves an invented elder story when there is no key, and says it was saved | `src/components/MemoriesTab.tsx:235` |
+| 19 | **Fixed.** TTS cache key now includes `model`, `speaker`, `gender`, `language`, and `pace` so voice changes or v3 fallbacks never collide or masquerade as v4. Tested in `bundle-b.test.ts`. | `src/lib/storage.ts`, `src/lib/sarvam.ts` |
+| 20 | **Fixed.** Blocked microphone on Memories now displays an error toast instead of inventing a fake elder story. | `src/components/MemoriesTab.tsx` |
 | 21 | The app has no "me". The sample caller, Diya, is told to call Diya. | `src/lib/seed.ts:50`, `src/components/GroupChatTab.tsx:485` |
-| 22 | On a server in UTC, follow-ups set for 6:30 PM land at midnight in India. No timezone is set. | `src/lib/db.ts:1183`, `Dockerfile` |
+| 22 | **Fixed.** Set `TZ=Asia/Kolkata` in `Dockerfile` and `render.yaml` so evening follow-ups schedule in IST on UTC servers. | `Dockerfile`, `render.yaml` |
 | 23 | Sample items aren't labelled. With a key set, they sit under "Sarvam Live". The three "family photos" are AI-generated. | `src/components/KaapiCallApp.tsx:430`, `public/memories/` |
 | 24 | **Fixed.** Tapping Called on an auto-overdue card persists a row for today so the card and recap form stay visible. Tested in `radar.test.ts`. | `src/lib/db.ts` |
 | 25 | A failed recap shows no error and loses the recording. Memory stories are lost too. **Fixed** for notes and radio replies, which wait for **Send again** until the page is reloaded. | `src/components/TodayTab.tsx:287`, `src/components/MemoriesTab.tsx` |
 | 26 | Most success and error messages appear off-screen on a phone. Tested. | `src/components/KaapiCallApp.tsx:591` |
 | 27 | **Fixed.** Called + recap reuse today's `call_logs` row instead of double-counting, and Undo deletes today's row so the count decrements cleanly. Tested in `radar.test.ts`. | `src/lib/db.ts` |
-| 28 | Still open. The "Ajji View" link opens an English show unless someone has made a Kannada one. Tested. | `src/components/KaapiCallApp.tsx:161`, `src/lib/seed.ts:240` |
+| 28 | **Fixed.** Seeded a Kannada Sunday edition (`SEED_EPISODE_KN`) and updated Ajji View & `?tab=radio&lang=kn-IN` deep links to open the matching Kannada episode automatically. | `src/lib/seed.ts`, `src/lib/db.ts`, `src/components/KaapiCallApp.tsx` |
 | 29 | Sunday radio never plays the family's real recordings | `src/app/api/episode/route.ts:207` |
-| 30 | Sample phone numbers look real, so a judge tapping Call may ring a stranger | `src/lib/seed.ts:15` |
+| 30 | **Fixed.** Sample phone numbers replaced with non-dialable `+91 00000 0000x` placeholders; tapping Call on a sample number shows a friendly toast instead of dialing. | `src/lib/seed.ts`, `src/lib/db.ts`, `src/components/TodayTab.tsx` |
 | 31 | **Fixed.** The README gives the right disk path, `/app/data`. | `README.md` |
-| 32 | Asking for the last part of a recording returns the first part. Dates from the first commit. Task 4 edits this file. | `src/app/api/media/[category]/[filename]/route.ts:23` |
+| 32 | **Fixed.** Added `parseByteRange()` handling suffix `bytes=-N`, open-ended `bytes=N-`, and invalid `416` ranges cleanly. Tested in `bundle-b.test.ts`. | `src/lib/byte-range.ts`, `src/app/api/media/[category]/[filename]/route.ts` |
 | 33 | A newer note that was read can replace an older worrying card. Tasks 5 and 8 fix it. Until then, test with made-up notes only. | `src/lib/db.ts` |
 | 34 | On-screen translations outside the family's languages aren't saved, so each phone and each reload pays again. Task 9. | `src/app/api/translate/route.ts` |
 | 35 | **Fixed.** Default chat model switched to `sarvam-105b-conversations` (direct, non-reasoning) with `sarvam-105b` as fallback. Re-running a real Hindi note dropped end-to-end time to ~8 s with full summary, mood, and EN/HI/KN starters. | `src/lib/sarvam.ts` |

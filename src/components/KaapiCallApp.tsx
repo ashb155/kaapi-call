@@ -46,6 +46,7 @@ export function KaapiCallApp() {
   const [episodes, setEpisodes] = useState<WeeklyEpisode[]>([SEED_EPISODE]);
   const [pickedEpisodeId, setPickedEpisodeId] = useState<string | null>(null);
   const episode = chooseEpisode(episodes, pickedEpisodeId);
+  const preferredRadioLangRef = useRef<SupportedLang | null>(null);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [stats, setStats] = useState<BackendStats | null>(null);
   // Kept here, not in the Group tab, so switching tabs doesn't lose a recording that failed to send
@@ -149,7 +150,15 @@ export function KaapiCallApp() {
       if (Array.isArray(d.notes)) setNotes(d.notes);
       if (Array.isArray(d.nudges)) setNudges(d.nudges);
       if (Array.isArray(d.reminders)) setReminders(d.reminders);
-      if (Array.isArray(d.episodes) && d.episodes.length) setEpisodes(d.episodes);
+      if (Array.isArray(d.episodes) && d.episodes.length) {
+        setEpisodes(d.episodes);
+        if (preferredRadioLangRef.current) {
+          const want = preferredRadioLangRef.current;
+          preferredRadioLangRef.current = null;
+          const match = d.episodes.find((ep: WeeklyEpisode) => ep.language === want);
+          if (match) setPickedEpisodeId(match.id);
+        }
+      }
       if (Array.isArray(d.memories)) setMemories(d.memories);
       if (d.stats) setStats(d.stats);
       setLoading(false);
@@ -206,7 +215,10 @@ export function KaapiCallApp() {
     const s = params.get("senior");
     if (t === "radar") setTab("today");
     else if (t === "today" || t === "group" || t === "radio" || t === "memories") setTab(t);
-    if (isSupportedLang(l)) setDisplayLang(l);
+    if (isSupportedLang(l)) {
+      setDisplayLang(l);
+      if (t === "radio") preferredRadioLangRef.current = l;
+    }
     if (s === "1" || s === "true") setSeniorMode(true);
 
     hydrateFromBackend();
@@ -423,6 +435,8 @@ export function KaapiCallApp() {
                 setTab("radio");
                 setDisplayLang("kn-IN");
                 setSeniorMode(true);
+                const knEp = episodes.find((ep) => ep.language === "kn-IN");
+                if (knEp) setPickedEpisodeId(knEp.id);
                 showToast("Previewing Ajji's Kannada Senior view");
               }}
               className="rounded-full bg-[#231A14] px-3 py-1.5 text-[11px] font-semibold text-[#FAF5EC] transition hover:bg-[#3A281E]"

@@ -1,7 +1,14 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { SEED_EPISODE, SEED_FAMILY, SEED_MEMORIES, SEED_NOTES, SEED_NUDGES } from "./seed";
+import {
+  SEED_EPISODE,
+  SEED_EPISODE_KN,
+  SEED_FAMILY,
+  SEED_MEMORIES,
+  SEED_NOTES,
+  SEED_NUDGES,
+} from "./seed";
 import { emitLiveUpdate } from "./events";
 import { getDataRoot } from "./storage";
 import type {
@@ -210,6 +217,38 @@ function initSchema(db: DatabaseSync): void {
   } catch {
     // Column already exists
   }
+  // Safe migration: replace old realistic-looking sample phone numbers with non-dialable placeholders
+  db.prepare("UPDATE members SET phone = '+91 00000 00001' WHERE id = 'ajji' AND phone = '+91 98450 11220'").run();
+  db.prepare("UPDATE members SET phone = '+91 00000 00002' WHERE id = 'amma' AND phone = '+91 98451 33441'").run();
+  db.prepare("UPDATE members SET phone = '+91 00000 00003' WHERE id = 'papa' AND phone = '+91 98290 77812'").run();
+  db.prepare("UPDATE members SET phone = '+91 00000 00004' WHERE id = 'diya' AND phone = '+91 98201 55690'").run();
+  // Ensure existing DBs also have the seeded Kannada Sunday edition so Ajji View opens in Kannada
+  try {
+    const knRow = db
+      .prepare("SELECT COUNT(*) as cnt FROM episodes WHERE id = ?")
+      .get(SEED_EPISODE_KN.id) as { cnt: number };
+    if (Number(knRow?.cnt || 0) === 0) {
+      db.prepare(`
+        INSERT OR IGNORE INTO episodes (id, family_id, week_key, edition_label, title, subtitle, date_label, language, host_name, segments_json, source_mode, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        SEED_EPISODE_KN.id,
+        DEFAULT_FAMILY_ID,
+        getCurrentWeekKey(),
+        SEED_EPISODE_KN.editionLabel,
+        SEED_EPISODE_KN.title,
+        SEED_EPISODE_KN.subtitle,
+        SEED_EPISODE_KN.dateLabel,
+        SEED_EPISODE_KN.language,
+        SEED_EPISODE_KN.hostName,
+        JSON.stringify(SEED_EPISODE_KN.segments),
+        SEED_EPISODE_KN.sourceMode,
+        SEED_EPISODE_KN.createdAt
+      );
+    }
+  } catch {
+    // Ignore on brand-new DB before family row exists; seedIfEmpty handles it
+  }
   try {
     db.exec("ALTER TABLE voice_notes ADD COLUMN status TEXT NOT NULL DEFAULT 'ready';");
   } catch {
@@ -334,6 +373,24 @@ function seedIfEmpty(db: DatabaseSync): void {
     JSON.stringify(SEED_EPISODE.segments),
     SEED_EPISODE.sourceMode,
     SEED_EPISODE.createdAt
+  );
+
+  db.prepare(`
+    INSERT OR IGNORE INTO episodes (id, family_id, week_key, edition_label, title, subtitle, date_label, language, host_name, segments_json, source_mode, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    SEED_EPISODE_KN.id,
+    DEFAULT_FAMILY_ID,
+    getCurrentWeekKey(),
+    SEED_EPISODE_KN.editionLabel,
+    SEED_EPISODE_KN.title,
+    SEED_EPISODE_KN.subtitle,
+    SEED_EPISODE_KN.dateLabel,
+    SEED_EPISODE_KN.language,
+    SEED_EPISODE_KN.hostName,
+    JSON.stringify(SEED_EPISODE_KN.segments),
+    SEED_EPISODE_KN.sourceMode,
+    SEED_EPISODE_KN.createdAt
   );
 
   const insertMem = db.prepare(`
