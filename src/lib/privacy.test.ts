@@ -257,26 +257,44 @@ test("a live stream ends once its link is reset, or its person is removed", asyn
   assert.equal((await call("api/state", { cookie: second })).status, 401);
 });
 
-test("real family gets 403 from episode, memory, memory-story and ask", async () => {
-  const { a, ajji, memory } = await twoFamilies();
+test("real family gets 403 from episode and ask", async () => {
+  const { a } = await twoFamilies();
   sarvamCalls = [];
-  const cookie = a.cookie;
-  const files = fs.readdirSync(path.join(dataDir, "media", "memories")).length;
-  for (const [what, answer] of [
-    ["episode", call("api/episode", { cookie, json: { language: "en-IN" } })],
-    ["memory", call("api/memory", { cookie, form: { file: recording(), memberId: ajji } })],
-    ["memory delete", call("api/memory/[id]", { cookie, method: "DELETE", params: { id: memory.id } })],
-    ["memory-story", call("api/memory-story", { cookie, form: { file: recording(), memoryId: memory.id } })],
-    ["ask", call("api/ask", { cookie, json: { question: "How is Ajji?" } })],
-  ] as const) {
-    assert.equal((await answer).status, 403, what);
-  }
+  assert.equal((await call("api/episode", { cookie: a.cookie, json: { language: "en-IN" } })).status, 403);
+  assert.equal((await call("api/ask", { cookie: a.cookie, json: { question: "How is Ajji?" } })).status, 403);
   assert.deepEqual(sarvamCalls, []);
-  assert.equal(fs.readdirSync(path.join(dataDir, "media", "memories")).length, files);
 });
 
-test("state for a real family has no memories, and no show but its own", async () => {
-  const { a, b } = await twoFamilies(); // it has a memory in the database
+test("family B can't see, delete, add to, retry or fetch family A's memory, or make one for A's person", async () => {
+  const { a, b, ajji, memory, photo, story } = await twoFamilies();
+  // One with a recording that was never read, so that a retry would have something to read
+  const unread = (await storage.saveUploadedMedia("stories", recording())).url;
+  const waiting = { ...memory, id: crypto.randomUUID(), imageUrl: undefined, storyAudioUrl: unread };
+  db.insertMemoryRecord(a.familyId, waiting);
+  const before = JSON.stringify((await getState(a.cookie)).memories);
+  const files = () => ["memories", "stories"].map((k) => fs.readdirSync(path.join(dataDir, "media", k)).length);
+  const had = files();
+  sarvamCalls = [];
+  const asB = { cookie: b.cookie };
+  const tries: [string, Promise<Response>][] = [
+    ["delete", call("api/memory/[id]", { ...asB, method: "DELETE", params: { id: memory.id } })],
+    ["story", call("api/memory-story", { ...asB, form: { file: recording(), memoryId: memory.id } })],
+    ["retry", call("api/memory-story", { ...asB, form: { retry: "1", memoryId: waiting.id } })],
+    ["photo", getMedia(photo, b.cookie)],
+    ["recording", getMedia(story, b.cookie)],
+    ["unread recording", getMedia(unread, b.cookie)],
+    ["create", call("api/memory", { ...asB, form: { title: "x", memberId: ajji, file: recording() } })],
+  ];
+  for (const [what, answer] of tries) assert.equal((await answer).status, 404, what);
+  assert.deepEqual(sarvamCalls, []);
+  assert.deepEqual(files(), had);
+  assert.equal(JSON.stringify((await getState(a.cookie)).memories), before);
+  assert.deepEqual((await getState(b.cookie)).memories, []);
+  for (const url of [photo, story]) assert.equal((await getMedia(url, a.cookie)).status, 200);
+});
+
+test("state for a real family has its own memories only, and no show but its own", async () => {
+  const { a, b, memory } = await twoFamilies();
   db.saveEpisodeRecord(a.familyId, {
     id: crypto.randomUUID(),
     editionLabel: "Secret edition",
@@ -290,11 +308,10 @@ test("state for a real family has no memories, and no show but its own", async (
     createdAt: new Date().toISOString(),
   });
   const state = await getState(a.cookie);
-  for (const key of ["episode", "memories"]) assert.ok(!(key in state), key);
-  assert.ok(!JSON.stringify(state).includes("Secret photo"));
+  assert.ok(!("episode" in state));
+  assert.deepEqual(state.memories.map((m: MemoryItem) => m.id), [memory.id]);
   const theirs = await getState(b.cookie);
-  assert.deepEqual(theirs.episodes, []);
-  assert.ok(!("memories" in theirs));
+  assert.deepEqual([theirs.episodes, theirs.memories], [[], []]);
   // Family B's radio is made from what its state holds, and that has none of A's sound or words
   for (const secret of [HEARD, "Secret", "/api/media/notes/"]) assert.ok(!JSON.stringify(theirs).includes(secret), secret);
 });

@@ -324,14 +324,17 @@ async function cleanUp(asA, tag, added, goneByB, member, first) {
       ...reminders
         .filter((r) => r.title?.includes(tag) || theirs.has(r.memberId))
         .map((r) => [`/api/reminders/${r.id}`, r.title === `Privacy check ${tag}t`]),
+      ...(state.data.memories ?? [])
+        .filter((m) => m.title?.includes(tag) || theirs.has(m.memberId))
+        .map((m) => [`/api/memory/${m.id}`, m.title === `Privacy check ${tag}m`]),
       ...people.map((m) => [`/api/members/${m.id}`, m.name === `Privacy check ${tag}n`]),
     ];
     for (const [path, ours] of found) if (!ours && !added.includes(path)) foreign.add(path);
     // Anything else that is new since the run began is only reported: it may be someone's real work
-    for (const [kind, now] of Object.entries({ members, notes, callLogs, reminders })) {
+    for (const [kind, now] of Object.entries({ members, notes, callLogs, reminders, memories: state.data.memories ?? [] })) {
       const had = new Set((first[kind] ?? []).map((item) => item.id));
       for (const item of now) {
-        const path = `/api/${kind === "callLogs" ? "calls" : kind}/${item.id}`;
+        const path = `/api/${{ callLogs: "calls", memories: "memory" }[kind] ?? kind}/${item.id}`;
         if (!had.has(item.id) && !found.some(([known]) => known === path) && !added.includes(path)) foreign.add(path);
       }
     }
@@ -492,17 +495,10 @@ If there is no PASSED or FAILED line at the end, it crashed. Run it again.
 
     // Switched-off features. The body is unreadable on purpose: if a switch were open, the route would
     // stop at the body with 400 or 415, so nothing is made and no credits are spent.
-    const shut = ["episode", "memory", "memory-story", "ask"].map(async (feature) => {
+    const shut = ["episode", "ask"].map(async (feature) => {
       const { status } = await get(`/api/${feature}`, { ...asA, method: "POST", headers: { "content-type": "text/plain" }, body: "x" });
       return [`${feature} is closed to a real family`, status === 403, `expected 403, got ${status}`];
     });
-    shut.push(
-      get("/api/memory/privacy-check-no-such-id", { ...asA, method: "DELETE" }).then(({ status }) => [
-        "deleting a memory is closed to a real family",
-        status === 403,
-        `expected 403, got ${status}`,
-      ])
-    );
     shut.push(
       get("/api/elder", asB).then(({ status }) => ["the elder page's answer is closed to a caller", status === 403, `expected 403, got ${status}`])
     );
@@ -513,6 +509,7 @@ If there is no PASSED or FAILED line at the end, it crashed. Run it again.
     let member = "";
     let reminder = "";
     let aCall = "";
+    let memory = "";
     let streams = [];
     let adding = false;
     let memberPath = "";
@@ -529,6 +526,8 @@ If there is no PASSED or FAILED line at the end, it crashed. Run it again.
         "the test person": data.members.find((m) => m.id === member),
         "the test reminder": data.reminders.find((r) => r.id === reminder),
         "the test call": data.callLogs.find((c) => c.id === aCall),
+        "the test memory": data.memories?.find((m) => m.id === memory),
+        "A's memories": data.memories,
         "A's call log": data.callLogs,
         "A's reminders": data.reminders,
         "A's people": data.members,
@@ -570,10 +569,17 @@ If there is no PASSED or FAILED line at the end, it crashed. Run it again.
           callPath = `/api/calls/${aCall}`;
           added.unshift(callPath);
         }
+        // A title only: no photo, so nothing is read and nothing costs credits
+        const card = new FormData();
+        card.append("memberId", member);
+        card.append("title", `Privacy check ${tag}m`);
+        const made = await get("/api/memory", { ...asA, method: "POST", body: card }, "a new memory");
+        memory = made.data?.memories?.find((m) => m.title === `Privacy check ${tag}m`)?.id ?? "";
+        if (memory) added.unshift(`/api/memory/${memory}`);
       }
 
       const before = await lookAtA();
-      if (!before || !before["A's recording note"] || (member && !before["the test person"]) || (reminder && !before["the test reminder"]) || (aCall && !before["the test call"])) {
+      if (!before || !before["A's recording note"] || (member && !before["the test person"]) || (reminder && !before["the test reminder"]) || (aCall && !before["the test call"]) || (memory && !before["the test memory"])) {
         throw new Stop("A's state doesn't show what is in family A, so a change couldn't be noticed.");
       }
       addSecrets(secrets, before.state, namesOfB, tag);
@@ -581,6 +587,7 @@ If there is no PASSED or FAILED line at the end, it crashed. Run it again.
       const stateB = await get("/api/state", asB, "B's state");
       const listB = await get("/api/reminders", asB, "B's reminders");
       sawB = stateB.status === 200 && stateB.data?.session?.familyId === familyB && listB.status === 200 && Array.isArray(listB.data?.reminders);
+      if (memory) check("family B doesn't see A's memory", !stateB.data?.memories?.some((m) => m.id === memory), "it is in B's state");
       check("family B gets its own state and reminders", sawB, `state ${stateB.status}, reminders ${listB.status}, or not family B's`);
       // Counts carry no words to search for, so compare them with the lists beside them
       const { stats, notes, members } = stateB.data ?? {};
@@ -600,6 +607,15 @@ If there is no PASSED or FAILED line at the end, it crashed. Run it again.
       emptyRecap.append("memberId", member);
       emptyRecap.append("callId", aCall);
       const extra = { memberId: member, title: `Privacy check ${tag}x`, dueAt: new Date(Date.now() + 86_400_000).toISOString() };
+      // No recording in either: if A's card were let through, they would stop before anything is saved or read
+      const story = new FormData();
+      story.append("memoryId", memory);
+      const again = new FormData();
+      again.append("memoryId", memory);
+      again.append("retry", "1");
+      const theirCard = new FormData();
+      theirCard.append("memberId", member);
+      theirCard.append("title", `Privacy check ${tag}y`);
       const writes = [
         ["retry A's note", note.status === "ready" && noteStatus.status === 404, `${notePath}/retry`, { method: "POST" }, "A's note may be read again, which costs credits"],
         ["edit A's person", member, memberPath, sendJson("PATCH", {}), "nothing: the edit was empty"],
@@ -616,6 +632,10 @@ If there is no PASSED or FAILED line at the end, it crashed. Run it again.
           { method: "POST" },
           "nothing: a finished or made-up recap stays as it is",
         ]),
+        ["add a story to A's memory", memory, "/api/memory-story", { method: "POST", body: story }, "nothing: there was no recording"],
+        ["read A's story again", memory, "/api/memory-story", { method: "POST", body: again }, "nothing: there is no recording"],
+        ["make a memory for A's person", member, "/api/memory", { method: "POST", body: theirCard }, "family B may now have a card named 'Privacy check'"],
+        ["delete A's memory", memory, `/api/memory/${memory}`, { method: "DELETE" }, "the test memory is gone"],
         ["delete A's reminder", reminder, reminderPath, { method: "DELETE" }, "the test reminder is gone"],
         ["delete A's person", member, memberPath, { method: "DELETE" }, "the test person is gone"],
         ["delete A's note", noteStatus.status === 404, notePath, { method: "DELETE" }, "family A's test recording is gone"],
@@ -628,7 +648,7 @@ If there is no PASSED or FAILED line at the end, it crashed. Run it again.
       for (const [what, safe, path, options, damage] of writes) {
         const name = `family B can't ${what}`;
         if (!safe) {
-          const why = what.includes("note") ? "the note isn't ready, or its status already leaks, so it isn't put at risk" : "the test person, reminder or call couldn't be added";
+          const why = what.includes("note") ? "the note isn't ready, or its status already leaks, so it isn't put at risk" : "the test person, reminder, call or memory couldn't be added";
           report("SKIP", name, why);
           continue;
         }
@@ -640,6 +660,7 @@ If there is no PASSED or FAILED line at the end, it crashed. Run it again.
         if (member && now && !now["the test person"]) goneByB.add(memberPath);
         if (reminder && now && !now["the test reminder"]) goneByB.add(reminderPath);
         if (aCall && now && !now["the test call"]) goneByB.add(callPath);
+        if (memory && now && !now["the test memory"]) goneByB.add(`/api/memory/${memory}`);
         check(name, status === 404 && !changed.length, changed.length ? `answered ${status}, but changed or gone: ${changed.join(", ")}` : `expected 404, got ${status}`);
         // Anything but a plain refusal may have written something
         if (changed.length || status < 400 || status >= 500) {
