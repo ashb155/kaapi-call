@@ -1,4 +1,5 @@
-import { hasWords, newId, sendForm, whyFailed } from "./drafts";
+import { forgetDrafts, hasWords, newId, sendForm, whyFailed } from "./drafts";
+import { forgetNotes } from "./note-box";
 import { redraw, store, type KeptRow } from "./phone-store";
 import type { CallLogEntry, CallReminder } from "./types";
 
@@ -73,8 +74,38 @@ export function writeWords(meId: string, call: CallLogEntry, text: string): void
   const box = change(meId, call, (box) => {
     box.text = text;
   });
-  if (text) store([{ id: wordsId(box), kind: "words", meId, call, text }]);
-  else store([], [wordsId(box)]);
+  unwritten.set(keyOf(meId, call.id), box);
+  clearTimeout(pause);
+  if (text) pause = setTimeout(flushWords, 500);
+  else flushWords();
+}
+
+// Boxes whose words changed since they were stored. A phone's storage can be slow, so not on every key.
+const unwritten = new Map<string, RecapBox>();
+let pause: ReturnType<typeof setTimeout>;
+
+/** Stores typed words now, because the page may be about to go. */
+export function flushWords(): void {
+  clearTimeout(pause);
+  for (const [key, box] of unwritten) {
+    const { meId, call } = box;
+    const text = boxes.get(key)?.text; // as it is now: they may have been saved or removed since
+    if (text) store([{ id: wordsId(box), kind: "words", meId, call, text }]);
+    else store([], [wordsId(box)]);
+  }
+  unwritten.clear();
+}
+
+/** The sample's visitors are all one person. The next one starts with nothing that the last one left. */
+export function forgetVisitor(meId: string): void {
+  forgetNotes(meId);
+  forgetDrafts(meId);
+  for (const [key, box] of boxes) {
+    if (box.meId !== meId) continue;
+    boxes.delete(key);
+    store([], [wordsId(box), box.audioId, ...box.items.map((i) => i.id)]);
+  }
+  redraw();
 }
 
 /** One that is in the form already is never replaced: it goes with the next save too. */
@@ -139,9 +170,9 @@ function letGo(box: RecapBox, item: Item, callLogs: CallLogEntry[]): CallLogEntr
 /**
  * An answer can be lost after the recap was saved. Then it turns up in the family's calls by itself.
  * And once a new call with them is there, nobody is told to tap We spoke any more.
- * Returns the older call that one of them was saved with, if any.
+ * Returns the older call that one of this person's was saved with, if any. Everybody's are let go.
  */
-export function settleRecaps(callLogs: CallLogEntry[]): CallLogEntry | undefined {
+export function settleRecaps(callLogs: CallLogEntry[], mine: string): CallLogEntry | undefined {
   const saved = new Set(callLogs.flatMap((c) => c.recaps.map((r) => r.id)));
   let older: CallLogEntry | undefined;
   for (const { meId, call, items, audioId, refused } of [...boxes.values()]) {
@@ -151,7 +182,10 @@ export function settleRecaps(callLogs: CallLogEntry[]): CallLogEntry | undefined
     const formSaved = audioId !== "" && saved.has(audioId); // sent from another tab
     if (!spokeAgain && !formSaved && !items.some((i) => saved.has(i.id))) continue;
     change(meId, call, (box) => {
-      for (const item of items) if (saved.has(item.id)) older = letGo(box, item, callLogs) ?? older;
+      for (const item of items) {
+        const joined = saved.has(item.id) && letGo(box, item, callLogs);
+        if (joined && meId === mine) older = joined;
+      }
       if (formSaved) {
         store([], [audioId]);
         box.audio = null;

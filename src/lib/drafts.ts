@@ -14,6 +14,11 @@ export function saveDraft(meId: string, field: string, text: string): void {
   drafts.set(`${meId}:${field}`, text);
 }
 
+/** The sample's next visitor starts with nothing. */
+export function forgetDrafts(meId: string): void {
+  for (const key of drafts.keys()) if (key.startsWith(`${meId}:`)) drafts.delete(key);
+}
+
 /** Like useState for typed words, but another person never sees them and the owner gets them back. */
 export function useDraft(meId: string, field: string): [string, (text: string) => void] {
   const [, redraw] = useState(0);

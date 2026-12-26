@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { before, beforeEach, mock, test } from "node:test";
-import { call } from "./call-route.fixture";
+import { call, until } from "./call-route.fixture";
 import { phone } from "./fake-indexeddb.fixture";
 import type { CallLogEntry } from "./types";
 
@@ -22,11 +22,18 @@ function openPage() {
   const notes: typeof import("./note-box") = require("./note-box");
   assert.equal(notes.hasNotes(), false); // or this isn't a new page
   const recaps: typeof import("./recap-box") = require("./recap-box");
-  const { newId }: typeof import("./drafts") = require("./drafts");
+  const drafts: typeof import("./drafts") = require("./drafts");
+  const { newId } = drafts;
   return {
     ...store,
     ...notes,
     ...recaps,
+    ...drafts,
+    /** The page goes: what was being written gets written, as when a phone hides it. */
+    async close(meId: string) {
+      recaps.flushWords();
+      await store.load(meId);
+    },
     /** What the app does when it knows whose link is open. */
     async show(meId: string) {
       const rows = await store.load(meId);
@@ -95,7 +102,7 @@ test("a recording is stored before it is sent, and let go only when the server h
   const note = page.recording(f.me, "one");
   net = "slow";
   const sending = page.sendNote(note);
-  while (!gates.length) await new Promise(setImmediate);
+  await until(() => gates.length > 0, "nothing was sent");
   assert.deepEqual([...phone.rows.keys()], [note.id]);
   gates[0]();
   assert.equal((await sending)!.note.id, note.id);
@@ -135,8 +142,8 @@ test("a lost answer turns up in the family's notes, and the recording is let go 
   net = "lost";
   await assert.rejects(page.sendNote(page.recording(f.me, "one")));
   await page.keepNote(page.recording(f.me, "two"));
-  assert.equal(page.settleNotes((await f.state()).notes), true);
-  assert.equal(page.settleNotes((await f.state()).notes), false);
+  assert.equal(page.settleNotes((await f.state()).notes, f.me), "Your recording was sent.");
+  assert.equal(page.settleNotes((await f.state()).notes, f.me), undefined);
   assert.deepEqual(await page.waiting(f.me), ["two"]);
   await page.load(f.me);
   page = openPage();
@@ -152,9 +159,13 @@ test("only one send of a recording is under way, and two recordings don't wait f
   net = "slow";
   const first = page.sendNote(one);
   assert.equal(page.isSending(one.id), true);
-  assert.equal(await page.sendNote(one), null); // the tab was changed and Send tapped again
+  // The tab was changed and Send tapped again. It answers at once, without a request of its own.
+  let again: unknown = "waiting";
+  page.sendNote(one).then((answer) => (again = answer));
+  await until(() => gates.length > 0, "nothing was sent");
+  assert.deepEqual([again, gates.length], [null, 1]);
   const second = page.sendNote(two);
-  while (gates.length < 2) await new Promise(setImmediate);
+  await until(() => gates.length > 1, "the second one waited for the first");
   gates.forEach((go) => go());
   await Promise.all([first, second]);
   assert.deepEqual([sent, await saved(f)], [[one.id, two.id], ["one", "two"]]);
@@ -171,7 +182,7 @@ test("two tabs send the same recording at the same moment: one note", async () =
   const files = filesOf("notes");
   net = "slow";
   const both = [one.sendNote(one.waitingNotes(f.me)[0]), two.sendNote(two.waitingNotes(f.me)[0])];
-  while (gates.length < 2) await new Promise(setImmediate);
+  await until(() => gates.length > 1, "the tabs didn't both send");
   gates.forEach((go) => go());
   const [a, b] = await Promise.all(both);
   assert.equal(a!.note.id, b!.note.id);
@@ -249,7 +260,19 @@ test("storage that never answers doesn't stop a recording from being sent", asyn
     await new Promise(setImmediate);
     assert.equal(sent.length, 0);
     mock.timers.tick(8001);
-    assert.ok(await sending);
+    let answer: unknown;
+    sending.then((a) => (answer = a));
+    await until(() => Boolean(answer), "still waiting for the storage");
+    // From now on it is refused at once, however much is written
+    const spoke = (await post("api/calls", f.link, { json: { memberId: f.ajji, outcome: "spoke" } })).callId;
+    const log = (await f.state()).callLogs.find((c: CallLogEntry) => c.id === spoke);
+    for (const text of ["S", "Sh", "She"]) page.writeWords(f.me, log, text), page.flushWords();
+    page.keepRecording(f.me, log, new Blob(["two"]));
+    let saved = false;
+    page.saveRecap(f.me, log, () => (saved = true));
+    await until(() => saved, "the waits add up");
+    page.keepNote(note);
+    await until(() => page.onlyHere(note.id), "it never says so");
   } finally {
     mock.timers.reset();
   }
@@ -337,7 +360,7 @@ test("a recap survives reloads at every point, and is saved once", async () => {
   const f = await spoken();
   let page = openPage();
   const reload = async () => {
-    await page.load(f.me); // so what was being written is written
+    await page.close(f.me);
     page = openPage();
     await page.show(f.me);
   };
@@ -366,7 +389,7 @@ test("a recap recorded and not saved comes back after a reload, and its owner ca
   page.keepRecording(f.me, f.log, new Blob(["one"]));
   page.keepRecording(f.me, f.log, new Blob(["two"]));
   page.writeWords(f.me, f.log, "Words.");
-  await page.load(f.me);
+  await page.close(f.me);
   page = openPage();
   await page.show(f.me);
   const box = page.boxOf(f.me, f.log.id)!;
@@ -392,7 +415,7 @@ test("two tabs with one recap recording: it is saved once, and words typed in th
     await two.show(f.me);
     one.writeWords(f.me, f.log, "She fell.\nTwice.");
     await two.saveRecap(f.me, f.log, () => {}); // the second tab sends the recording on its own
-    if (seen) one.settleRecaps(await f.logs());
+    if (seen) one.settleRecaps(await f.logs(), f.me);
     await one.saveRecap(f.me, f.log, () => {});
     const got = (await f.recaps()).map(([text, audio]) => [String(text).replaceAll("\r", ""), audio]);
     assert.deepEqual(got, [["", "one"], ["She fell.\nTwice.", null]]);
@@ -415,11 +438,253 @@ test("a recap that joins an older call says which one, also when its answer was 
     if (lost) net = "lost";
     await page.saveRecap(f.me, newer, (_data, call) => (older = call));
     net = "ok";
-    if (lost) older = page.settleRecaps(await f.logs());
+    if (lost) older = page.settleRecaps(await f.logs(), f.me);
     assert.equal(page.savedWith(older!), "Saved with your call on 6 Dec.");
     // and one saved with its own call says nothing
     page.writeWords(f.me, f.log, "More.");
     await page.saveRecap(f.me, f.log, (_data, call) => (older = call));
     assert.equal(older, undefined);
   }
+});
+
+const ls = new Map<string, string>();
+const localStorage = { getItem: (k: string) => ls.get(k) ?? null, setItem: (k: string, v: string) => void ls.set(k, v) };
+
+test("typed words go with one note only, wherever it is sent from", async () => {
+  const f = await family();
+  cookie = f.link;
+  const page = openPage();
+  // The send failed in the sheet, the sheet was closed, and it was sent from Notes
+  page.saveDraft(f.me, "drop", "Amma has a fever ");
+  net = "dead";
+  await assert.rejects(page.sendNote(page.recording(f.me, "one", { text: "Amma has a fever" })));
+  assert.equal(page.draftOf(f.me, "drop"), "Amma has a fever ");
+  net = "ok";
+  await page.sendNote(page.waitingNotes(f.me)[0]);
+  assert.equal(page.draftOf(f.me, "drop"), "");
+
+  // The answer was lost with the sheet open, and the note turned up
+  page.saveDraft(f.me, "drop", "She is better");
+  net = "lost";
+  await assert.rejects(page.sendNote(page.recording(f.me, "two", { text: "She is better" })));
+  page.settleNotes((await f.state()).notes, f.me);
+  assert.equal(page.draftOf(f.me, "drop"), "");
+
+  // Words changed since then are new
+  page.saveDraft(f.me, "drop", "Third");
+  await assert.rejects(page.sendNote(page.recording(f.me, "three", { text: "Third" })));
+  page.saveDraft(f.me, "drop", "Third, and more");
+  page.settleNotes((await f.state()).notes, f.me);
+  assert.equal(page.draftOf(f.me, "drop"), "Third, and more");
+});
+
+test("words typed after the recording was saved aren't dropped with it", async () => {
+  for (const how of ["answered", "turned up"]) {
+    const f = await family();
+    cookie = f.link;
+    const page = openPage();
+    const note = page.recording(f.me, "one");
+    net = "lost";
+    await assert.rejects(page.sendNote(note));
+    page.saveDraft(f.me, "drop", "Typed late");
+    net = how === "answered" ? "ok" : "dead";
+    await page.sendNote({ ...note, text: "Typed late" }).catch(() => {});
+    if (how === "turned up") {
+      page.saveDraft(f.me, "drop", ""); // the page was reloaded
+      page.settleNotes((await f.state()).notes, f.me);
+    }
+    assert.deepEqual([page.draftOf(f.me, "drop"), page.waitingNotes(f.me)], ["Typed late", []], how);
+  }
+});
+
+test("removing a recording keeps the words typed beside it", async () => {
+  const page = openPage();
+  const note = page.recording("asha", "one", { text: "Hello" });
+  page.saveDraft("asha", "drop", "Hello");
+  await page.keepNote(note);
+  page.dropNote(note.id);
+  assert.equal(page.draftOf("asha", "drop"), "Hello");
+});
+
+test("a typed message sent again after a lost answer is saved once, and the same words later are a new one", async () => {
+  for (const field of ["group", "drop"] as const) {
+    const f = await family();
+    cookie = f.link;
+    const page = openPage();
+    const send = () => page.sendWords(f.me, field, f.me, "en-IN");
+    const texts = async () => (await f.state()).notes.map((n: { originalTranscript: string }) => n.originalTranscript).sort();
+    page.saveDraft(f.me, field, "I reached home");
+    net = "lost";
+    await assert.rejects(send());
+    assert.equal(page.draftOf(f.me, field), "I reached home");
+    net = "ok";
+    assert.ok(await send());
+    assert.deepEqual([await texts(), page.draftOf(f.me, field)], [["I reached home"], ""]);
+    page.saveDraft(f.me, field, "I reached home");
+    await send();
+    assert.equal((await texts()).length, 2);
+
+    // It turns up by itself, so nothing is left to send twice
+    page.saveDraft(f.me, field, "Good night");
+    net = "lost";
+    await assert.rejects(send());
+    assert.equal(page.settleNotes((await f.state()).notes, f.me), "Your message was sent.");
+    assert.equal(page.draftOf(f.me, field), "");
+    // Changed words are another message
+    page.saveDraft(f.me, field, "One");
+    await assert.rejects(send());
+    page.saveDraft(f.me, field, "One two");
+    assert.equal(page.settleNotes((await f.state()).notes, f.me), undefined);
+    assert.equal(page.draftOf(f.me, field), "One two");
+    net = "ok";
+    await send();
+    assert.deepEqual((await texts()).filter((t: string) => t.startsWith("One")), ["One", "One two"]);
+  }
+});
+
+test("two quick taps on Send with typed words are one message, and what is typed meanwhile stays", async () => {
+  const f = await family();
+  cookie = f.link;
+  const page = openPage();
+  page.saveDraft(f.me, "drop", "Hello");
+  net = "slow";
+  const both = [page.sendWords(f.me, "drop", f.me, "en-IN"), page.sendWords(f.me, "drop", f.me, "en-IN")];
+  await until(() => gates.length > 0, "nothing was sent");
+  page.saveDraft(f.me, "drop", "Hello again");
+  gates.forEach((go) => go());
+  await Promise.all(both);
+  assert.deepEqual([sent.length, page.draftOf(f.me, "drop")], [1, "Hello again"]);
+});
+
+test("my recording turning up is not announced to a sister on the same phone", async () => {
+  const f = await family();
+  cookie = f.link;
+  const page = openPage();
+  net = "lost";
+  await assert.rejects(page.sendNote(page.recording(f.me, "one")));
+  assert.equal(page.settleNotes((await f.state()).notes, "sister"), undefined);
+  assert.deepEqual(page.waitingNotes(f.me), []); // settled all the same
+
+  const spoke = await spoken();
+  const older = { ...spoke.log, id: "newer", calledAt: "2099-01-01T00:00:00.000Z" };
+  page.writeWords(spoke.me, older, "Hello.");
+  await page.saveRecap(spoke.me, older, () => {});
+  assert.equal(page.settleRecaps(await spoke.logs(), "sister"), undefined);
+  assert.equal(page.boxOf(spoke.me, "newer"), undefined);
+});
+
+test("the sample keeps nothing: not stored, not loaded, and gone when the next visitor comes", async () => {
+  const page = openPage();
+  page.keepNothingFor("diya");
+  const note = page.recording("diya", "one");
+  const log = { id: "c1", memberId: "ajji", callerId: "diya", outcome: "spoke", calledAt: "", recaps: [] } as CallLogEntry;
+  await page.keepNote(note);
+  page.keepRecording("diya", log, new Blob(["two"]));
+  page.writeWords("diya", log, "Words.");
+  page.saveDraft("diya", "drop", "Typed");
+  await page.close("diya");
+  assert.deepEqual([phone.rows.size, page.onlyHere(note.id), page.wouldLose()], [0, true, true]);
+  await page.keepNote(page.recording("asha", "hers")); // someone real is still stored
+  assert.equal(phone.rows.size, 1);
+
+  page.forgetVisitor("diya");
+  await page.close("diya");
+  assert.deepEqual([page.waitingNotes("diya"), page.waitingBoxes("diya"), page.draftOf("diya", "drop"), page.wouldLose()], [[], [], "", false]);
+  assert.equal(page.waitingNotes("asha").length, 1);
+  // One that is in storage from before isn't shown either
+  phone.rows.set("old", { id: "old", meId: "diya", kind: "note", note: { ...note, id: "old", audioBlob: { bytes: new ArrayBuffer(1), type: "" } } } as never);
+  await page.show("diya");
+  assert.deepEqual(page.waitingNotes("diya"), []);
+});
+
+test("closing the page would lose a recording only until it is stored or let go", async () => {
+  const page = openPage();
+  assert.equal(page.wouldLose(), false);
+  const note = page.recording("asha", "one");
+  const writing = page.keepNote(note);
+  assert.equal(page.wouldLose(), true);
+  await writing;
+  assert.equal(page.wouldLose(), false);
+  phone.works = "full";
+  const next = page.recording("asha", "two");
+  await page.keepNote(next);
+  assert.equal(page.wouldLose(), true); // the phone refused it
+  page.dropNote(next.id);
+  assert.equal(page.wouldLose(), false);
+  const mic = {};
+  page.recordingNow.add(mic);
+  assert.equal(page.wouldLose(), true);
+});
+
+test("a removed recording never comes back: slow bytes, a load under way, or a reload in the same instant", async () => {
+  Object.assign(globalThis, { localStorage });
+  try {
+    let page = openPage();
+    const note = page.recording("asha", "one");
+    let read!: () => void;
+    const slow = Object.assign(new Blob(["one"]), {
+      arrayBuffer: () => new Promise<ArrayBuffer>((done) => (read = () => done(new ArrayBuffer(3)))),
+    });
+    const writing = page.keepNote({ ...note, audioBlob: slow });
+    await until(() => Boolean(read), "its bytes were never read");
+    page.dropNote(note.id);
+    phone.most = 0;
+    read();
+    await writing;
+    assert.equal(phone.most, 0); // not even for a moment
+
+    // A load that started before the removal
+    await page.keepNote(note);
+    const loading = page.load("asha");
+    page.dropNote(note.id);
+    assert.deepEqual(await loading, []);
+
+    // The page went before the deletion was done
+    await page.keepNote(note);
+    const kept = new Map(phone.rows);
+    page.dropNote(note.id);
+    page = openPage();
+    phone.rows = kept;
+    await page.show("asha");
+    assert.deepEqual(page.waitingNotes("asha"), []);
+    await page.close("asha");
+    assert.equal(phone.rows.size, 0); // and it is deleted now
+  } finally {
+    Reflect.deleteProperty(globalThis, "localStorage");
+  }
+});
+
+test("typed recap words are stored after a pause, not on every key, and at once when the page is hidden", async () => {
+  const f = await spoken();
+  const page = openPage();
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    phone.writes = 0;
+    for (const text of ["S", "Sh", "She"]) page.writeWords(f.me, f.log, text);
+    for (let i = 0; i < 20; i++) await new Promise(setImmediate);
+    assert.equal(phone.rows.size, 0);
+    mock.timers.tick(600);
+    await until(() => phone.rows.size === 1, "never stored");
+    assert.equal(phone.writes, 1);
+    page.writeWords(f.me, f.log, "She fell");
+    page.flushWords();
+    await page.load(f.me);
+    assert.equal((([...phone.rows.values()] as unknown[])[0] as { text: string }).text, "She fell");
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("a recording still in the form is let go once it was saved from another tab, and its words stay", async () => {
+  const f = await spoken();
+  const one = openPage();
+  one.keepRecording(f.me, f.log, new Blob(["one"], { type: "audio/webm" }));
+  one.writeWords(f.me, f.log, "Words.");
+  await one.load(f.me);
+  const two = openPage();
+  await two.show(f.me);
+  await two.saveRecap(f.me, f.log, () => {});
+  one.settleRecaps(await f.logs(), f.me);
+  const box = one.boxOf(f.me, f.log.id)!;
+  assert.deepEqual([box.audio, box.audioId, box.text, one.unsavedIn(box).length], [null, "", "Words.", 1]);
 });

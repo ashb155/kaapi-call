@@ -18,6 +18,7 @@ import { playRadioChime, speakFallback } from "@/lib/audio";
 import { canUse } from "@/lib/features";
 import { fetchAs, newId } from "@/lib/drafts";
 import { sendNote } from "@/lib/note-box";
+import { recordingNow } from "@/lib/phone-store";
 import type { Session } from "@/lib/session";
 import type {
   FamilyMember,
@@ -371,6 +372,7 @@ export function RadioTab({
       };
       let startedAt = Date.now();
       rec.onstop = async () => {
+        recordingNow.delete(rec);
         const durationSec = Math.round((Date.now() - startedAt) / 1000);
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(replyChunksRef.current, { type: rec.mimeType || "audio/webm" });
@@ -400,6 +402,7 @@ export function RadioTab({
       };
       replyRecorderRef.current = rec;
       rec.start();
+      recordingNow.add(rec);
       startedAt = Date.now();
       setReplyRecording(true);
     } catch {

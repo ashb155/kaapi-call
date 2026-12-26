@@ -1,5 +1,5 @@
 import { readAudioDuration } from "./audio";
-import { sendForm } from "./drafts";
+import { draftOf, hasWords, newId, saveDraft, sendForm } from "./drafts";
 import { redraw, store, type KeptRow } from "./phone-store";
 import { MAX_UPLOAD_BYTES, TOO_BIG, type SupportedLang, type VoiceNote } from "./types";
 
@@ -37,7 +37,7 @@ export function keepNote(note: UnsentRecording): Promise<void> {
   return store([{ id: note.id, meId: note.meId, kind: "note", note }]);
 }
 
-/** The server has it, or its owner removed it. */
+/** Its owner removed it, or the server has it. */
 export function dropNote(id: string): void {
   notes = notes.filter((n) => n.id !== id);
   store([], [id]);
@@ -49,15 +49,66 @@ export function restoreNotes(rows: KeptRow[]): void {
   redraw();
 }
 
+/** Clears what is typed in a box if it is still these words, because they are saved now. */
+function clearWords(meId: string, field: string, text: string): boolean {
+  if (draftOf(meId, field).trim() !== text) return false;
+  saveDraft(meId, field, "");
+  return true;
+}
+
+/** The server has it. The words that went with it leave the sheet, wherever it was sent from. */
+function letGo(note: UnsentRecording, saved: VoiceNote): void {
+  if (!notes.some((n) => n.id === note.id)) return;
+  const { meId, text } = note;
+  if (text && hasWords(saved.originalTranscript, text)) clearWords(meId, "drop", text);
+  else if (text && draftOf(meId, "drop").trim() !== text) {
+    // An earlier try saved the recording before these were typed, so they go back into the sheet
+    saveDraft(meId, "drop", [text, draftOf(meId, "drop")].filter(Boolean).join("\n"));
+  }
+  dropNote(note.id);
+}
+
+/** Typed words with no recording, once Send was tapped. The same ones keep their id until they are saved. */
+interface SentWords {
+  readonly id: string;
+  readonly meId: string;
+  readonly field: string; // the draft they are in
+  readonly text: string;
+}
+const typed = new Map<string, SentWords>();
+
+/** The server has them. True if they were still in their box. */
+function wordsSaved({ id, meId, field, text }: SentWords): boolean {
+  if (typed.get(`${meId}:${field}`)?.id !== id) return false;
+  typed.delete(`${meId}:${field}`);
+  return clearWords(meId, field, text);
+}
+
 /**
- * An answer can be lost after the note was saved. Then it turns up in the family's notes by itself.
- * True if that happened to one that isn't being sent now, so nobody has been told.
+ * An answer can be lost after a note was saved. Then it turns up in the family's notes by itself.
+ * Returns what to tell this person: nothing if it was somebody else's, or is being sent now.
  */
-export function settleNotes(saved: VoiceNote[]): boolean {
-  const ids = new Set(saved.map((n) => n.id));
-  const found = notes.filter((n) => ids.has(n.id));
-  found.forEach((n) => dropNote(n.id));
-  return found.some((n) => !isSending(n.id));
+export function settleNotes(saved: VoiceNote[], meId: string): string | undefined {
+  const there = new Map(saved.map((n) => [n.id, n]));
+  const quiet = (n: { id: string; meId: string }) => n.meId !== meId || isSending(n.id);
+  let news: string | undefined;
+  for (const words of typed.values()) {
+    if (there.has(words.id) && wordsSaved(words) && !quiet(words)) news = "Your message was sent.";
+  }
+  for (const note of notes) {
+    const found = there.get(note.id);
+    if (!found) continue;
+    letGo(note, found);
+    if (!quiet(note)) news = "Your recording was sent.";
+  }
+  if (news) redraw();
+  return news;
+}
+
+/** The sample's next visitor starts with nothing. */
+export function forgetNotes(meId: string): void {
+  waitingNotes(meId).forEach((n) => dropNote(n.id));
+  for (const [key, words] of typed) if (words.meId === meId) typed.delete(key);
 }
 
 export interface NoteAnswer {
@@ -65,8 +116,7 @@ export interface NoteAnswer {
   notes: VoiceNote[];
 }
 
-/** Sends a note once, with or without a recording. sendNote is the one for a recording. */
-export async function postNote(note: Omit<UnsentRecording, "audioBlob"> & { audioBlob?: Blob }): Promise<NoteAnswer> {
+async function postNote(note: Omit<UnsentRecording, "audioBlob"> & { audioBlob?: Blob }): Promise<NoteAnswer> {
   const form = new FormData();
   form.append("id", note.id);
   if (note.audioBlob) form.append("file", note.audioBlob, note.filename);
@@ -89,13 +139,40 @@ export async function sendNote(note: UnsentRecording): Promise<NoteAnswer | null
     await keepNote(note);
     if (tooBig(note)) throw new Error(TOO_BIG);
     const answer = await postNote(note);
-    dropNote(note.id);
+    letGo(note, answer.note);
     return answer;
   } catch (err) {
     if (!notes.some((n) => n.id === note.id)) return null;
     throw err;
   } finally {
     sending.delete(note.id);
+    redraw();
+  }
+}
+
+/** Sends what is typed in `field`, with no recording. Null as in sendNote. */
+export async function sendWords(
+  meId: string,
+  field: string,
+  memberId: string,
+  language: UnsentRecording["language"]
+): Promise<NoteAnswer | null> {
+  const text = draftOf(meId, field).trim();
+  const key = `${meId}:${field}`;
+  const before = typed.get(key);
+  const words = before?.text === text ? before : { id: newId(), meId, field, text };
+  if (sending.has(words.id)) return null;
+  typed.set(key, words);
+  sending.add(words.id);
+  try {
+    const answer = await postNote({ id: words.id, meId, memberId, language, text, filename: "", sourceLabel: "mic", durationSec: 0 });
+    wordsSaved(words);
+    return answer;
+  } catch (err) {
+    if (typed.get(key) !== words) return null;
+    throw err;
+  } finally {
+    sending.delete(words.id);
     redraw();
   }
 }

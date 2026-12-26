@@ -8,8 +8,8 @@ import {
   dropNote,
   isSending,
   keepNote,
-  postNote,
   sendNote,
+  sendWords,
   tooBig,
   waitingNotes,
   type UnsentRecording,
@@ -54,7 +54,7 @@ export function VoiceDropSheet({
   const [sending, setSending] = useState(false);
   const submitting = sending || (audio !== undefined && isSending(audio.id));
   const [error, setError] = useState<string | null>(null);
-  const [failedId, setFailedId] = useState(""); // the recording `error` is about, if it is about one
+  const [failedId, setFailedId] = useState(""); // the recording `error` is about, or "words", if it is about one
   function problemWith(text: string, about = "") {
     setError(text);
     setFailedId(about);
@@ -84,8 +84,9 @@ export function VoiceDropSheet({
   const canChoose = session.kind === "sample" || isClip;
   const speakerId = (canChoose && memberId) || (isClip ? "" : session.memberId);
   const speaker = members.find((m) => m.id === speakerId);
+  const still = !failedId || (failedId === "words" ? demoText.trim() !== "" : failedId === audio?.id); // or it turned up
   const problem =
-    (!(failedId && failedId !== audio?.id) && error) || // the recording may have turned up since
+    (still && error) ||
     (audio && tooBig(audio) && `${TOO_BIG} You can play this one or remove it.`) ||
     (rec.error && RECORDER_ERRORS[rec.error]) ||
     (rec.state === "stopped" && !rec.blob && "Nothing was recorded. Please try again.") ||
@@ -140,21 +141,18 @@ export function VoiceDropSheet({
     try {
       const data = audio
         ? await sendNote({ ...audio, memberId: speaker.id, language, text })
-        : await postNote({
-            id: newId(), meId, memberId: speaker.id, language, text, filename: "", sourceLabel: "mic", durationSec: 0,
-          });
+        : await sendWords(meId, "drop", speaker.id, language);
       if (audio && data && !hasWords(data.note.originalTranscript, text)) {
         // It was saved by an earlier try, before these words were typed
         problemWith("The recording was sent before you typed this. Send the words on their own.");
         return;
       }
       if (data) onCreated(data.notes);
-      setDemoText("");
       setMemberId("");
       onClose();
     } catch (err) {
-      problemWith(whyFailed(err, "Couldn't send."), audio?.id);
-      if (!openNow.current) onNotSent();
+      problemWith(whyFailed(err, "Couldn't send."), audio?.id ?? "words");
+      if (audio && !openNow.current) onNotSent();
     } finally {
       setSending(false);
     }

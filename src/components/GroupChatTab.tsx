@@ -19,8 +19,8 @@ import {
   isSending,
   keepNote,
   othersNotes,
-  postNote,
   sendNote,
+  sendWords,
   tooBig,
   waitingNotes,
   type UnsentRecording,
@@ -99,7 +99,7 @@ export function GroupChatTab({
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [confirmNoteId, setConfirmNoteId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [failedId, setFailedId] = useState(""); // the recording `error` is about, if it is about one
+  const [failedId, setFailedId] = useState(""); // the recording `error` is about, or "words", if it is about one
   function problemWith(text: string, about = "") {
     setError(text);
     setFailedId(about);
@@ -160,20 +160,10 @@ export function GroupChatTab({
     setError(null);
     rec.clear();
     try {
-      const d = await postNote({
-        id: newId(),
-        meId,
-        memberId: sender.id,
-        text: text.trim(),
-        language: sender.preferredLang,
-        filename: "",
-        sourceLabel: "mic",
-        durationSec: 0,
-      });
-      setText("");
-      onMessageCreated(d.notes, `Sent as ${sender.name.split(" ")[0]}`);
+      const d = await sendWords(meId, "group", sender.id, sender.preferredLang);
+      if (d) onMessageCreated(d.notes, `Sent as ${sender.name.split(" ")[0]}`);
     } catch (err) {
-      problemWith(whyFailed(err, "Couldn't send."));
+      problemWith(whyFailed(err, "Couldn't send."), "words");
     } finally {
       setSending(false);
     }
@@ -291,7 +281,8 @@ export function GroupChatTab({
     !recording &&
     ((rec.error && RECORDER_ERRORS[rec.error]) ||
       (rec.state === "stopped" && !rec.blob && "Nothing was recorded. Please try again.") ||
-      ((!failedId || waiting.some((r) => r.id === failedId)) && error)); // it may have turned up since
+      // It may have turned up since
+      ((!failedId || (failedId === "words" ? text.trim() !== "" : waiting.some((r) => r.id === failedId))) && error));
 
   return (
     <div className="flex h-full flex-col">

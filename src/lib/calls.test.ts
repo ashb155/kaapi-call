@@ -5,7 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { before, beforeEach, mock, test } from "node:test";
 import { callsToList } from "../components/AfterCall";
-import { call } from "./call-route.fixture";
+import { call, until } from "./call-route.fixture";
 import { boxOf, hasRecording, keepRecording, othersWaiting, saveRecap, settleRecaps, waitingBoxes, writeWords } from "./recap-box";
 import { recordClip, type Recorder } from "./use-recorder";
 import type { CallLogEntry } from "./types";
@@ -73,7 +73,8 @@ async function family(ajjiDetails: object = { timezone: "Asia/Kolkata", country:
   const { member } = await post("api/members", cookie, {
     json: { name: "Ajji", relation: "Grandmother", preferredLang: "kn-IN", ...ajjiDetails },
   });
-  sql("UPDATE members SET added_at = ?, last_called_at = ? WHERE id = ?", ago(10 * DAY), ago(10 * DAY), member.id);
+  const added = ago(10 * DAY); // one time for both: a millisecond apart would mean she had been called
+  sql("UPDATE members SET added_at = ?, last_called_at = ? WHERE id = ?", added, added, member.id);
   const state = async () => (await call("api/state", { cookie })).json();
   return {
     cookie,
@@ -614,13 +615,14 @@ async function browser(f: Awaited<ReturnType<typeof family>>) {
     box: () => boxOf(f.me, callId),
     /** A recap is stored on the phone first, so its request goes out a moment after Save. */
     async asked() {
-      for (const n = page.sent.length; page.sent.length === n; ) await new Promise(setImmediate);
+      const n = page.sent.length;
+      await until(() => page.sent.length > n, "no request went out");
     },
     answer: () => gates.shift()!(),
     type: (text: string) => writeWords(f.me, log, text),
     record: (words: string) => keepRecording(f.me, log, new Blob([words], { type: "audio/webm" })),
     save: () => saveRecap(f.me, log, () => {}),
-    turnsUp: async () => settleRecaps((await f.state()).callLogs),
+    turnsUp: async () => settleRecaps((await f.state()).callLogs, f.me),
     /** What the server has: the words typed, and what is in each recording. */
     async saved() {
       const { recaps } = await find();

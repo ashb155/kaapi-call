@@ -8,8 +8,8 @@ import { fetchAs, onlyWhile } from "@/lib/drafts";
 import { canUse } from "@/lib/features";
 import { isSupportedLang, LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
 import { hasNotes, restoreNotes, settleNotes, waitingNotes } from "@/lib/note-box";
-import { load, useUnsent } from "@/lib/phone-store";
-import { hasRecording, restoreRecaps, savedWith, settleRecaps } from "@/lib/recap-box";
+import { keepNothingFor, load, useUnsent, wouldLose } from "@/lib/phone-store";
+import { flushWords, forgetVisitor, hasRecording, restoreRecaps, savedWith, settleRecaps } from "@/lib/recap-box";
 import type { RadarCard } from "@/lib/radar";
 import { say as sayNow } from "@/lib/say";
 import type { Session } from "@/lib/session";
@@ -123,6 +123,8 @@ export function KaapiCallApp() {
   const [locked, setLocked] = useState<"password" | "link" | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const loadedFor = useRef<string | null>(null); // the person this page shows, once it shows anyone
+  const visit = useRef(""); // the sample visitor whose things are on this page
+  const [visitor, setVisitor] = useState(""); // the same, and changing it starts the tabs and sheets afresh
   const everLoaded = useRef(false);
   const loadCount = useRef(0);
   const newestLoad = useRef(0);
@@ -185,7 +187,13 @@ export function KaapiCallApp() {
         showLinkStopped(d.code === "elder" ? "/elder" : "/start");
         return;
       }
-      if (loadedFor.current !== d.session.memberId) clearPerson();
+      const newVisitor = d.visit !== undefined && d.visit !== visit.current;
+      if (loadedFor.current !== d.session.memberId || newVisitor) clearPerson();
+      if (newVisitor) {
+        keepNothingFor(d.session.memberId);
+        forgetVisitor(d.session.memberId);
+        setVisitor((visit.current = d.visit));
+      }
       loadedFor.current = d.session.memberId;
       everLoaded.current = true;
       setSession(d.session);
@@ -248,11 +256,18 @@ export function KaapiCallApp() {
   useEffect(() => {
     const lookAgain = () => {
       if (document.visibilityState === "visible") hydrateFromBackend();
+      else flushWords();
     };
+    const leaving = (e: BeforeUnloadEvent) => {
+      flushWords();
+      if (wouldLose()) e.preventDefault(); // the browser asks first
+    };
+    window.addEventListener("beforeunload", leaving);
     window.addEventListener("focus", lookAgain);
     window.addEventListener("pageshow", lookAgain); // the Back button can bring back an old page as it was
     document.addEventListener("visibilitychange", lookAgain);
     return () => {
+      window.removeEventListener("beforeunload", leaving);
       window.removeEventListener("focus", lookAgain);
       window.removeEventListener("pageshow", lookAgain);
       document.removeEventListener("visibilitychange", lookAgain);
@@ -261,8 +276,10 @@ export function KaapiCallApp() {
 
   useUnsent();
   useEffect(() => {
-    if (settleNotes(notes)) sayNow("Your recording was sent.");
-    const older = settleRecaps(callLogs);
+    const me = loadedFor.current ?? "";
+    const news = settleNotes(notes, me);
+    if (news) sayNow(news);
+    const older = settleRecaps(callLogs, me);
     if (older) sayNow(savedWith(older));
   }, [notes, callLogs, restored]);
 
@@ -685,7 +702,7 @@ export function KaapiCallApp() {
             </div>
           ) : (
             // A new person starts with fresh tabs, so nothing half typed by the last one is left behind
-            <React.Fragment key={session.memberId}>
+            <React.Fragment key={session.memberId + visitor}>
               {shownTab === "today" && (
                 <TodayTab
                   session={session}
@@ -885,7 +902,7 @@ export function KaapiCallApp() {
       {/* Modals / Sheets. New ones for each person, like the tabs. One key around both, because two
           neighbours with the same key would leave the last person's sheet on screen. */}
       {session && (
-        <React.Fragment key={session.memberId}>
+        <React.Fragment key={session.memberId + visitor}>
           <VoiceDropSheet
             session={session}
             open={dropOpen}

@@ -39,13 +39,20 @@ async function run<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) =>
 }
 
 const PATIENCE = 8000; // a phone that never answers must not stop the recording from being sent
+let silent = false; // it didn't answer once, so nobody waits for it again on this page
 
 let last: Promise<unknown> = Promise.resolve();
 /** One after the other, so a slow write can't bring back something that was removed after it. */
 function inTurn<T>(work: () => Promise<T>): Promise<T> {
   const mine = last.then(() => {
+    if (silent) throw new Error("too slow");
     let timer: ReturnType<typeof setTimeout>;
-    const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("too slow")), PATIENCE)));
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        silent = true;
+        reject(new Error("too slow"));
+      }, PATIENCE);
+    });
     return Promise.race([work(), late]).finally(() => clearTimeout(timer));
   });
   last = mine.catch(() => {});
@@ -57,14 +64,54 @@ const pack = async (audio: Blob | null) => audio && { bytes: await audio.arrayBu
 const unpack = (audio: { bytes: ArrayBuffer; type: string } | null) => audio && new Blob([audio.bytes], { type: audio.type });
 
 const refused = new Set<string>();
+const unstored = new Set<string>(); // recordings that closing the page would lose
 const gone = new Set<string>(); // sent or removed on this page
+
+// The page can close before a deletion is done, so its id is also written down at once, for the next page
+const GONE = "kaapi-gone";
+function goneBefore(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(GONE) ?? "[]");
+  } catch {
+    return [];
+  }
+}
+function writeGone(add: string[], done: string[]) {
+  const before = goneBefore();
+  if (!add.length && !done.some((id) => before.includes(id))) return;
+  try {
+    localStorage.setItem(GONE, JSON.stringify([...before, ...add].filter((id) => !done.includes(id))));
+  } catch {
+    // Off or full. Then only this page knows.
+  }
+}
+
+const sample = new Set<string>();
+/** For the sample family. All its visitors are one person, so the next one on this phone would get what is stored. */
+export const keepNothingFor = (meId: string) => sample.add(meId);
 
 /** True when the phone couldn't store it, so it lasts only until the page closes. */
 export const onlyHere = (id: string) => refused.has(id);
 
+/** The microphones that are recording, or finishing. */
+export const recordingNow = new Set<object>();
+/** Whether closing the page now would lose a recording. */
+export const wouldLose = () => recordingNow.size > 0 || unstored.size > 0;
+
 /** Stores and deletes in one go. Never throws: ask `onlyHere` how it went. */
-export async function store(rows: KeptRow[], drop: string[] = []): Promise<void> {
-  drop.forEach((id) => gone.add(id));
+export async function store(all: KeptRow[], drop: string[] = []): Promise<void> {
+  for (const row of all) {
+    gone.delete(row.id);
+    if (row.kind === "note" || (row.kind === "recap" && row.audio)) unstored.add(row.id);
+    if (sample.has(row.meId)) refused.add(row.id);
+  }
+  for (const id of drop) {
+    gone.add(id);
+    unstored.delete(id);
+  }
+  writeGone(drop, all.map((row) => row.id));
+  const rows = all.filter((row) => !sample.has(row.meId));
+  if (!rows.length && !drop.length) return;
   try {
     await inTurn(async () => {
       const packed = await Promise.all(
@@ -77,11 +124,15 @@ export async function store(rows: KeptRow[], drop: string[] = []): Promise<void>
         )
       );
       await run("readwrite", (kept) => {
-        packed.forEach((row) => kept.put(row));
+        packed.forEach((row) => gone.has(row.id) || kept.put(row)); // reading its bytes can take a while
         drop.forEach((id) => kept.delete(id));
       });
     });
-    rows.forEach((row) => refused.delete(row.id));
+    for (const { id } of rows) {
+      refused.delete(id);
+      unstored.delete(id);
+    }
+    writeGone([], drop);
   } catch {
     rows.forEach((row) => refused.add(row.id));
   }
@@ -90,8 +141,11 @@ export async function store(rows: KeptRow[], drop: string[] = []): Promise<void>
 
 /** What this person left unsent. Nobody else's is read. */
 export async function load(meId: string): Promise<KeptRow[]> {
-  const rows = await inTurn(() => run("readonly", (kept) => kept.index("meId").getAll(meId))).catch(() => []);
-  return ((rows ?? []) as any[])
+  if (sample.has(meId)) return [];
+  const rows = ((await inTurn(() => run("readonly", (kept) => kept.index("meId").getAll(meId))).catch(() => [])) ?? []) as any[];
+  const left = goneBefore().filter((id) => rows.some((row) => row.id === id));
+  if (left.length) store([], left);
+  return rows
     .filter((row) => !gone.has(row.id))
     .map((row) =>
       row.kind === "note"

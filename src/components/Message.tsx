@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { onSay, say } from "@/lib/say";
+import { next, onSay, say } from "@/lib/say";
 
 /**
  * The one place for messages. Under the top bar, so it is on screen however far the page is scrolled and
@@ -10,7 +10,7 @@ import { onSay, say } from "@/lib/say";
 export function Message() {
   const [message, setMessage] = useState({ text: "", n: 0 });
   useEffect(() => {
-    onSay((text) => setMessage(({ n }) => ({ text, n: n + 1 })));
+    onSay((text, isProblem) => setMessage((shown) => next(shown, text, isProblem)));
     return () => onSay(() => {});
   }, []);
   useEffect(() => {
@@ -35,6 +35,6 @@ export function Message() {
 
 /** What went wrong, beside the button it is about, and said in the one place too, because this may be off the screen. */
 export function Problem({ children, className = "font-semibold text-[#8A3416]" }: { children: string; className?: string }) {
-  useEffect(() => say(children), [children]);
+  useEffect(() => say(children, true), [children]);
   return <p className={`text-sm ${className}`}>{children}</p>;
 }

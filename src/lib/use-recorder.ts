@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { recordingNow } from "./phone-store";
 
 /** The longest note, in seconds. */
 export const NOTE_SECONDS = 120;
@@ -182,7 +183,11 @@ export function useRecorder({ maxSeconds }: { maxSeconds: number }): Recorder {
         newRecorder: (stream) => new MediaRecorder(stream),
         hidden: () => document.hidden,
       },
-      () => redraw((n) => n + 1)
+      () => {
+        if (rec.state === "recording") recordingNow.add(rec);
+        else recordingNow.delete(rec);
+        redraw((n) => n + 1);
+      }
     )
   );
   useEffect(() => {

@@ -6,6 +6,7 @@ export const phone = {
   rows: new Map<string, Row>(),
   works: "yes" as "yes" | "full" | "off" | "never answers",
   writes: 0,
+  most: 0, // rows there have been at once
 };
 
 const later = (fn: () => void) => setImmediate(fn);
@@ -35,6 +36,7 @@ Object.assign(globalThis, {
             }
             phone.rows = next;
             phone.writes++;
+            phone.most = Math.max(phone.most, next.size);
             all.oncomplete();
           });
           return all;
