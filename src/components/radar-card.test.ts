@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { MemberAvatar } from "./MemberAvatar";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -249,4 +250,11 @@ test("a new worry goes above the person I'm calling, who keeps the question for 
   } finally {
     Reflect.deleteProperty(globalThis, "sessionStorage");
   }
+});
+
+test("a judge's own copy of the sample has its portraits, and a real person never gets one", () => {
+  const html = (id: string) => renderToStaticMarkup(createElement(MemberAvatar, { member: { id, avatarInitials: "AJ", accentColor: "#C2522D" } }));
+  assert.match(html("ajji"), /avatar-ajji\.jpg/);
+  assert.match(html("sample-3f0c9a52-0b1e-4c55-9d1e-2f6a7b8c9d0e-ajji"), /avatar-ajji\.jpg/);
+  assert.doesNotMatch(html("3f0c9a52-0b1e-4c55-9d1e-2f6a7b8c9d0e"), /<img/);
 });

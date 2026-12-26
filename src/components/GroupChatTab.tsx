@@ -35,6 +35,7 @@ import { ListenHere } from "./AfterCall";
 import { Problem, useProblem } from "./Message";
 import { QUIET, SAMPLE_TAG, SAMPLE_VOICE } from "./RadarCard";
 import { OnlyHere, RemoveButton } from "./RemoveButton";
+import { MemberAvatar } from "./MemberAvatar";
 
 interface GroupChatTabProps {
   session: Session;
@@ -344,12 +345,7 @@ export function GroupChatTab({
 
               <div className={`flex gap-2 ${isMine ? "flex-row-reverse" : "flex-row"}`}>
                 {!isMine && (
-                  <span
-                    className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[10px] font-bold text-white"
-                    style={{ backgroundColor: member?.accentColor || "#6E5B4B" }}
-                  >
-                    {member?.avatarInitials || "FM"}
-                  </span>
+                  <MemberAvatar member={member} className="mt-1 h-8 w-8 rounded-xl" />
                 )}
 
                 <div

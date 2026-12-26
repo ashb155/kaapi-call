@@ -4,6 +4,7 @@ import { NextRequest } from "next/server";
 import { POST } from "../app/api/unlock/route";
 import {
   clientAddress,
+  isDemoPasswordShown,
   isLimited,
   isPublicPath,
   recordFailure,
@@ -39,6 +40,15 @@ test("spaces or a newline pasted around SITE_PASSWORD are ignored", async () => 
     await siteAccess({ password: ` ${password}\r\n`, production: true, cookie, pathname: "/" }),
     "allow"
   );
+});
+
+test("SHOW_DEMO_PASSWORD only enables the demo hint when explicitly true", () => {
+  for (const on of ["true", "TRUE", "1", "yes", " true\n"]) {
+    assert.equal(isDemoPasswordShown(on), true, JSON.stringify(on));
+  }
+  for (const off of [undefined, "", " ", "false", "0", "no", "maybe"]) {
+    assert.equal(isDemoPasswordShown(off), false, JSON.stringify(off));
+  }
 });
 
 test("no password in production is misconfigured", async () => {
@@ -244,4 +254,22 @@ test("a limited address is refused before its body is read", async () => {
   const { seen, stream } = bigBody();
   assert.ok(isSlow(await unlock("limited", stream)));
   assert.equal(seen.bytes, 0);
+});
+
+test("demo=1 unlocks without sending the password only when SHOW_DEMO_PASSWORD is enabled", async () => {
+  const prev = process.env.SHOW_DEMO_PASSWORD;
+  try {
+    delete process.env.SHOW_DEMO_PASSWORD;
+    const blocked = await unlock("demo-off", "demo=1&next=%2F%3Ftab%3Dradio");
+    assert.equal(blocked.headers.get("location"), "/unlock?error=wrong&next=%2F%3Ftab%3Dradio");
+    assert.equal(blocked.headers.get("set-cookie"), null);
+
+    process.env.SHOW_DEMO_PASSWORD = "true";
+    const allowed = await unlock("demo-on", "demo=1&next=%2F%3Ftab%3Dradio");
+    assert.equal(allowed.headers.get("location"), "/?tab=radio");
+    assert.match(allowed.headers.get("set-cookie") ?? "", /^kc_site=[0-9a-f]{64};/);
+  } finally {
+    if (prev === undefined) delete process.env.SHOW_DEMO_PASSWORD;
+    else process.env.SHOW_DEMO_PASSWORD = prev;
+  }
 });

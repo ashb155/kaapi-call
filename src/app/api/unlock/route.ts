@@ -3,6 +3,7 @@ import {
   SITE_COOKIE,
   cleanPassword,
   clientAddress,
+  isDemoPasswordShown,
   isLimited,
   recordFailure,
   safeNextPath,
@@ -55,7 +56,8 @@ export async function POST(req: NextRequest) {
   if (!password) return goTo(next); // Development only: middleware answers 503 in production.
 
   const token = await siteToken(password);
-  const typed = await siteToken(form.get("password") ?? "");
+  const demoAllowed = form.get("demo") === "1" && isDemoPasswordShown(process.env.SHOW_DEMO_PASSWORD);
+  const typed = demoAllowed ? token : await siteToken(form.get("password") ?? "");
 
   // Checked again with no await before the count, so tries sent all at once can't slip past the limit.
   if (isLimited(address)) return goTo("/unlock?error=slow");
