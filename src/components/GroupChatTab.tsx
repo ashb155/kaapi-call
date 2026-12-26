@@ -32,7 +32,7 @@ import { TOO_BIG, type FamilyMember, type SupportedLang, type VoiceNote } from "
 import { clock, NOTE_SECONDS, recordClip, RECORDER_ERRORS, useRecorder, useRest, whyItStopped } from "@/lib/use-recorder";
 import { ListenHere } from "./AfterCall";
 import { Problem, useProblem } from "./Message";
-import { QUIET } from "./RadarCard";
+import { QUIET, SAMPLE_TAG, SAMPLE_VOICE } from "./RadarCard";
 import { OnlyHere, RemoveButton } from "./RemoveButton";
 
 interface GroupChatTabProps {
@@ -326,6 +326,8 @@ export function GroupChatTab({
           const showTranslation = displayLang !== note.language && translated !== note.originalTranscript;
           const couldNotTranslate =
             notTranslated[cacheKey] && !dynamicTranslations[cacheKey] && !note.translations[displayLang];
+          // Nobody's own voice, so it says so
+          const aiVoice = !note.audioUrl ? "AI voice" : note.sourceMode === "demo" ? SAMPLE_VOICE : null;
           const isPlayingOrig = speakingId === `${note.id}-orig`;
           const isPlayingTr = speakingId === `${note.id}-tr`;
 
@@ -362,6 +364,7 @@ export function GroupChatTab({
                       <span className="text-[11px] font-bold text-[#231A14]">
                         {member?.name.split(" ")[0] || "Family"}
                       </span>
+                      {note.sourceMode === "demo" && <span className={SAMPLE_TAG}>Sample</span>}
                       <span className="text-[10px] text-[#6E5B4B]">{member?.city || ""}</span>
                       {String(note.language) !== "unknown" && (
                         <span className="rounded bg-[#FAF5EC] px-1.5 py-0.5 text-[9px] font-semibold text-[#6E5B4B]">
@@ -400,7 +403,8 @@ export function GroupChatTab({
                         type="button"
                         onClick={() => playBubble(note, false)}
                         className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#C2522D] text-white"
-                        title="Play original voice"
+                        title={aiVoice ? `Play. ${aiVoice}` : "Play original voice"}
+                        aria-label={aiVoice ? `Play. ${aiVoice}` : "Play original voice"}
                       >
                         {isPlayingOrig ? (
                           <Square className="h-3.5 w-3.5 fill-current" />
@@ -424,6 +428,7 @@ export function GroupChatTab({
                           {note.durationSec}s
                         </span>
                       )}
+                      {aiVoice && <span className="max-w-24 text-xs text-[#6E5B4B]">{aiVoice}</span>}
                     </div>
                   )}
 
@@ -512,7 +517,7 @@ export function GroupChatTab({
         {/* Speak as anyone, in the sample only */}
         {session.kind === "sample" && (
           <div className="no-scrollbar mb-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            <span className="shrink-0 text-[10px] font-semibold text-[#6E5B4B]">As:</span>
+            <span className="shrink-0 text-xs font-semibold text-[#6E5B4B]">Sample people. Speak as:</span>
             {members.map((m) => {
               const active = m.id === senderId;
               return (

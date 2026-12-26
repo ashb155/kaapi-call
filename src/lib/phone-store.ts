@@ -86,10 +86,6 @@ function writeGone(add: string[], done: string[]) {
   }
 }
 
-const sample = new Set<string>();
-/** For the sample family. All its visitors are one person, so the next one on this phone would get what is stored. */
-export const keepNothingFor = (meId: string) => sample.add(meId);
-
 /** True when the phone couldn't store it, so it lasts only until the page closes. */
 export const onlyHere = (id: string) => refused.has(id);
 
@@ -99,18 +95,16 @@ export const recordingNow = new Set<object>();
 export const wouldLose = () => recordingNow.size > 0 || unstored.size > 0;
 
 /** Stores and deletes in one go. Never throws: ask `onlyHere` how it went. */
-export async function store(all: KeptRow[], drop: string[] = []): Promise<void> {
-  for (const row of all) {
+export async function store(rows: KeptRow[], drop: string[] = []): Promise<void> {
+  for (const row of rows) {
     gone.delete(row.id);
     if (row.kind === "note" || (row.kind === "recap" && row.audio)) unstored.add(row.id);
-    if (sample.has(row.meId)) refused.add(row.id);
   }
   for (const id of drop) {
     gone.add(id);
     unstored.delete(id);
   }
-  writeGone(drop, all.map((row) => row.id));
-  const rows = all.filter((row) => !sample.has(row.meId));
+  writeGone(drop, rows.map((row) => row.id));
   if (!rows.length && !drop.length) return;
   try {
     await inTurn(async () => {
@@ -141,7 +135,6 @@ export async function store(all: KeptRow[], drop: string[] = []): Promise<void> 
 
 /** What this person left unsent. Nobody else's is read. */
 export async function load(meId: string): Promise<KeptRow[]> {
-  if (sample.has(meId)) return [];
   const rows = ((await inTurn(() => run("readonly", (kept) => kept.index("meId").getAll(meId))).catch(() => [])) ?? []) as any[];
   const left = goneBefore().filter((id) => rows.some((row) => row.id === id));
   if (left.length) store([], left);

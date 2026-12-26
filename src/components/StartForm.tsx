@@ -10,8 +10,19 @@ const FIELD =
 const BUTTON =
   "min-h-12 w-full rounded-xl bg-[#C2522D] px-4 text-base font-semibold text-white outline-offset-2 hover:bg-[#9F3E1E] focus-visible:outline-2 focus-visible:outline-[#231A14] disabled:opacity-60";
 
-/** `signedIn`: this phone already opens a real family. `children` is the box that says which one. */
-export function StartForm({ signedIn, children }: { signedIn: boolean; children?: React.ReactNode }) {
+/**
+ * `signedIn`: this phone already opens a real family. `children` is the box that says which one.
+ * `sampleFirst`: they came for the sample, so its button is at the top.
+ */
+export function StartForm({
+  signedIn,
+  sampleFirst,
+  children,
+}: {
+  signedIn: boolean;
+  sampleFirst: boolean;
+  children?: React.ReactNode;
+}) {
   const [warned, setWarned] = useState(false);
   const [myLink, setMyLink] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -58,9 +69,36 @@ export function StartForm({ signedIn, children }: { signedIn: boolean; children?
     );
   }
 
+  const problem = error && (
+    <p role="alert" className="mt-3 text-base text-[#9F3E1E]">
+      {error}
+    </p>
+  );
+  const sample = (
+    <section className="mt-8">
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => open({ sample: true })}
+        className={
+          sampleFirst
+            ? BUTTON
+            : "min-h-12 w-full rounded-xl border border-[#6E5B4B] px-4 text-base font-semibold outline-offset-2 focus-visible:outline-2 focus-visible:outline-[#C2522D] disabled:opacity-60"
+        }
+      >
+        See the sample
+      </button>
+      <p className="mt-2 text-sm text-[#6E5B4B]">
+        A made-up family, just for you. Nobody else sees what you add, and it is deleted after 24 hours.
+      </p>
+      {sampleFirst && problem}
+    </section>
+  );
+
   return (
     <>
       {children}
+      {sampleFirst && sample}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -101,19 +139,8 @@ export function StartForm({ signedIn, children }: { signedIn: boolean; children?
           Start your family
         </button>
       </form>
-      {error && (
-        <p role="alert" className="mt-3 text-base text-[#9F3E1E]">
-          {error}
-        </p>
-      )}
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => open({ sample: true })}
-        className="mt-4 min-h-12 w-full rounded-xl border border-[#6E5B4B] px-4 text-base font-semibold outline-offset-2 focus-visible:outline-2 focus-visible:outline-[#C2522D] disabled:opacity-60"
-      >
-        See the sample
-      </button>
+      {!sampleFirst && problem}
+      {!sampleFirst && sample}
     </>
   );
 }

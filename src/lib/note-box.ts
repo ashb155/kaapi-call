@@ -105,12 +105,6 @@ export function settleNotes(saved: VoiceNote[], meId: string): string | undefine
   return news;
 }
 
-/** The sample's next visitor starts with nothing. */
-export function forgetNotes(meId: string): void {
-  waitingNotes(meId).forEach((n) => dropNote(n.id));
-  for (const [key, words] of typed) if (words.meId === meId) typed.delete(key);
-}
-
 export interface NoteAnswer {
   note: VoiceNote;
   notes: VoiceNote[];

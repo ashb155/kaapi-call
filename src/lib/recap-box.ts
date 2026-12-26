@@ -1,5 +1,4 @@
-import { forgetDrafts, hasWords, newId, sendForm, whyFailed } from "./drafts";
-import { forgetNotes } from "./note-box";
+import { hasWords, newId, sendForm, whyFailed } from "./drafts";
 import { redraw, store, type KeptRow } from "./phone-store";
 import type { CallLogEntry, CallReminder } from "./types";
 
@@ -94,18 +93,6 @@ export function flushWords(): void {
     else store([], [wordsId(box)]);
   }
   unwritten.clear();
-}
-
-/** The sample's visitors are all one person. The next one starts with nothing that the last one left. */
-export function forgetVisitor(meId: string): void {
-  forgetNotes(meId);
-  forgetDrafts(meId);
-  for (const [key, box] of boxes) {
-    if (box.meId !== meId) continue;
-    boxes.delete(key);
-    store([], [wordsId(box), box.audioId, ...box.items.map((i) => i.id)]);
-  }
-  redraw();
 }
 
 /** One that is in the form already is never replaced: it goes with the next save too. */

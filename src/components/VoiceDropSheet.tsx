@@ -297,7 +297,7 @@ export function VoiceDropSheet({
         {canChoose && (
           <>
             <label className="mb-1.5 block text-xs font-semibold text-[#6E5B4B]">
-              Who is speaking?
+              Who is speaking?{session.kind === "sample" && " They are all sample people."}
             </label>
             <div className="no-scrollbar mb-4 flex gap-2 overflow-x-auto pb-1">
               {members.map((m) => {

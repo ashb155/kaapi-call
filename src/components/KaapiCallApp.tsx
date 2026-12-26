@@ -8,8 +8,8 @@ import { fetchAs, onlyWhile } from "@/lib/drafts";
 import { canUse } from "@/lib/features";
 import { isSupportedLang, LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
 import { hasNotes, restoreNotes, settleNotes, waitingNotes } from "@/lib/note-box";
-import { keepNothingFor, load, useUnsent, wouldLose } from "@/lib/phone-store";
-import { flushWords, forgetVisitor, hasRecording, restoreRecaps, savedWith, settleRecaps } from "@/lib/recap-box";
+import { load, useUnsent, wouldLose } from "@/lib/phone-store";
+import { flushWords, hasRecording, restoreRecaps, savedWith, settleRecaps } from "@/lib/recap-box";
 import type { RadarCard } from "@/lib/radar";
 import { say as sayNow } from "@/lib/say";
 import type { Session } from "@/lib/session";
@@ -119,12 +119,10 @@ export function KaapiCallApp() {
 
   const [loading, setLoading] = useState(true); // until the family's real data has arrived once
   const [loadFailed, setLoadFailed] = useState(false);
-  // Why the server stopped answering: the site password ran out, or this person's link did
-  const [locked, setLocked] = useState<"password" | "link" | null>(null);
+  // Why the server stopped answering: the site password ran out, this person's link did, or their sample ended
+  const [locked, setLocked] = useState<"password" | "link" | "ended" | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const loadedFor = useRef<string | null>(null); // the person this page shows, once it shows anyone
-  const visit = useRef(""); // the sample visitor whose things are on this page
-  const [visitor, setVisitor] = useState(""); // the same, and changing it starts the tabs and sheets afresh
   const everLoaded = useRef(false);
   const loadCount = useRef(0);
   const newestLoad = useRef(0);
@@ -184,16 +182,10 @@ export function KaapiCallApp() {
         return;
       }
       if (stopped) {
-        showLinkStopped(d.code === "elder" ? "/elder" : "/start");
+        showLinkStopped(d.code === "elder" ? "/elder" : "/start", d.ended === true);
         return;
       }
-      const newVisitor = d.visit !== undefined && d.visit !== visit.current;
-      if (loadedFor.current !== d.session.memberId || newVisitor) clearPerson();
-      if (newVisitor) {
-        keepNothingFor(d.session.memberId);
-        forgetVisitor(d.session.memberId);
-        setVisitor((visit.current = d.visit));
-      }
+      if (loadedFor.current !== d.session.memberId) clearPerson();
       loadedFor.current = d.session.memberId;
       everLoaded.current = true;
       setSession(d.session);
@@ -219,13 +211,13 @@ export function KaapiCallApp() {
 
   // Before anything is on screen there is nothing to lose, so go. After that only show a notice:
   // leaving the page by itself could throw away an unsent recording.
-  function showLinkStopped(goTo: "/start" | "/elder") {
+  function showLinkStopped(goTo: "/start" | "/elder", ended: boolean) {
     if (!everLoaded.current) {
       window.location.replace(goTo);
       return;
     }
     clearPerson();
-    setLocked("link");
+    setLocked(ended ? "ended" : "link");
   }
 
   // Any request on this page can find that the password or the link stopped working, so watch them all
@@ -706,14 +698,14 @@ export function KaapiCallApp() {
                 Try again
               </button>
             </div>
-          ) : locked === "link" ? null : loading || !session ? (
+          ) : locked === "link" || locked === "ended" ? null : loading || !session ? (
             <div className="flex h-48 flex-col items-center justify-center gap-2 text-xs text-[#6E5B4B]">
               <Loader2 className="h-5 w-5 animate-spin text-[#C2522D]" />
               Loading family circle...
             </div>
           ) : (
             // A new person starts with fresh tabs, so nothing half typed by the last one is left behind
-            <React.Fragment key={session.memberId + visitor}>
+            <React.Fragment key={session.memberId}>
               {shownTab === "today" && (
                 <TodayTab
                   session={session}
@@ -890,14 +882,18 @@ export function KaapiCallApp() {
           className="fixed inset-x-4 top-4 z-[60] mx-auto flex max-w-[400px] items-center justify-between gap-3 rounded-xl border border-[#3B2E25] bg-[#241B15] px-4 py-3 text-sm text-[#FAF5EC] shadow-md"
         >
           <span>
-            {locked === "link"
-              ? "This phone can't show your family any more. Open your private link again."
-              : "Enter the site password again."}
-            {(hasNotes() || hasRecording()) && " Your recording is kept here. Come back to this tab to send it."}
+            {locked === "ended"
+              ? "This sample has ended, 24 hours after it was opened. You can open a new one."
+              : locked === "link"
+                ? "This phone can't show your family any more. Open your private link again."
+                : "Enter the site password again."}
+            {locked !== "ended" &&
+              (hasNotes() || hasRecording()) &&
+              " Your recording is kept here. Come back to this tab to send it."}
           </span>
           <a
             href={
-              locked === "link"
+              locked !== "password"
                 ? "/start"
                 : `/unlock?next=${encodeURIComponent(window.location.pathname + window.location.search)}`
             }
@@ -913,7 +909,7 @@ export function KaapiCallApp() {
       {/* Modals / Sheets. New ones for each person, like the tabs. One key around both, because two
           neighbours with the same key would leave the last person's sheet on screen. */}
       {session && (
-        <React.Fragment key={session.memberId + visitor}>
+        <React.Fragment key={session.memberId}>
           <VoiceDropSheet
             session={session}
             open={dropOpen}

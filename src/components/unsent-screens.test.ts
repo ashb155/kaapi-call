@@ -4,10 +4,12 @@ import path from "node:path";
 import { afterEach, mock, test } from "node:test";
 import React, { createElement, isValidElement, type ComponentType, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { keepNote, waitingNotes } from "@/lib/note-box";
-import { boxOf, forgetVisitor, keepRecording, saveRecap } from "@/lib/recap-box";
-import { MAX_UPLOAD_BYTES, type CallLogEntry, type FamilyMember } from "@/lib/types";
+import { dropNote, keepNote, waitingNotes } from "@/lib/note-box";
+import { boxOf, keepRecording, removeUnsaved, saveRecap, unsavedIn, waitingBoxes } from "@/lib/recap-box";
+import { SEED_MEMORIES } from "@/lib/seed";
+import { MAX_UPLOAD_BYTES, type CallLogEntry, type FamilyMember, type VoiceNote } from "@/lib/types";
 import { Unsaved } from "./AfterCall";
+import { FamilySheet } from "./FamilySheet";
 import { GroupChatTab } from "./GroupChatTab";
 import { KaapiCallApp } from "./KaapiCallApp";
 import { MemoriesTab } from "./MemoriesTab";
@@ -35,7 +37,13 @@ function drawn<P>(component: (props: P) => ReactNode, props: P): ReactElement<Re
 }
 const html = <P extends object>(component: ComponentType<P>, props: P) => renderToStaticMarkup(createElement(component, props));
 
-afterEach(() => ["me", "small", "big", "diya"].forEach(forgetVisitor)); // a recording left here would be asked about
+// A recording left here would be asked about
+afterEach(() => {
+  for (const me of ["me", "small", "big", "first", "second"]) {
+    waitingNotes(me).forEach((n) => dropNote(n.id));
+    waitingBoxes(me).forEach((box) => unsavedIn(box).forEach((i) => removeUnsaved(me, box.call, i.id)));
+  }
+});
 
 test("the app opens on Radar", () => {
   const lit = [...html(KaapiCallApp, {}).matchAll(/<button[^>]*class="([^"]*)"[^>]*>(?:(?!<\/button>).)*>(Radar|Notes)<\/span><\/button>/g)];
@@ -156,7 +164,7 @@ test("the same problem is a new one each time it is set, and not when the screen
   }
 });
 
-test("the open app asks before a recording is lost, never in front of a call, and clears the last sample visitor", async () => {
+test("the open app asks before a recording is lost, never in front of a call, and keeps it for its own sample visitor", async () => {
   const effects: (() => void | (() => void))[] = [];
   const real = React.useEffect;
   React.useEffect = (effect) => void effects.push(effect); // a server render leaves them out
@@ -165,7 +173,7 @@ test("the open app asks before a recording is lost, never in front of a call, an
   } finally {
     React.useEffect = real;
   }
-  let visit = "first";
+  let me = "first";
   let now = 100_000;
   const globals = {
     window: Object.assign(new EventTarget(), { location: { search: "", pathname: "/" }, fetch: none, setTimeout, clearTimeout, setInterval, clearInterval }),
@@ -174,7 +182,7 @@ test("the open app asks before a recording is lost, never in front of a call, an
   };
   const before = globalThis.fetch;
   Object.assign(globalThis, globals, {
-    fetch: async () => Response.json({ session: { ...session, memberId: "diya", kind: "sample" }, visit }),
+    fetch: async () => Response.json({ session: { ...session, memberId: me, kind: "sample" } }),
   });
   const clock = mock.method(performance, "now", () => now);
   const settled = async () => { for (let i = 0; i < 20; i++) await new Promise(setImmediate); };
@@ -187,7 +195,7 @@ test("the open app asks before a recording is lost, never in front of a call, an
   try {
     await settled();
     assert.equal(asks(), false);
-    keepNote({ id: "r", meId: "diya", memberId: "diya", audioBlob: new Blob(["x"]), filename: "a.webm", sourceLabel: "mic", durationSec: 1 });
+    keepNote({ id: "r", meId: "first", memberId: "first", audioBlob: new Blob(["x"]), filename: "a.webm", sourceLabel: "mic", durationSec: 1 });
     assert.equal(asks(), true);
     tap("https://example.org");
     assert.equal(asks(), true);
@@ -199,15 +207,83 @@ test("the open app asks before a recording is lost, never in front of a call, an
 
     globals.window.dispatchEvent(new Event("focus"));
     await settled();
-    assert.equal(waitingNotes("diya").length, 1); // the same visitor
-    visit = "second";
+    assert.equal(waitingNotes("first").length, 1); // the same visitor
+    me = "second";
     globals.window.dispatchEvent(new Event("focus"));
     await settled();
-    assert.deepEqual([waitingNotes("diya"), asks()], [[], false]);
+    assert.deepEqual([waitingNotes("second"), waitingNotes("first").length, asks()], [[], 1, true]);
   } finally {
     cleanups.forEach((undo) => undo?.());
     clock.mock.restore();
     globalThis.fetch = before;
     for (const name of Object.keys(globals)) Reflect.deleteProperty(globalThis, name);
   }
+});
+
+test("a recording that ends after the next sample visitor came is the first one's, and isn't sent", async () => {
+  let recorder!: { ondataavailable(ev: { data: Blob }): void; onstop(): void; state: string };
+  const microphone = Object.assign(new EventTarget(), { stop: none });
+  let sent = 0;
+  const before = globalThis.fetch;
+  globalThis.fetch = async () => (sent++, Response.json({}));
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [microphone] }) } });
+  Object.assign(globalThis, {
+    document: { hidden: false },
+    MediaRecorder: class {
+      state = "inactive";
+      mimeType = "audio/webm";
+      ondataavailable = none;
+      onstop = none;
+      constructor() { recorder = this as never; }
+      start() { this.state = "recording"; }
+      stop() { this.state = "inactive"; } // and the last piece comes later
+    },
+  });
+  const props = (memberId: string) => ({
+    session: { ...session, memberId, kind: "sample" as const }, members: [{ ...ajji, id: memberId }], notes: [], displayLang: "en-IN" as const, seniorMode: false,
+    onMessageCreated: none, onDeleteNote: none, onRetryNote: none, onNotSent: none, onOpenDrop: none,
+  });
+  const settled = async () => { for (let i = 0; i < 20; i++) await new Promise(setImmediate); };
+  try {
+    drawn(GroupChatTab, props("first")).find((e) => e.props["aria-label"] === "Record a voice note")!.props.onClick();
+    await settled();
+    assert.equal(recorder.state, "recording");
+    drawn(GroupChatTab, props("second")); // the page is theirs now
+    microphone.dispatchEvent(new Event("ended"));
+    assert.equal(recorder.state, "inactive");
+    await settled();
+    assert.deepEqual(waitingNotes("first"), []); // still waiting for the last piece
+    recorder.ondataavailable({ data: new Blob(["hers"]) });
+    recorder.onstop();
+    await settled();
+    assert.deepEqual([await waitingNotes("first")[0].audioBlob.text(), waitingNotes("second"), sent], ["hers", [], 0]);
+    assert.doesNotMatch(html(GroupChatTab, props("second")), /Not sent yet/);
+  } finally {
+    globalThis.fetch = before;
+    Reflect.deleteProperty(navigator, "mediaDevices");
+    for (const name of ["document", "MediaRecorder"]) Reflect.deleteProperty(globalThis, name);
+  }
+});
+
+test("everything pre-made says Sample, and an AI voice is never called somebody's own", () => {
+  const note = { id: "n", memberId: "ajji", createdAt: "2026-12-25T10:00:00.000Z", durationSec: 0, language: "kn-IN", originalTranscript: "Words.", englishSummary: "", translations: {}, mood: "", urgency: "calm", sourceLabel: "mic", sourceMode: "demo", status: "ready" } as VoiceNote;
+  const notes = (over: Partial<VoiceNote>) =>
+    html(GroupChatTab, {
+      session: { ...session, kind: "sample" }, members: [ajji], notes: [{ ...note, ...over }], displayLang: "kn-IN", seniorMode: false,
+      onMessageCreated: none, onDeleteNote: none, onRetryNote: none, onNotSent: none, onOpenDrop: none,
+    });
+  assert.match(notes({}), />Sample<.*>AI voice</);
+  assert.match(notes({ audioUrl: "/sample/ajji.wav" }), />Sample<.*>Sample recording, AI voice</);
+  assert.doesNotMatch(notes({ sourceMode: "live", audioUrl: "/api/media/notes/a.webm" }), />Sample<|AI voice/);
+
+  const people = (kind: "real" | "sample") =>
+    html(FamilySheet, { session: { ...session, kind }, open: true, onClose: none, family: null, members: [ajji], onFamilyRenamed: none, onMembersChanged: none });
+  assert.match(people("sample"), /Sample · /);
+  assert.doesNotMatch(people("real"), /Sample/);
+
+  const photos = html(MemoriesTab, {
+    meId: "me", canChange: false, members: [ajji], displayLang: "en-IN", seniorMode: false, appMode: "live", onMemoriesUpdated: none, onDeleteMemory: none,
+    memories: SEED_MEMORIES.map((m) => ({ ...m, createdAt: "" })),
+  });
+  assert.equal(photos.match(/>Sample photo, made by AI</g)?.length, SEED_MEMORIES.length);
 });

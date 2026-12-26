@@ -582,28 +582,45 @@ test("my recording turning up is not announced to a sister on the same phone", a
   assert.equal(page.boxOf(spoke.me, "newer"), undefined);
 });
 
-test("the sample keeps nothing: not stored, not loaded, and gone when the next visitor comes", async () => {
-  const page = openPage();
-  page.keepNothingFor("diya");
-  const note = page.recording("diya", "one");
-  const log = { id: "c1", memberId: "ajji", callerId: "diya", outcome: "spoke", calledAt: "", recaps: [] } as CallLogEntry;
-  await page.keepNote(note);
-  page.keepRecording("diya", log, new Blob(["two"]));
-  page.writeWords("diya", log, "Words.");
-  page.saveDraft("diya", "drop", "Typed");
-  await page.close("diya");
-  assert.deepEqual([phone.rows.size, page.onlyHere(note.id), page.wouldLose()], [0, true, true]);
-  await page.keepNote(page.recording("asha", "hers")); // someone real is still stored
-  assert.equal(phone.rows.size, 1);
+test("a sample visitor's unsent work survives a reload, and the next visitor in this browser gets none of it", async () => {
+  const visit = () => {
+    const made = db.createSampleCopy()!;
+    const link = db.createLink(made.familyId, made.memberId, "caller");
+    const mine = async () =>
+      (await (await call("api/state", { cookie: link })).json()).notes.filter((n: { sourceMode: string }) => n.sourceMode === "live").length;
+    return { me: made.memberId, link, mine };
+  };
+  const [one, two] = [visit(), visit()];
+  const log = { id: "c1", memberId: "ajji", callerId: one.me, outcome: "spoke", calledAt: "", recaps: [] } as CallLogEntry;
+  cookie = one.link;
+  let page = openPage();
+  net = "dead";
+  await assert.rejects(page.sendNote(page.recording(one.me, "one")));
+  page.keepRecording(one.me, log, new Blob(["two"]));
+  page.writeWords(one.me, log, "Words.");
+  await page.close(one.me);
+  assert.deepEqual([phone.rows.size, page.wouldLose()], [3, false]);
 
-  page.forgetVisitor("diya");
-  await page.close("diya");
-  assert.deepEqual([page.waitingNotes("diya"), page.waitingBoxes("diya"), page.draftOf("diya", "drop"), page.wouldLose()], [[], [], "", false]);
-  assert.equal(page.waitingNotes("asha").length, 1);
-  // One that is in storage from before isn't shown either
-  phone.rows.set("old", { id: "old", meId: "diya", kind: "note", note: { ...note, id: "old", audioBlob: { bytes: new ArrayBuffer(1), type: "" } } } as never);
-  await page.show("diya");
-  assert.deepEqual(page.waitingNotes("diya"), []);
+  page = openPage();
+  await page.show(one.me);
+  page.saveDraft(one.me, "drop", "Typed");
+  assert.deepEqual([await page.waiting(one.me), page.boxOf(one.me, "c1")!.text], [["one"], "Words."]);
+
+  // The next visitor opens a sample of their own. The first one's page is still there, and tries again.
+  net = "ok";
+  cookie = two.link;
+  await assert.rejects(page.sendNote(page.waitingNotes(one.me)[0]), /Someone else's link/);
+  await page.saveRecap(one.me, log, () => assert.fail("saved as someone else"));
+  assert.match(page.boxOf(one.me, "c1")!.problem!, /Someone else's link/);
+  for (const open of [page, openPage()]) {
+    await open.show(two.me);
+    assert.deepEqual([open.waitingNotes(two.me), open.waitingBoxes(two.me), open.draftOf(two.me, "drop")], [[], [], ""]);
+  }
+  assert.deepEqual([await one.mine(), await two.mine()], [0, 0]);
+
+  cookie = one.link;
+  await page.sendNote(page.waitingNotes(one.me)[0]);
+  assert.deepEqual([await one.mine(), await two.mine()], [1, 0]);
 });
 
 test("closing the page would lose a recording only until it is stored or let go", async () => {

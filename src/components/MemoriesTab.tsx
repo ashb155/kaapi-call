@@ -17,6 +17,7 @@ import { playAudioUrl, playBase64Audio, speakFallback } from "@/lib/audio";
 import { fetchAs, useGone } from "@/lib/drafts";
 import { translateOnce } from "@/lib/translate-once";
 import { MemoryIllustration } from "./MemoryIllustrations";
+import { SAMPLE_TAG } from "./RadarCard";
 import type { FamilyMember, MemoryItem, SupportedLang } from "@/lib/types";
 
 interface MemoriesTabProps {
@@ -306,7 +307,9 @@ export function MemoriesTab({
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
-                    {mem.docAiStatus === "parsed" || mem.docAiStatus === "demo" ? (
+                    {mem.illustrationKey ? (
+                      <span className={SAMPLE_TAG}>Sample</span>
+                    ) : mem.docAiStatus === "parsed" || mem.docAiStatus === "demo" ? (
                       <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#D99429]/15 px-2 py-0.5 text-[10px] font-semibold text-[#8A5A10]">
                         <FileText className="h-3 w-3" />
                         Vision OCR
@@ -345,7 +348,7 @@ export function MemoriesTab({
                 {mem.extractedText && (
                   <div className="rounded-xl border border-dashed border-[#D9C4A4] bg-[#FBF4E6] px-3 py-2">
                     <p className="text-[10px] font-medium text-[#8A5A10]">
-                      Read from print / handwriting
+                      {mem.illustrationKey ? "Sample text of the card" : "Read from print / handwriting"}
                     </p>
                     <p className="mt-1 whitespace-pre-line text-xs leading-relaxed text-[#3A281A]">
                       {mem.extractedText}
@@ -368,7 +371,7 @@ export function MemoriesTab({
                   <div className="rounded-2xl border border-[#2F6B55]/25 bg-[#2F6B55]/[0.06] p-3">
                     <div className="mb-1 flex items-center justify-between">
                       <span className="text-[11px] font-medium text-[#2F6B55]">
-                        Voice story ·{" "}
+                        {mem.illustrationKey ? "Sample story, AI voice" : "Voice story"} ·{" "}
                         {mem.storyLanguage
                           ? LANGUAGES[mem.storyLanguage].nativeLabel
                           : "Saved"}

@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { StartForm } from "@/components/StartForm";
-import { getFullState, sessionForToken } from "@/lib/db";
+import { getFullState, isSampleToken, sessionForToken } from "@/lib/db";
 import { SESSION_COOKIE } from "@/lib/session";
 
 export default async function StartPage({
@@ -8,9 +8,10 @@ export default async function StartPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const { error } = await searchParams;
+  const { error, sample } = await searchParams;
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   const session = token ? sessionForToken(token) : null;
+  const ended = sample === "ended" || (token !== undefined && !session && isSampleToken(token));
 
   return (
     <main className="flex min-h-dvh items-center justify-center bg-[#FAF6EE] px-6 py-10 text-[#231A14]">
@@ -24,7 +25,12 @@ export default async function StartPage({
             That link doesn&apos;t work any more. Ask your family for a new one.
           </p>
         )}
-        <StartForm signedIn={session?.kind === "real"}>
+        {ended && (
+          <p role="alert" className="mt-4 rounded-xl bg-[#C2522D]/10 px-4 py-3 text-base text-[#9F3E1E]">
+            That sample has ended. Each one lasts 24 hours. You can open a new one below.
+          </p>
+        )}
+        <StartForm signedIn={session?.kind === "real"} sampleFirst={ended || sample === "new"}>
           {session && (
             <div className="mt-6 rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] p-4 text-base">
               <p>
@@ -38,11 +44,11 @@ export default async function StartPage({
               >
                 Go back
               </a>
-              {session.kind === "real" && (
-                <p className="mt-3 text-sm text-[#6E5B4B]">
-                  Choosing something below signs this phone out. You will need your private link to come back.
-                </p>
-              )}
+              <p className="mt-3 text-sm text-[#6E5B4B]">
+                {session.kind === "real"
+                  ? "Choosing something below signs this phone out. You will need your private link to come back."
+                  : "Choosing something below closes this sample for good."}
+              </p>
             </div>
           )}
         </StartForm>

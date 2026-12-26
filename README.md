@@ -115,6 +115,12 @@ SQLite (`data/kaapi-and-call.db`) and uploaded media (`data/media/`) need a **pe
 
 Render asks for these values only when the Blueprint is first created. If the service already exists, add `SITE_PASSWORD` yourself under **Environment**.
 
+### The sample family
+
+- Give a judge the address ending in `/try`. One tap makes a sample family of their own. It is deleted, with its recordings, 24 hours after it was made, when the next one is made or the server starts.
+- A sample takes 10 new notes, and all samples together take 40 a day. Set `SAMPLE_NOTES_A_DAY` to change that. Real families don't share these limits.
+- One address can open 20 samples and start 5 families an hour, counted by the same `X-Forwarded-For` entry as in step 5 above.
+
 ### The shared password
 
 - `SITE_PASSWORD` protects every page, recording and API route. Only `/api/status`, the password page and the app's own static files stay open.
