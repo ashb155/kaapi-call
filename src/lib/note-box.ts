@@ -1,6 +1,6 @@
 import { readAudioDuration } from "./audio";
 import { draftOf, hasWords, newId, saveDraft, sendForm } from "./drafts";
-import { redraw, store, type KeptRow } from "./phone-store";
+import { isOver, redraw, store, type KeptRow } from "./phone-store";
 import { MAX_UPLOAD_BYTES, TOO_BIG, type SupportedLang, type VoiceNote } from "./types";
 
 // Every voice note the server hasn't confirmed, from the moment it is recorded. It lives here and not in a
@@ -32,6 +32,7 @@ export const tooBig = (note: UnsentRecording) => note.audioBlob.size > MAX_UPLOA
 
 /** On screen at once, and in this phone's storage when the promise settles. The same id replaces what was there. */
 export function keepNote(note: UnsentRecording): Promise<void> {
+  if (isOver(note.meId)) return Promise.resolve(); // a microphone that finished late
   notes = notes.some((n) => n.id === note.id) ? notes.map((n) => (n.id === note.id ? note : n)) : [...notes, note];
   redraw();
   return store([{ id: note.id, meId: note.meId, kind: "note", note }]);
@@ -42,6 +43,12 @@ export function dropNote(id: string): void {
   notes = notes.filter((n) => n.id !== id);
   store([], [id]);
   redraw();
+}
+
+/** Their sample is over. */
+export function forgetNotes(meId: string): void {
+  for (const note of waitingNotes(meId)) dropNote(note.id);
+  for (const [key, words] of typed) if (words.meId === meId) typed.delete(key);
 }
 
 export function restoreNotes(rows: KeptRow[]): void {

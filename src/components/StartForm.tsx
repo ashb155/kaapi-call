@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { LANGUAGE_LIST } from "@/lib/languages";
+import { forgetSamples } from "@/lib/sample-leftovers";
 import { LinkBox } from "./LinkBox";
 
 const FIELD =
@@ -13,20 +14,29 @@ const BUTTON =
 /**
  * `signedIn`: this phone already opens a real family. `children` is the box that says which one.
  * `sampleFirst`: they came for the sample, so its button is at the top.
+ * `openedAs`: whose link this phone opens. `sampleOver`: it was a sample's, and that has ended.
  */
 export function StartForm({
   signedIn,
   sampleFirst,
+  openedAs,
+  sampleOver,
   children,
 }: {
   signedIn: boolean;
   sampleFirst: boolean;
+  openedAs: string | null;
+  sampleOver: boolean;
   children?: React.ReactNode;
 }) {
   const [warned, setWarned] = useState(false);
   const [myLink, setMyLink] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    forgetSamples(openedAs, sampleOver);
+  }, []);
 
   async function open(body: Record<string, unknown>) {
     if (signedIn && !warned) {

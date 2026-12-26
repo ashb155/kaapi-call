@@ -39,7 +39,7 @@ const html = <P extends object>(component: ComponentType<P>, props: P) => render
 
 // A recording left here would be asked about
 afterEach(() => {
-  for (const me of ["me", "small", "big", "first", "second"]) {
+  for (const me of ["me", "small", "big", "first", "second", "early", "next"]) {
     waitingNotes(me).forEach((n) => dropNote(n.id));
     waitingBoxes(me).forEach((box) => unsavedIn(box).forEach((i) => removeUnsaved(me, box.call, i.id)));
   }
@@ -164,7 +164,7 @@ test("the same problem is a new one each time it is set, and not when the screen
   }
 });
 
-test("the open app asks before a recording is lost, never in front of a call, and keeps it for its own sample visitor", async () => {
+test("the open app asks before a recording is lost, never in front of a call, and forgets only what a sample's visitor left", async () => {
   const effects: (() => void | (() => void))[] = [];
   const real = React.useEffect;
   React.useEffect = (effect) => void effects.push(effect); // a server render leaves them out
@@ -176,7 +176,7 @@ test("the open app asks before a recording is lost, never in front of a call, an
   let me = "first";
   let now = 100_000;
   const globals = {
-    window: Object.assign(new EventTarget(), { location: { search: "", pathname: "/" }, fetch: none, setTimeout, clearTimeout, setInterval, clearInterval }),
+    window: Object.assign(new EventTarget(), { location: { search: "", pathname: "/" }, fetch: none, setTimeout: (fn: () => void) => setTimeout(fn, 5), clearTimeout, setInterval, clearInterval }),
     document: Object.assign(new EventTarget(), { visibilityState: "visible" }),
     EventSource: class { close() {} },
   };
@@ -211,7 +211,31 @@ test("the open app asks before a recording is lost, never in front of a call, an
     me = "second";
     globals.window.dispatchEvent(new Event("focus"));
     await settled();
-    assert.deepEqual([waitingNotes("second"), waitingNotes("first").length, asks()], [[], 1, true]);
+    assert.deepEqual([waitingNotes("second"), waitingNotes("first"), asks()], [[], [], false]); // their sample is closed for good
+
+    const left = (id: string, meId: string) =>
+      keepNote({ id, meId, memberId: meId, audioBlob: new Blob(["x"]), filename: "a.webm", sourceLabel: "mic", durationSec: 1 });
+    left("r2", "second");
+    left("r3", "me"); // of a real family, on the same phone
+    const look = async (res: () => Response | Promise<Response>) => {
+      globalThis.fetch = async () => res();
+      globals.window.dispatchEvent(new Event("focus"));
+      await settled();
+      await new Promise((r) => setTimeout(r, 20)); // it looks twice before it believes that a link stopped
+      await settled();
+    };
+    const refused = (more: object) => () => Response.json({ code: "no_session", error: "", ...more }, { status: 401 });
+    for (const answer of [() => Promise.reject(new TypeError("Failed to fetch")), () => new Response("", { status: 502 }), () => Response.json({ code: "password" }, { status: 401 }), refused({})]) {
+      await look(answer);
+      assert.deepEqual([waitingNotes("second").length, waitingNotes("me").length], [1, 1]);
+    }
+    await look(refused({ ended: true }));
+    assert.deepEqual([waitingNotes("second").length, waitingNotes("me").length], [0, 1]);
+    // The real family opens on this page, and then one more sample
+    for (const [memberId, kind] of [["me", "real"], ["third", "sample"]]) {
+      await look(() => Response.json({ session: { ...session, memberId, kind } }));
+      assert.equal(waitingNotes("me").length, 1, kind);
+    }
   } finally {
     cleanups.forEach((undo) => undo?.());
     clock.mock.restore();
@@ -245,19 +269,19 @@ test("a recording that ends after the next sample visitor came is the first one'
   });
   const settled = async () => { for (let i = 0; i < 20; i++) await new Promise(setImmediate); };
   try {
-    drawn(GroupChatTab, props("first")).find((e) => e.props["aria-label"] === "Record a voice note")!.props.onClick();
+    drawn(GroupChatTab, props("early")).find((e) => e.props["aria-label"] === "Record a voice note")!.props.onClick();
     await settled();
     assert.equal(recorder.state, "recording");
-    drawn(GroupChatTab, props("second")); // the page is theirs now
+    drawn(GroupChatTab, props("next")); // the page is theirs now
     microphone.dispatchEvent(new Event("ended"));
     assert.equal(recorder.state, "inactive");
     await settled();
-    assert.deepEqual(waitingNotes("first"), []); // still waiting for the last piece
+    assert.deepEqual(waitingNotes("early"), []); // still waiting for the last piece
     recorder.ondataavailable({ data: new Blob(["hers"]) });
     recorder.onstop();
     await settled();
-    assert.deepEqual([await waitingNotes("first")[0].audioBlob.text(), waitingNotes("second"), sent], ["hers", [], 0]);
-    assert.doesNotMatch(html(GroupChatTab, props("second")), /Not sent yet/);
+    assert.deepEqual([await waitingNotes("early")[0].audioBlob.text(), waitingNotes("next"), sent], ["hers", [], 0]);
+    assert.doesNotMatch(html(GroupChatTab, props("next")), /Not sent yet/);
   } finally {
     globalThis.fetch = before;
     Reflect.deleteProperty(navigator, "mediaDevices");

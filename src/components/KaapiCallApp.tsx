@@ -8,9 +8,10 @@ import { fetchAs, onlyWhile, whyFailed } from "@/lib/drafts";
 import { canUse } from "@/lib/features";
 import { isSupportedLang, LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
 import { hasNotes, restoreNotes, settleNotes, waitingNotes } from "@/lib/note-box";
-import { load, useUnsent, wouldLose } from "@/lib/phone-store";
+import { load, markSample, useUnsent, wouldLose } from "@/lib/phone-store";
 import { flushWords, hasRecording, restoreRecaps, savedWith, settleRecaps } from "@/lib/recap-box";
 import type { RadarCard } from "@/lib/radar";
+import { forgetSamples } from "@/lib/sample-leftovers";
 import { say as sayNow } from "@/lib/say";
 import type { Session } from "@/lib/session";
 import type {
@@ -182,10 +183,16 @@ export function KaapiCallApp() {
         return;
       }
       if (stopped) {
+        if (d.ended === true) forgetSamples(null, true);
         showLinkStopped(d.code === "elder" ? "/elder" : "/start", d.ended === true);
         return;
       }
-      if (loadedFor.current !== d.session.memberId) clearPerson();
+      if (loadedFor.current !== d.session.memberId) {
+        clearPerson();
+        const inSample = d.session.kind === "sample";
+        if (inSample) markSample(d.session.memberId);
+        forgetSamples(d.session.memberId, inSample);
+      }
       loadedFor.current = d.session.memberId;
       everLoaded.current = true;
       setSession(d.session);

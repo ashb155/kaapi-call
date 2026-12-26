@@ -11,7 +11,8 @@ export default async function StartPage({
   const { error, sample } = await searchParams;
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   const session = token ? sessionForToken(token) : null;
-  const ended = sample === "ended" || (token !== undefined && !session && isSampleToken(token));
+  const sampleOver = token !== undefined && !session && isSampleToken(token);
+  const ended = sample === "ended" || sampleOver; // the first can be an old link, while another sample is open
 
   return (
     <main className="flex min-h-dvh items-center justify-center bg-[#FAF6EE] px-6 py-10 text-[#231A14]">
@@ -30,7 +31,12 @@ export default async function StartPage({
             That sample has ended. Each one lasts 24 hours. You can open a new one below.
           </p>
         )}
-        <StartForm signedIn={session?.kind === "real"} sampleFirst={ended || sample === "new"}>
+        <StartForm
+          signedIn={session?.kind === "real"}
+          sampleFirst={ended || sample === "new"}
+          openedAs={session?.memberId ?? null}
+          sampleOver={sampleOver}
+        >
           {session && (
             <div className="mt-6 rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] p-4 text-base">
               <p>
