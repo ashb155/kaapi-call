@@ -15,45 +15,36 @@ export default async function UnlockPage({
   const { error, next } = await searchParams;
   const message = typeof error === "string" ? ERRORS[error] : undefined;
   const nextPath = safeNextPath(typeof next === "string" ? next : null);
-  const demoPassword = isDemoPasswordShown(process.env.SHOW_DEMO_PASSWORD)
-    ? cleanPassword(process.env.SITE_PASSWORD)
-    : undefined;
+  const showDemoButton =
+    isDemoPasswordShown(process.env.SHOW_DEMO_PASSWORD) &&
+    Boolean(cleanPassword(process.env.SITE_PASSWORD));
 
   return (
     <main className="flex min-h-dvh items-center justify-center bg-[#FAF6EE] px-6 py-10 text-[#231A14]">
       <div className="w-full max-w-sm">
         <h1 className="font-display text-3xl font-semibold">Kaapi &amp; Call</h1>
         <p className="mt-2 text-base text-[#6E5B4B]">
-          {demoPassword
+          {showDemoButton
             ? "A quiet voice-first space to keep up with family."
             : "Enter the password you were given."}
         </p>
 
         {/* Plain forms, so unlocking works without JavaScript and inside WhatsApp's browser. */}
-        {demoPassword && (
-          <section className="mt-6 rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] p-4">
-            <p className="text-sm font-semibold text-[#231A14]">Hackathon demo access</p>
-            <p className="mt-1 text-sm text-[#6E5B4B]">
-              Demo password:{" "}
-              <code className="rounded bg-[#F3EDE2] px-1.5 py-0.5 font-mono text-[#231A14] select-all">
-                {demoPassword}
-              </code>
-            </p>
-            <form method="post" action="/api/unlock" className="mt-4">
-              <input type="hidden" name="next" value={nextPath} />
-              <input type="hidden" name="password" value={demoPassword} />
-              <button
-                type="submit"
-                className="min-h-12 w-full rounded-xl bg-[#C2522D] px-4 text-base font-semibold text-white outline-offset-2 hover:bg-[#9F3E1E] focus-visible:outline-2 focus-visible:outline-[#231A14]"
-              >
-                Open demo
-              </button>
-            </form>
-          </section>
+        {showDemoButton && (
+          <form method="post" action="/api/unlock" className="mt-6">
+            <input type="hidden" name="next" value={nextPath} />
+            <input type="hidden" name="demo" value="1" />
+            <button
+              type="submit"
+              className="min-h-12 w-full rounded-xl bg-[#C2522D] px-4 text-base font-semibold text-white outline-offset-2 hover:bg-[#9F3E1E] focus-visible:outline-2 focus-visible:outline-[#231A14]"
+            >
+              Open demo
+            </button>
+          </form>
         )}
 
-        <form method="post" action="/api/unlock" className={demoPassword ? "mt-6" : "mt-8"}>
-          {demoPassword && (
+        <form method="post" action="/api/unlock" className={showDemoButton ? "mt-6" : "mt-8"}>
+          {showDemoButton && (
             <div className="mb-4 flex items-center gap-3 text-xs text-[#6E5B4B]">
               <span className="h-px flex-1 bg-[#E8DCCA]" />
               <span>or enter the password</span>
@@ -82,7 +73,7 @@ export default async function UnlockPage({
           <button
             type="submit"
             className={
-              demoPassword
+              showDemoButton
                 ? "mt-4 min-h-12 w-full rounded-xl border border-[#6E5B4B] bg-transparent px-4 text-base font-semibold text-[#231A14] outline-offset-2 hover:bg-[#F3EDE2] focus-visible:outline-2 focus-visible:outline-[#231A14]"
                 : "mt-6 min-h-12 w-full rounded-xl bg-[#C2522D] px-4 text-base font-semibold text-white outline-offset-2 hover:bg-[#9F3E1E] focus-visible:outline-2 focus-visible:outline-[#231A14]"
             }
