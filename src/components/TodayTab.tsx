@@ -12,7 +12,6 @@ import {
   Phone,
   Plus,
   Radio,
-  Sparkles,
   Square,
   Trash2,
   Volume2,
@@ -344,8 +343,8 @@ export function TodayTab({
       <div className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3.5 shadow-sm">
         <div className="mb-2 flex items-center justify-between">
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#2F6B55]">
-              Daily Tracking · Weekly Goal
+            <p className="text-[11px] font-medium text-[#2F6B55]">
+              This week&apos;s calls
             </p>
             <p className="font-display text-base font-semibold text-[#231A14]">
               {reached} of {totalMembers} reached this week
@@ -388,15 +387,15 @@ export function TodayTab({
       <button
         type="button"
         onClick={onJumpToRadio}
-        className="group flex w-full items-center justify-between rounded-2xl border border-[#DFC9A6] bg-gradient-to-r from-[#231A14] to-[#3A281E] px-4 py-3 text-left text-[#FAF5EC] shadow-sm transition hover:brightness-105"
+        className="group flex w-full items-center justify-between rounded-2xl border border-[#3B2E25] bg-[#241B15] px-4 py-3 text-left text-[#FAF5EC] transition hover:bg-[#2F241C]"
       >
         <div className="flex items-center gap-3">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#D99429]/25 text-[#F4C465]">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-[#EAB85E]">
             <Radio className="h-4.5 w-4.5" />
           </span>
           <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#F4C465]">
-              Weekly Ritual · {notes.length} clips · {uniqueCities || 1} cities
+            <p className="text-[11px] font-medium text-[#EAB85E]">
+              Weekly ritual · {notes.length} clips · {uniqueCities || 1} cities
             </p>
             <p className="font-display text-sm font-medium">{sundayLabel}</p>
           </div>
@@ -413,7 +412,7 @@ export function TodayTab({
         className="flex w-full items-center justify-between rounded-2xl border border-[#C2522D]/25 bg-[#FFFBF4] p-4 text-left shadow-sm transition hover:border-[#C2522D]/50 active:scale-[0.99]"
       >
         <div className="flex items-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#C2522D] text-white shadow-md shadow-[#C2522D]/25">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#C2522D] text-white">
             <Mic className="h-5 w-5" />
           </span>
           <div>
@@ -425,7 +424,7 @@ export function TodayTab({
             </p>
           </div>
         </div>
-        <Sparkles className="h-4 w-4 shrink-0 text-[#D99429]" />
+        <span className="text-xs font-medium text-[#C2522D]">Record →</span>
       </button>
 
       {/* Daily Reminders Scheduler */}
@@ -615,11 +614,8 @@ export function TodayTab({
         <div className="flex items-end justify-between px-0.5">
           <div>
             <div className="flex items-center gap-1.5">
-              <span className="relative flex h-2 w-2">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#C2522D] opacity-75" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-[#C2522D]" />
-              </span>
-              <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#C2522D]">
+              <span className="h-2 w-2 rounded-full bg-[#C2522D]" />
+              <span className="text-[11px] font-medium text-[#C2522D]">
                 Live Call Radar
               </span>
             </div>
@@ -646,7 +642,7 @@ export function TodayTab({
             return (
               <article
                 key={nudge.id}
-                className={`rounded-3xl border bg-[#FFFBF4] p-4 shadow-sm transition ${
+                className={`rounded-2xl border bg-[#FFFBF4] p-4 transition ${
                   nudge.calledToday ? "border-[#2F6B55]/35" : "border-[#E8DCCA]"
                 }`}
               >
@@ -716,7 +712,7 @@ export function TodayTab({
 
                 {(starters ?? []).length > 0 && (
                   <div className="mt-3 space-y-1.5 rounded-2xl bg-[#FAF5EC] p-3">
-                    <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#6E5B4B]">
+                    <p className="flex items-center gap-1.5 text-[11px] font-medium text-[#6E5B4B]">
                       <MessageCircle className="h-3 w-3 text-[#C2522D]" />
                       Skip &ldquo;had food?&rdquo; — try saying:
                     </p>

@@ -10,7 +10,6 @@ import {
   Square,
   Volume2,
   X,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import { LANGUAGES } from "@/lib/languages";
@@ -232,8 +231,8 @@ export function MemoriesTab({
     <div className="space-y-4 pb-6">
       <div className="flex items-end justify-between px-0.5">
         <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#2F6B55]">
-            Evergreen Archive
+          <p className="text-[11px] font-medium text-[#2F6B55]">
+            Evergreen archive
           </p>
           <h2 className="font-display text-2xl font-semibold text-[#231A14]">
             Memory Wall
@@ -267,7 +266,7 @@ export function MemoriesTab({
           return (
             <article
               key={mem.id}
-              className="rounded-3xl border border-[#E8DCCA] bg-[#FFFBF4] p-3.5 shadow-sm"
+              className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3.5"
             >
               {/* Photo or vintage illustration */}
               {mem.imageUrl ? (
@@ -336,7 +335,7 @@ export function MemoriesTab({
                 {/* OCR text read from card/letter */}
                 {mem.extractedText && (
                   <div className="rounded-xl border border-dashed border-[#D9C4A4] bg-[#FBF4E6] px-3 py-2">
-                    <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-[#8A5A10]">
+                    <p className="text-[10px] font-medium text-[#8A5A10]">
                       Read from print / handwriting
                     </p>
                     <p className="mt-1 whitespace-pre-line text-xs leading-relaxed text-[#3A281A]">
@@ -347,8 +346,7 @@ export function MemoriesTab({
 
                 {/* Interview Prompt */}
                 <div className="rounded-xl bg-[#FAF5EC] p-3">
-                  <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#C2522D]">
-                    <Sparkles className="h-3 w-3" />
+                  <p className="text-[11px] font-medium text-[#C2522D]">
                     Ask {member?.name.split(" ")[0] || "them"}
                   </p>
                   <p className={`mt-1 leading-relaxed text-[#231A14] ${seniorMode ? "text-sm" : "text-xs"}`}>
@@ -360,8 +358,8 @@ export function MemoriesTab({
                 {storyShown ? (
                   <div className="rounded-2xl border border-[#2F6B55]/25 bg-[#2F6B55]/[0.06] p-3">
                     <div className="mb-1 flex items-center justify-between">
-                      <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#2F6B55]">
-                        Voice Story ·{" "}
+                      <span className="text-[11px] font-medium text-[#2F6B55]">
+                        Voice story ·{" "}
                         {mem.storyLanguage
                           ? LANGUAGES[mem.storyLanguage].nativeLabel
                           : "Saved"}
@@ -435,8 +433,8 @@ export function MemoriesTab({
           <div className="w-full max-w-[430px] rounded-t-3xl border border-[#E8DCCA] bg-[#FAF5EC] p-5 shadow-2xl md:rounded-3xl">
             <div className="mb-4 flex items-start justify-between">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#2F6B55]">
-                  Memory Wall
+                <p className="text-[11px] font-medium text-[#2F6B55]">
+                  Memory wall
                 </p>
                 <h3 className="font-display text-2xl font-semibold text-[#231A14]">
                   Add Old Photo or Letter
@@ -538,12 +536,11 @@ export function MemoriesTab({
                   Scanning &amp; crafting question...
                 </>
               ) : (
-                <>
-                  <Sparkles className="h-4 w-4" />
+                <span>
                   {appMode === "live"
-                    ? "Save & Scan with Sarvam Vision"
+                    ? "Save & scan photo"
                     : "Save to Memory Wall (Demo)"}
-                </>
+                </span>
               )}
             </button>
           </div>

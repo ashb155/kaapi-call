@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useRef, useState } from "react";
-import { Loader2, Mic, Search, Sparkles, Square, Volume2, X } from "lucide-react";
+import { Loader2, Mic, Search, Square, Volume2, X } from "lucide-react";
 import { playAudioUrl, speakFallback } from "@/lib/audio";
 import type { SupportedLang } from "@/lib/types";
 
@@ -200,9 +200,8 @@ export function AskFamilyBar({ displayLang, seniorMode }: AskFamilyBarProps) {
       {answer && (
         <div className="rounded-2xl border border-[#2F6B55]/30 bg-[#FFFBF4] p-3.5 shadow-sm">
           <div className="mb-1.5 flex items-center justify-between">
-            <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.14em] text-[#2F6B55]">
-              <Sparkles className="h-3 w-3" />
-              From Your Family Archive
+            <span className="text-[11px] font-medium text-[#2F6B55]">
+              From your family archive
             </span>
             <div className="flex items-center gap-1">
               <button

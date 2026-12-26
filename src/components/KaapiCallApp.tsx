@@ -325,14 +325,13 @@ export function KaapiCallApp() {
       <aside className="hidden w-[340px] shrink-0 flex-col space-y-6 py-4 lg:flex">
         {/* Eyebrow + Brand Lockup */}
         <div>
-          <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#DFC9A6] bg-[#FFFBF4]/90 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-[#C2522D] shadow-xs">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#C2522D]" />
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[11px] font-medium tracking-wide text-[#9F3E1E]">
             Call Family More · 2026
           </span>
 
-          <div className="mt-4 flex items-center gap-3.5">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#C2522D] to-[#9F3E1E] text-[#FFF8EE] shadow-md shadow-[#C2522D]/25">
-              <Radio className="h-6 w-6" />
+          <div className="mt-3 flex items-center gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#C2522D] text-[#FFF8EE]">
+              <Radio className="h-5 w-5" />
             </div>
             <div>
               <h1 className="font-display text-4xl font-semibold leading-none tracking-tight text-[#231A14]">
@@ -356,14 +355,14 @@ export function KaapiCallApp() {
         </div>
 
         {/* This Week's Circle Card */}
-        <div className="rounded-3xl border border-[#E4D5BF] bg-[#FFFBF4]/95 p-5 shadow-sm shadow-[#231A14]/[0.04]">
-          <div className="mb-3.5 flex items-center justify-between">
-            <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#6E5B4B]">
-              This Week in Your Circle
+        <div className="rounded-2xl border border-[#E2D5C0] bg-[#FAF6EE] p-5">
+          <div className="mb-3.5 flex items-center justify-between border-b border-[#E8DCCA] pb-2.5">
+            <p className="text-[11px] font-medium text-[#6E5B4B]">
+              This week in your circle
             </p>
             {liveConnected && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#2F6B55]/10 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.1em] text-[#2F6B55]">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#2F6B55]" />
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#2F6B55]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#2F6B55]" />
                 Live
               </span>
             )}
@@ -476,7 +475,7 @@ export function KaapiCallApp() {
 
       {/* Mobile-First PWA Shell */}
       <main
-        className={`relative flex min-h-[100dvh] w-full flex-col bg-[#FAF5EC] md:h-[min(860px,92dvh)] md:min-h-0 md:w-[430px] md:overflow-hidden md:rounded-[38px] md:border md:border-[#DFC9A6] md:shadow-2xl md:shadow-[#231A14]/15 ${
+        className={`relative flex min-h-[100dvh] w-full flex-col bg-[#FAF6EE] md:h-[min(860px,92dvh)] md:min-h-0 md:w-[430px] md:overflow-hidden md:rounded-[28px] md:border md:border-[#DFD1BA] md:shadow-[0_18px_48px_rgba(35,26,20,0.09)] ${
           seniorMode ? "senior-mode" : ""
         }`}
       >
@@ -557,9 +556,9 @@ export function KaapiCallApp() {
           <div className="mb-3 flex shrink-0 items-center justify-between px-0.5 text-[11px] font-medium text-[#6E5B4B]">
             <span>{greeting}</span>
             {liveConnected && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#2F6B55]/10 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.12em] text-[#2F6B55]">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#2F6B55]" />
-                Real-time
+              <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-[#2F6B55]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#2F6B55]" />
+                Synced
               </span>
             )}
           </div>

@@ -10,7 +10,6 @@ import {
   RefreshCw,
   Share2,
   SkipForward,
-  Sparkles,
   Square,
 } from "lucide-react";
 import { LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
@@ -409,17 +408,14 @@ export function RadioTab({
 
   return (
     <div className="space-y-4 pb-6">
-      {/* Radio Hero Card */}
-      <div className="relative overflow-hidden rounded-[28px] border border-[#3E2C22] bg-gradient-to-br from-[#2B1F17] via-[#231A14] to-[#3B2619] p-5 text-[#FAF5EC] shadow-xl">
-        <div className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-[#D99429]/15 blur-2xl" />
-        <div className="pointer-events-none absolute -bottom-10 -left-10 h-40 w-40 rounded-full bg-[#C2522D]/20 blur-2xl" />
-
-        <div className="relative flex items-center justify-between">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#D99429]/20 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-[#F4C465]">
-            <Radio className="h-3 w-3" />
+      {/* Radio Hero Card — calm matte espresso pocket-radio aesthetic */}
+      <div className="relative overflow-hidden rounded-2xl border border-[#3B2E25] bg-[#241B15] p-5 text-[#FAF5EC]">
+        <div className="relative flex items-center justify-between border-b border-white/10 pb-3">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#EAB85E]">
+            <Radio className="h-3.5 w-3.5" />
             Weekly · {episode.editionLabel}
           </span>
-          <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-[#EAD9C3]">
+          <span className="text-[11px] font-medium text-[#D9C7B2]">
             {LANGUAGES[episode.language].nativeLabel}
           </span>
         </div>
@@ -479,8 +475,8 @@ export function RadioTab({
           <button
             type="button"
             onClick={handlePlayPause}
-            className={`flex flex-1 items-center justify-center gap-2.5 rounded-2xl bg-[#C2522D] font-semibold text-white shadow-lg shadow-[#C2522D]/30 transition hover:bg-[#d35e37] ${
-              seniorMode ? "py-4 text-lg" : "py-3.5 text-sm"
+            className={`flex flex-1 items-center justify-center gap-2.5 rounded-xl bg-[#C2522D] font-semibold text-white transition hover:bg-[#AE4725] ${
+              seniorMode ? "py-4 text-lg" : "py-3 text-sm"
             }`}
           >
             {playing ? (
@@ -509,7 +505,7 @@ export function RadioTab({
       {/* Live Caption Box */}
       {currentSegment && (
         <div className="rounded-2xl border border-[#DFC9A6] bg-[#FFFBF4] p-4 shadow-sm">
-          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#C2522D]">
+          <p className="text-[11px] font-medium text-[#C2522D]">
             {currentSegment.speakerLabel}
           </p>
           <p className={`mt-1.5 font-medium leading-relaxed text-[#231A14] ${seniorMode ? "text-lg" : "text-sm"}`}>
@@ -574,11 +570,7 @@ export function RadioTab({
             </>
           ) : (
             <>
-              {appMode === "live" ? (
-                <Sparkles className="h-4 w-4" />
-              ) : (
-                <RefreshCw className="h-4 w-4" />
-              )}
+              <RefreshCw className="h-3.5 w-3.5" />
               Preview This Week&apos;s Sunday Cut ({notes.length} clips ·{" "}
               {LANGUAGES[displayLang].shortLabel})
             </>
@@ -623,8 +615,8 @@ export function RadioTab({
 
       {/* Chapter List */}
       <div className="space-y-2">
-        <p className="px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-[#6E5B4B]">
-          Episode Chapters
+        <p className="px-1 text-[11px] font-medium text-[#6E5B4B]">
+          Episode chapters
         </p>
         {episode.segments.map((seg, idx) => {
           const isActive = idx === activeIdx;
@@ -669,8 +661,8 @@ export function RadioTab({
       {/* Persisted Weekly Archive */}
       {episodes.length > 1 && (
         <div className="space-y-2 pt-2">
-          <p className="px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-[#6E5B4B]">
-            Past Sunday Archive ({episodes.length})
+          <p className="px-1 text-[11px] font-medium text-[#6E5B4B]">
+            Past Sunday archive ({episodes.length})
           </p>
           <div className="space-y-1.5">
             {episodes.map((ep) => {

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Loader2, Mic, Square, Upload, X, Sparkles } from "lucide-react";
+import { Loader2, Mic, Square, Upload, X } from "lucide-react";
 import { readAudioDuration } from "@/lib/audio";
 import { LANGUAGE_LIST } from "@/lib/languages";
 import type { CallNudge, FamilyMember, SupportedLang, VoiceNote } from "@/lib/types";
@@ -166,8 +166,8 @@ export function VoiceDropSheet({
       <div className="w-full max-w-[430px] rounded-t-3xl border border-[#E8DCCA] bg-[#FAF5EC] p-5 shadow-2xl md:rounded-3xl">
         <div className="mb-4 flex items-start justify-between">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#C2522D]">
-              Drop a Voice Note
+            <p className="text-[11px] font-medium text-[#C2522D]">
+              Drop a voice note
             </p>
             <h2 className="font-display text-2xl font-semibold text-[#231A14]">
               Feed Call Radar &amp; Sunday Radio
@@ -317,7 +317,7 @@ export function VoiceDropSheet({
           type="button"
           onClick={handleSubmit}
           disabled={submitting}
-          className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#C2522D] px-4 py-3.5 text-sm font-semibold text-white shadow-md shadow-[#C2522D]/20 transition hover:bg-[#9F3E1E] disabled:opacity-60"
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#C2522D] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#9F3E1E] disabled:opacity-60"
         >
           {submitting ? (
             <>
@@ -325,12 +325,11 @@ export function VoiceDropSheet({
               Saving...
             </>
           ) : (
-            <>
-              <Sparkles className="h-4 w-4" />
+            <span>
               {appMode === "live"
-                ? "Process with Sarvam Saaras v4"
-                : "Add to Family Feed (Demo Mode)"}
-            </>
+                ? "Send to family circle"
+                : "Add to family circle (Demo)"}
+            </span>
           )}
         </button>
       </div>

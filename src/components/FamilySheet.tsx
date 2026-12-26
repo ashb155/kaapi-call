@@ -153,9 +153,9 @@ export function FamilySheet({
       <div className="no-scrollbar max-h-[88dvh] w-full max-w-[430px] overflow-y-auto rounded-t-3xl border border-[#E8DCCA] bg-[#FAF5EC] p-5 shadow-2xl md:rounded-3xl">
         <div className="mb-4 flex items-start justify-between">
           <div>
-            <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#2F6B55]">
+            <p className="flex items-center gap-1.5 text-[11px] font-medium text-[#2F6B55]">
               <Users className="h-3.5 w-3.5" />
-              Family Circle
+              Family circle
             </p>
             <h2 className="font-display text-2xl font-semibold text-[#231A14]">
               Manage People
@@ -176,8 +176,8 @@ export function FamilySheet({
 
         {/* Rename Family Circle */}
         <div className="mb-4 rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3">
-          <label className="mb-1 block text-[10px] font-bold uppercase tracking-[0.14em] text-[#6E5B4B]">
-            Circle Name · Invite Code: {family?.code || "KAAPI-2026"}
+          <label className="mb-1.5 block text-[11px] font-medium text-[#6E5B4B]">
+            Circle name · Code {family?.code || "KAAPI-2026"}
           </label>
           <div className="flex gap-2">
             <input
