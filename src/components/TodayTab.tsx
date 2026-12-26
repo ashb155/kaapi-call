@@ -6,6 +6,7 @@ import { getDaysUntilSundayLabel, LANGUAGES } from "@/lib/languages";
 import { fetchAs, newId, useDraft } from "@/lib/drafts";
 import { downloadReminderIcs, formatReminderWhen } from "@/lib/reminders";
 import { canUse } from "@/lib/features";
+import { TOO_LONG } from "@/lib/note-length";
 import { useUnsent } from "@/lib/phone-store";
 import { othersWaiting, unsavedIn, waitingBoxes } from "@/lib/recap-box";
 import { eveningFor, formatBoth, isTimeZone } from "@/lib/when";
@@ -285,6 +286,7 @@ export function TodayTab({
           <AfterCall
             key={openCall.id}
             meId={meId}
+            kind={session.kind}
             call={openCall}
             member={memberMap.get(openCall.memberId)}
             onData={onData}
@@ -714,14 +716,19 @@ export function TodayTab({
                 )}
                 {note.status === "failed" && (
                   <div className="flex items-center justify-between gap-2 text-sm text-[#8A3416]">
-                    <span>We couldn&apos;t read this one.{note.audioUrl && " Tap to listen."}</span>
-                    <button
-                      type="button"
-                      onClick={() => onRetryNote(note.id)}
-                      className={`${BUTTON} shrink-0 bg-[#9F3E1E] text-white`}
-                    >
-                      Try again
-                    </button>
+                    <span>
+                      {note.failReason === "too_long" ? TOO_LONG : "We couldn't read this one."}
+                      {note.audioUrl && " Tap to listen."}
+                    </span>
+                    {note.failReason !== "too_long" && (
+                      <button
+                        type="button"
+                        onClick={() => onRetryNote(note.id)}
+                        className={`${BUTTON} shrink-0 bg-[#9F3E1E] text-white`}
+                      >
+                        Try again
+                      </button>
+                    )}
                   </div>
                 )}
                 {translated && (

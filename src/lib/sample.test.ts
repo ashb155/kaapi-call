@@ -6,6 +6,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, afterEach, before, beforeEach, mock, test } from "node:test";
 import { API, call } from "./call-route.fixture";
+import { longest, whyStopped } from "./note-length";
 import { splitSentences, type RadarCard } from "./radar";
 import { SEED_EPISODE, SEED_EPISODE_KN, SEED_FAMILY, SEED_MEMORIES, SEED_NOTES } from "./seed";
 import type { FamilyMember, VoiceNote } from "./types";
@@ -20,6 +21,8 @@ let sql: DatabaseSync;
 let spoken: string[]; // what Sarvam was asked to say
 let asked = 0; // of Sarvam, in any way
 let down = false;
+let heard: string | null; // what it hears. null for a recording over 30 seconds, which only its batch job takes.
+let urls: string[];
 
 before(async () => {
   process.env.DATA_DIR = dataDir;
@@ -40,11 +43,18 @@ beforeEach(() => {
   spoken = [];
   asked = 0;
   down = false;
+  heard = HEARD;
+  urls = [];
   globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
     const u = String(url);
     asked++;
-    if (down) return new Response("down", { status: 500 });
-    if (u.endsWith("/speech-to-text")) return Response.json({ transcript: HEARD, language_code: "en-IN" });
+    urls.push(u.replace("https://api.sarvam.ai", ""));
+    if (down || u.includes("/speech-to-text/job/")) return new Response("down", { status: 500 });
+    if (u.endsWith("/speech-to-text")) {
+      return heard === null
+        ? Response.json({ error: { message: "Audio duration exceeds the maximum limit of 30 seconds." } }, { status: 400 })
+        : Response.json({ transcript: heard, language_code: "en-IN" });
+    }
     const body = JSON.parse(String(init?.body));
     if (u.endsWith("/chat/completions")) {
       return Response.json({ choices: [{ message: { content: JSON.stringify({ sentence: 1, days: 2 }) } }] });
@@ -604,7 +614,7 @@ test("one request of a sample can't be huge, and a real family's can be as big a
   const v = await visit();
   const real = await enter(await startFamily());
   const { callId } = await (await call("api/calls", { cookie: v.cookie, json: { memberId: v.id("Ajji"), outcome: "spoke" } })).json();
-  const big = () => new Blob([new Uint8Array(3 * MB + 1)], { type: "audio/webm" });
+  const big = () => new Blob([new Uint8Array(2 * MB + 1)], { type: "audio/webm" });
   const long = "x".repeat(2001);
   const recap = (form: Record<string, string | Blob>) => call("api/calls/recap", { cookie: v.cookie, form: { memberId: v.id("Ajji"), callId, ...form } });
   asked = 0;
@@ -620,8 +630,66 @@ test("one request of a sample can't be huge, and a real family's can be as big a
   }
   assert.equal(asked, 0);
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM sample_costs").get()!.n, 0);
-  assert.equal((await send(v.cookie, { file: new Blob([new Uint8Array(3 * MB)], { type: "audio/webm" }), demoText: "x".repeat(2000) })).status, 200);
+  assert.equal((await send(v.cookie, { file: new Blob([new Uint8Array(2 * MB)], { type: "audio/webm" }), demoText: "x".repeat(2000) })).status, 200);
   assert.equal((await send(real.cookie, { file: big(), demoText: long })).status, 200);
+});
+
+test("a sample's recording over 30 seconds goes no further than Sarvam's own refusal, also when it is tried again", async () => {
+  const v = await visit();
+  const ajji = v.id("Ajji");
+  const { callId } = await (await call("api/calls", { cookie: v.cookie, json: { memberId: ajji, outcome: "spoke" } })).json();
+  const note = async (id: string) => (await getState(v.cookie)).notes.find((n: VoiceNote) => n.id === id) as VoiceNote;
+  const recap = async () => (await getState(v.cookie)).callLogs[0].recaps[0];
+  const quick = "/speech-to-text";
+
+  heard = null; // 40 seconds, whatever the phone says
+  urls = [];
+  const sent = (await (await send(v.cookie, { memberId: ajji, durationSec: "3" })).json()).note;
+  assert.deepEqual(urls, [quick]); // no batch job, no reading, no translation
+  assert.deepEqual([(await note(sent.id)).status, (await note(sent.id)).failReason, (await note(sent.id)).originalTranscript], ["failed", "too_long", ""]);
+  await call("api/calls/recap", { cookie: v.cookie, form: { memberId: ajji, callId, file: recording(), text: "Typed." } });
+  assert.deepEqual([(await recap()).status, (await recap()).failReason, (await recap()).text], ["failed", "too_long", "Typed."]);
+  await call("api/voice-note/[id]/retry", { cookie: v.cookie, method: "POST", params: { id: sent.id } });
+  await call("api/calls/recap/[id]/retry", { cookie: v.cookie, method: "POST", params: { id: (await recap()).id } });
+  assert.deepEqual(urls, [quick, quick, quick, quick]);
+  // One that a restart stopped half way is tried again under the same rule
+  sql.prepare("UPDATE voice_notes SET status = 'failed', fail_reason = 'interrupted' WHERE id = ?").run(sent.id);
+  await call("api/voice-note/[id]/retry", { cookie: v.cookie, method: "POST", params: { id: sent.id } });
+  assert.deepEqual([urls.length, urls.at(-1), (await note(sent.id)).failReason], [5, quick, "too_long"]);
+  // Nothing is left to try again: a recap keeps the words typed with it
+  await call("api/calls/recap/[id]/dismiss", { cookie: v.cookie, method: "POST", params: { id: (await recap()).id } });
+  assert.deepEqual([(await recap()).status, (await recap()).text], ["ready", "Typed."]);
+
+  // A second wall: more words than half a minute holds
+  heard = "x".repeat(2001);
+  urls = [];
+  const wordy = (await (await send(v.cookie)).json()).note;
+  assert.deepEqual([urls, (await note(wordy.id)).failReason], [[quick], "too_long"]);
+
+  // A real family still takes the long way
+  const real = await enter(await startFamily());
+  heard = null;
+  urls = [];
+  await send(real.cookie);
+  assert.deepEqual(urls, [quick, "/speech-to-text/job/v1"]);
+  heard = "x".repeat(2001);
+  await send(real.cookie);
+  assert.equal((await getState(real.cookie)).notes[0].status, "ready");
+});
+
+test("a sample's recorder stops at 25 seconds and says so, and a real family's at 2 minutes", () => {
+  assert.deepEqual([longest("sample"), longest("real")], [25, 120]);
+  assert.match(whyStopped("sample", 25), /25 second limit in a sample.*kept/);
+  assert.match(whyStopped("real", 120), /2 minute limit.*kept/);
+  assert.match(whyStopped("real", 25), /microphone stopped/);
+  assert.match(whyStopped("sample", 3), /microphone stopped/);
+  // Every recorder and every reason goes through these two
+  const dir = path.join(__dirname, "../components");
+  for (const f of fs.readdirSync(dir).filter((f) => /(?<!test)\.tsx$/.test(f))) {
+    const source = fs.readFileSync(path.join(dir, f), "utf8");
+    for (const [, seconds] of source.matchAll(/useRecorder\(\{ maxSeconds: ([^}]*) \}/g)) assert.match(seconds, /^longest\(/, f);
+    assert.doesNotMatch(source, /whyItStopped|NOTE_SECONDS/, f);
+  }
 });
 
 test("only what the app itself plays is shared: anything else stays in its copy and goes with it", async () => {

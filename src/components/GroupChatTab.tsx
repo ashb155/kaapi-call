@@ -25,11 +25,12 @@ import {
   waitingNotes,
   type UnsentRecording,
 } from "@/lib/note-box";
+import { longest, TOO_LONG, whyStopped } from "@/lib/note-length";
 import { useUnsent } from "@/lib/phone-store";
 import { translateOnce } from "@/lib/translate-once";
 import type { Session } from "@/lib/session";
 import { TOO_BIG, type FamilyMember, type SupportedLang, type VoiceNote } from "@/lib/types";
-import { clock, NOTE_SECONDS, recordClip, RECORDER_ERRORS, useRecorder, useRest, whyItStopped } from "@/lib/use-recorder";
+import { clock, recordClip, RECORDER_ERRORS, useRecorder, useRest } from "@/lib/use-recorder";
 import { ListenHere } from "./AfterCall";
 import { Problem, useProblem } from "./Message";
 import { QUIET, SAMPLE_TAG, SAMPLE_VOICE } from "./RadarCard";
@@ -92,7 +93,7 @@ export function GroupChatTab({
   const waiting = waitingNotes(meId);
   const [senderId, setSenderId] = useState(meId);
   const [text, setText] = useDraft(meId, "group");
-  const rec = useRecorder({ maxSeconds: NOTE_SECONDS });
+  const rec = useRecorder({ maxSeconds: longest(session.kind) });
   const recording = rec.state === "recording";
   const [resting, rest] = useRest();
   const [sending, setSending] = useState(false);
@@ -205,7 +206,7 @@ export function GroupChatTab({
     if (stopTapped.current) return sendRecording(recording);
     keepNote(recording);
     if (leftTabRef.current) onNotSent();
-    else problemWith(`${whyItStopped(clip.seconds)} Tap Send below.`, recording.id);
+    else problemWith(`${whyStopped(session.kind, clip.seconds)} Tap Send below.`, recording.id);
   }
 
   function handleFileAttach(e: React.ChangeEvent<HTMLInputElement>) {
@@ -441,14 +442,19 @@ export function GroupChatTab({
                   )}
                   {note.status === "failed" && (
                     <div className="flex items-center justify-between gap-2 text-xs text-[#9F3E1E]">
-                      <span>We couldn&apos;t read this one.{note.audioUrl && " Tap to listen."}</span>
-                      <button
-                        type="button"
-                        onClick={() => onRetryNote(note.id)}
-                        className="shrink-0 min-h-11 rounded-xl bg-[#C2522D] px-3 text-xs font-semibold text-white"
-                      >
-                        Try again
-                      </button>
+                      <span>
+                        {note.failReason === "too_long" ? TOO_LONG : "We couldn't read this one."}
+                        {note.audioUrl && " Tap to listen."}
+                      </span>
+                      {note.failReason !== "too_long" && (
+                        <button
+                          type="button"
+                          onClick={() => onRetryNote(note.id)}
+                          className="shrink-0 min-h-11 rounded-xl bg-[#C2522D] px-3 text-xs font-semibold text-white"
+                        >
+                          Try again
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -599,6 +605,9 @@ export function GroupChatTab({
             </form>
           );
         })}
+        {session.kind === "sample" && (
+          <p className="mb-1.5 text-xs text-[#6E5B4B]">In a sample you can record up to 25 seconds.</p>
+        )}
         {othersNotes(meId) && (
           <p className="mb-2 rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] px-2.5 py-1.5 text-sm text-[#231A14]">
             Someone else&apos;s recording is waiting on this phone. Open their link here to send it.

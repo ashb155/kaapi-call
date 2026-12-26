@@ -118,7 +118,7 @@ Render asks for these values only when the Blueprint is first created. If the se
 ### The sample family
 
 - Give a judge the address ending in `/try`. One tap makes a sample family of their own. It is deleted, with its recordings, 24 hours after it was made, when the next one is made or the server starts.
-- To cap what samples cost, each takes 10 new notes, recaps and retries, and all together take 40 a day. Set `SAMPLE_NOTES_A_DAY` to change the 40. Reading aloud and translating stop at 8,000 characters a day in one sample and 40,000 in all. Real families don't share these limits.
+- To cap what samples cost, each takes 10 new notes, recaps and retries, and all together take 40 a day. Set `SAMPLE_NOTES_A_DAY` to change the 40. Reading aloud and translating stop at 8,000 characters a day in one sample and 40,000 in all. A recording in a sample is 30 seconds long at most. Real families don't share these limits.
 - One address can open 20 samples and start 5 families an hour, counted by the same `X-Forwarded-For` entry as in step 5 above.
 
 ### The shared password

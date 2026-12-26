@@ -3,8 +3,8 @@ import { spendInSample } from "./db";
 import type { Session } from "./session";
 
 const MAX_CHARACTERS = 2000;
-// The app's own 2 minutes are up to 2.9 MB on an iPhone, which records at 192 kbit/s
-const MAX_BYTES = 3 * 1024 * 1024;
+// The 25 seconds that a sample records are 0.6 MB at most, on an iPhone. How long it is, Sarvam checks: see process-note.ts.
+const MAX_BYTES = 2 * 1024 * 1024;
 
 const USED_UP = {
   notes: {
@@ -34,7 +34,7 @@ export function overBudget(
   }
   // Its size, because the length the phone claims proves nothing
   if (audio && audio.size > MAX_BYTES) {
-    return NextResponse.json({ error: "In a sample, a recording can have 3 MB at most." }, { status: 413 });
+    return NextResponse.json({ error: "In a sample, a recording can have 2 MB at most." }, { status: 413 });
   }
   const over = spendInSample(session.familyId, what, what === "notes" ? 1 : words.length);
   return over && NextResponse.json({ error: `${USED_UP[what][over]} You can still look around.` }, { status: 429 });

@@ -867,6 +867,10 @@ export function spendInSample(familyId: string, what: keyof typeof SAMPLE_SHARE,
   return null;
 }
 
+/** What the database says, whatever a request claims. */
+export const isSampleFamily = (familyId: string): boolean =>
+  getDb().prepare("SELECT 1 FROM families WHERE id = ? AND kind = 'sample'").get(familyId) !== undefined;
+
 /** A sample's token says that it is one, so that its visitor can still be told it ended once it is deleted. */
 export const isSampleToken = (token: string) => token.startsWith(COPY);
 
@@ -1236,7 +1240,7 @@ export function dismissRecap(familyId: string, id: string): void {
   const res = getDb()
     .prepare(
       `UPDATE recaps SET status = 'ready', fail_reason = NULL
-       WHERE family_id = ? AND id = ? AND status = 'failed' AND fail_reason = 'no_speech'`
+       WHERE family_id = ? AND id = ? AND status = 'failed' AND fail_reason IN ('no_speech', 'too_long')`
     )
     .run(familyId, id);
   if (Number(res.changes) > 0) emitLiveUpdate(familyId, "calls");
