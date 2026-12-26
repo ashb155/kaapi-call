@@ -2,6 +2,7 @@ import { forgetDrafts, sendsEnded } from "./drafts";
 import { forgetNotes } from "./note-box";
 import { dropSampleRows, endSamples } from "./phone-store";
 import { forgetRecaps } from "./recap-box";
+import { forgetStories } from "./story-box";
 
 const DAY_MS = 24 * 3600_000;
 
@@ -23,6 +24,7 @@ export async function forgetSamples(open: string | null, all: boolean): Promise<
   for (const meId of ended) {
     forgetDrafts(meId);
     forgetNotes(meId);
+    forgetStories(meId);
     forgetRecaps(meId);
   }
   await looked;

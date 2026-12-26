@@ -156,7 +156,7 @@ const SAMPLE_LANGUAGES: SupportedLang[] = ["en-IN", "kn-IN", "hi-IN"];
 const SAMPLE_HEARD_MAX = 800;
 
 /** Speech to text for a saved recording. In a sample it takes 30 seconds at most, or throws TooLong. */
-async function hear(familyId: string, audioUrl: string, language: SupportedLang | "unknown"): Promise<SttResult> {
+export async function hear(familyId: string, audioUrl: string, language: SupportedLang | "unknown"): Promise<SttResult> {
   const media = resolveMediaUrl(audioUrl);
   if (!media) throw new Error("The recording is missing from disk");
   const sample = isSampleFamily(familyId);
@@ -188,7 +188,7 @@ Voice note transcript: "${transcript}"`;
 }
 
 /** The real translations only. A language whose translation failed is left out. */
-async function translateInto(
+export async function translateInto(
   languages: SupportedLang[],
   input: string,
   from: SupportedLang

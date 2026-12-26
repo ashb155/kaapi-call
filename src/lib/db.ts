@@ -36,7 +36,9 @@ const HOUR_MS = 3600_000;
 const COPY_MS = 24 * HOUR_MS; // how long a copy lasts
 const COPIES_A_DAY = 200;
 /** What samples may use of Sarvam in 24 hours: one copy, and all of them together. SAMPLE_NOTES_A_DAY changes the 40. */
-const SAMPLE_SHARE = { notes: { copy: 10, day: 40 }, characters: { copy: 8000, day: 40_000 } };
+const SAMPLE_SHARE = { notes: { copy: 10, day: 40 }, characters: { copy: 8000, day: 40_000 },
+  // Real families only: each family's own count, and no total for all of them
+  memories: { copy: 20, day: Infinity } };
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 
 const SAMPLE_ZONE = "Asia/Kolkata"; // all of them live in India
@@ -232,11 +234,11 @@ function initSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL
     );
 
-    -- What samples used of Sarvam. A row stays when its note or its family is deleted, because it was paid for.
+    -- What samples used of Sarvam, and real families' memory readings. A row stays when its note or its family is deleted, because it was paid for.
     CREATE TABLE IF NOT EXISTS sample_costs (
       family_id TEXT NOT NULL,
       at TEXT NOT NULL,
-      what TEXT NOT NULL, -- 'notes' or 'characters'
+      what TEXT NOT NULL, -- 'notes', 'characters' or 'memories'
       amount INTEGER NOT NULL
     );
 
@@ -295,6 +297,7 @@ function initSchema(db: DatabaseSync): void {
     "call_logs ADD COLUMN caller_id TEXT NOT NULL DEFAULT ''",
     "call_reminders ADD COLUMN caller_id TEXT NOT NULL DEFAULT ''", // whose recap it came from
     "voice_notes ADD COLUMN sender_id TEXT NOT NULL DEFAULT ''", // whose link sent it. member_id is who speaks.
+    "memories ADD COLUMN story_id TEXT", // made on the phone, so a story sent twice is saved once
   ]) {
     try {
       db.exec(`ALTER TABLE ${column};`);
@@ -575,6 +578,29 @@ export function getMembers(familyId: string): FamilyMember[] {
 }
 
 /** When a reminder was last due. One that repeats comes round again even if nobody ticked it off. */
+function rowToMemory(r: Record<string, unknown>): MemoryItem {
+  const text = (value: unknown) => (value ? String(value) : undefined);
+  return {
+    id: String(r.id),
+    title: String(r.title),
+    yearLabel: String(r.year_label),
+    placeLabel: String(r.place_label),
+    memberId: String(r.member_id),
+    imageUrl: text(r.image_url),
+    illustrationKey: text(r.illustration_key) as MemoryItem["illustrationKey"],
+    extractedText: text(r.extracted_text),
+    docAiStatus: text(r.doc_ai_status) as MemoryItem["docAiStatus"],
+    interviewPrompt: JSON.parse(String(r.interview_prompt_json || "{}")),
+    storyLanguage: text(r.story_language) as SupportedLang | undefined,
+    storyTranscript: text(r.story_transcript),
+    storyTranslations: r.story_translations_json ? JSON.parse(String(r.story_translations_json)) : undefined,
+    storyAudioUrl: text(r.story_audio_url),
+    storyId: text(r.story_id),
+    createdAt: String(r.created_at),
+    sourceMode: String(r.source_mode) === "live" ? "live" : "demo",
+  };
+}
+
 function lastDue(reminder: CallReminder, now: Date, timeZone?: string): string {
   const due = new Date(reminder.dueAt);
   // Not due yet, or no date at all. The day after the last date there is doesn't exist, so don't ask for it.
@@ -650,30 +676,7 @@ export function getFullState(familyId: string, me?: string): {
   const memRows = db
     .prepare("SELECT * FROM memories WHERE family_id = ? ORDER BY created_at DESC")
     .all(familyId) as Array<Record<string, unknown>>;
-  const memories: MemoryItem[] = memRows.map((r) => ({
-    id: String(r.id),
-    title: String(r.title),
-    yearLabel: String(r.year_label),
-    placeLabel: String(r.place_label),
-    memberId: String(r.member_id),
-    imageUrl: r.image_url ? String(r.image_url) : undefined,
-    illustrationKey: r.illustration_key
-      ? (String(r.illustration_key) as MemoryItem["illustrationKey"])
-      : undefined,
-    extractedText: r.extracted_text ? String(r.extracted_text) : undefined,
-    docAiStatus: r.doc_ai_status
-      ? (String(r.doc_ai_status) as MemoryItem["docAiStatus"])
-      : undefined,
-    interviewPrompt: JSON.parse(String(r.interview_prompt_json || "{}")),
-    storyLanguage: r.story_language ? (String(r.story_language) as SupportedLang) : undefined,
-    storyTranscript: r.story_transcript ? String(r.story_transcript) : undefined,
-    storyTranslations: r.story_translations_json
-      ? JSON.parse(String(r.story_translations_json))
-      : undefined,
-    storyAudioUrl: r.story_audio_url ? String(r.story_audio_url) : undefined,
-    createdAt: String(r.created_at),
-    sourceMode: String(r.source_mode) === "live" ? "live" : "demo",
-  }));
+  const memories = memRows.map(rowToMemory);
 
   const recapRows = db
     .prepare("SELECT * FROM recaps WHERE family_id = ? ORDER BY created_at ASC")
@@ -1298,66 +1301,46 @@ export function insertMemoryRecord(familyId: string, memory: MemoryItem): void {
   emitLiveUpdate(familyId, "memories");
 }
 
-export function hasMemory(familyId: string, memoryId: string): boolean {
-  return Boolean(
-    getDb().prepare("SELECT 1 FROM memories WHERE family_id = ? AND id = ?").get(familyId, memoryId)
-  );
+export function getMemory(familyId: string, memoryId: string): MemoryItem | null {
+  const row = getDb().prepare("SELECT * FROM memories WHERE family_id = ? AND id = ?").get(familyId, memoryId);
+  return row ? rowToMemory(row as Record<string, unknown>) : null;
 }
 
-export function attachMemoryStoryRecord(
+/** What Vision made of the writing. Does nothing if the card is gone by now. */
+export function setMemoryText(familyId: string, memoryId: string, status: MemoryItem["docAiStatus"], text?: string): void {
+  const saved = getDb()
+    .prepare("UPDATE memories SET doc_ai_status = ?, extracted_text = ? WHERE family_id = ? AND id = ?")
+    .run(status ?? null, text ?? null, familyId, memoryId);
+  if (Number(saved.changes) > 0) emitLiveUpdate(familyId, "memories");
+}
+
+/** The recording, before anything is read. False if the card is gone or has a story: nobody's is overwritten. */
+export function attachStoryAudio(familyId: string, memoryId: string, storyId: string, url: string): boolean {
+  const saved = getDb()
+    .prepare(
+      `UPDATE memories SET story_id = ?, story_audio_url = ?
+       WHERE family_id = ? AND id = ? AND story_audio_url IS NULL AND story_transcript IS NULL`
+    )
+    .run(storyId, url, familyId, memoryId);
+  if (Number(saved.changes) > 0) emitLiveUpdate(familyId, "memories");
+  return Number(saved.changes) > 0;
+}
+
+/** The words of that recording. False if the card no longer exists or has other audio. */
+export function finishStory(
   familyId: string,
   memoryId: string,
-  payload: {
-    storyLanguage: SupportedLang;
-    storyTranscript: string;
-    storyTranslations: Partial<Record<SupportedLang, string>>;
-    storyAudioUrl?: string;
-    sourceMode: "live" | "demo";
-  }
-): MemoryItem | null {
-  const db = getDb();
-  db.prepare(`
-    UPDATE memories
-    SET story_language = ?, story_transcript = ?, story_translations_json = ?, story_audio_url = ?, source_mode = ?
-    WHERE family_id = ? AND id = ?
-  `).run(
-    payload.storyLanguage,
-    payload.storyTranscript,
-    JSON.stringify(payload.storyTranslations),
-    payload.storyAudioUrl ?? null,
-    payload.sourceMode,
-    familyId,
-    memoryId
-  );
-
-  const r = db
-    .prepare("SELECT * FROM memories WHERE family_id = ? AND id = ?")
-    .get(familyId, memoryId) as Record<string, unknown> | undefined;
-  if (!r) return null;
-  return {
-    id: String(r.id),
-    title: String(r.title),
-    yearLabel: String(r.year_label),
-    placeLabel: String(r.place_label),
-    memberId: String(r.member_id),
-    imageUrl: r.image_url ? String(r.image_url) : undefined,
-    illustrationKey: r.illustration_key
-      ? (String(r.illustration_key) as MemoryItem["illustrationKey"])
-      : undefined,
-    extractedText: r.extracted_text ? String(r.extracted_text) : undefined,
-    docAiStatus: r.doc_ai_status
-      ? (String(r.doc_ai_status) as MemoryItem["docAiStatus"])
-      : undefined,
-    interviewPrompt: JSON.parse(String(r.interview_prompt_json || "{}")),
-    storyLanguage: r.story_language ? (String(r.story_language) as SupportedLang) : undefined,
-    storyTranscript: r.story_transcript ? String(r.story_transcript) : undefined,
-    storyTranslations: r.story_translations_json
-      ? JSON.parse(String(r.story_translations_json))
-      : undefined,
-    storyAudioUrl: r.story_audio_url ? String(r.story_audio_url) : undefined,
-    createdAt: String(r.created_at),
-    sourceMode: String(r.source_mode) === "live" ? "live" : "demo",
-  };
+  url: string,
+  story: Pick<MemoryItem, "storyLanguage" | "storyTranscript" | "storyTranslations">
+): boolean {
+  const saved = getDb()
+    .prepare(
+      `UPDATE memories SET story_language = ?, story_transcript = ?, story_translations_json = ?
+       WHERE family_id = ? AND id = ? AND story_audio_url = ?`
+    )
+    .run(story.storyLanguage ?? null, story.storyTranscript ?? null, JSON.stringify(story.storyTranslations ?? {}), familyId, memoryId, url);
+  if (Number(saved.changes) > 0) emitLiveUpdate(familyId, "memories");
+  return Number(saved.changes) > 0;
 }
 
 export function updateFamilyName(familyId: string, name: string): FamilyProfile {
@@ -1453,6 +1436,9 @@ export function deleteMember(familyId: string, memberId: string): boolean {
       memberId
     );
     db.prepare("DELETE FROM links WHERE family_id = ? AND member_id = ?").run(familyId, memberId);
+    // Their memory cards go too, with the photos, recordings and clips
+    const theirs = db.prepare("SELECT id FROM memories WHERE family_id = ? AND member_id = ?").all(familyId, memberId);
+    for (const { id } of theirs as { id: string }[]) deleteMemory(familyId, id).urls.forEach(deleteMediaByUrl);
     emitLiveUpdate(familyId, "members"); // their open live updates stop
     return true;
   }
@@ -1465,14 +1451,7 @@ export function deleteVoiceNote(familyId: string, noteId: string): { deleted: bo
   const note = getVoiceNote(familyId, noteId);
   if (!note) return { deleted: false, urls: [] };
 
-  // Its words read aloud, found by how they begin. Sharing a beginning only means a clip is made again.
-  const clips = [note.originalTranscript, ...Object.values(note.translations)].flatMap((words) =>
-    (
-      db
-        .prepare("DELETE FROM tts_cache WHERE family_id = ? AND text_preview = ? RETURNING audio_url")
-        .all(familyId, ttsPreview(words)) as { audio_url: string }[]
-    ).map((r) => r.audio_url)
-  );
+  const clips = dropClips(familyId, [note.originalTranscript, ...Object.values(note.translations)]);
   // An old AI-written card repeats what the note said
   db.prepare("DELETE FROM call_nudges WHERE family_id = ? AND linked_note_id = ?").run(familyId, noteId);
   db.prepare("DELETE FROM voice_notes WHERE family_id = ? AND id = ?").run(familyId, noteId);
@@ -1480,28 +1459,22 @@ export function deleteVoiceNote(familyId: string, noteId: string): { deleted: bo
   return { deleted: true, urls: note.audioUrl ? [note.audioUrl, ...clips] : clips };
 }
 
-export function deleteMemory(familyId: string, memoryId: string): {
-  deleted: boolean;
-  imageUrl?: string | null;
-  storyAudioUrl?: string | null;
-} {
-  const db = getDb();
-  const row = db
-    .prepare("SELECT image_url, story_audio_url FROM memories WHERE family_id = ? AND id = ?")
-    .get(familyId, memoryId) as
-    | { image_url?: string | null; story_audio_url?: string | null }
-    | undefined;
-  if (!row) return { deleted: false };
+/** Deletes a card and everything made from it. The files at `urls` are the caller's to delete. */
+export function deleteMemory(familyId: string, memoryId: string): { deleted: boolean; urls: string[] } {
+  const memory = getMemory(familyId, memoryId);
+  if (!memory) return { deleted: false, urls: [] };
+  const clips = dropClips(familyId, [memory.storyTranscript, memory.extractedText, ...Object.values(memory.storyTranslations ?? {})]);
+  getDb().prepare("DELETE FROM memories WHERE family_id = ? AND id = ?").run(familyId, memoryId);
+  emitLiveUpdate(familyId, "memories");
+  return { deleted: true, urls: [memory.imageUrl, memory.storyAudioUrl, ...clips].filter((url) => url !== undefined) };
+}
 
-  db.prepare("DELETE FROM memories WHERE family_id = ? AND id = ?").run(
-    familyId,
-    memoryId
+/** Words read aloud, found by how they begin. Sharing a beginning only means a clip is made again. */
+function dropClips(familyId: string, texts: (string | undefined)[]): string[] {
+  const drop = getDb().prepare("DELETE FROM tts_cache WHERE family_id = ? AND text_preview = ? RETURNING audio_url");
+  return texts.flatMap((words) =>
+    words ? (drop.all(familyId, ttsPreview(words)) as { audio_url: string }[]).map((r) => r.audio_url) : []
   );
-  return {
-    deleted: true,
-    imageUrl: row.image_url ?? null,
-    storyAudioUrl: row.story_audio_url ?? null,
-  };
 }
 
 const ttsPreview = (text: string) => text.trim().slice(0, 80);

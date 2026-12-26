@@ -13,6 +13,7 @@ import { load, markSample, useUnsent, wouldLose } from "@/lib/phone-store";
 import { flushWords, hasRecording, restoreRecaps, savedWith, settleRecaps } from "@/lib/recap-box";
 import type { RadarCard } from "@/lib/radar";
 import { forgetSamples } from "@/lib/sample-leftovers";
+import { hasStories, restoreStories, settleStories, waitingStories } from "@/lib/story-box";
 import { say as sayNow } from "@/lib/say";
 import type { Session } from "@/lib/session";
 import type {
@@ -392,12 +393,15 @@ export function KaapiCallApp() {
     load(meId).then((rows) => {
       restoreNotes(rows);
       restoreRecaps(rows);
+      restoreStories(rows);
       setRestored((n) => n + 1);
     });
   }, [meId]);
   useEffect(() => {
     if (restored && waitingNotes(meId).length) say("A recording wasn't sent yet. It is in Notes.");
+    else if (restored && waitingStories(meId).length) say("A story wasn't sent yet. It is in Memories.");
   }, [restored]);
+  useEffect(() => settleStories(memories), [memories, restored]);
 
   const show = mine((d: FamilyData & { memories?: MemoryItem[] }) => {
     if (Array.isArray(d.members)) setMembers(d.members);
@@ -835,7 +839,6 @@ export function KaapiCallApp() {
                   members={members}
                   displayLang={displayLang}
                   seniorMode={seniorMode}
-                  appMode={appMode}
                   onMemoriesUpdated={mine((updated, msg) => {
                     setMemories(updated);
                     hydrateFromBackend();
@@ -937,7 +940,7 @@ export function KaapiCallApp() {
                 ? "This phone can't show your family any more. Open your private link again."
                 : "Enter the site password again."}
             {locked !== "ended" &&
-              (hasNotes() || hasRecording()) &&
+              (hasNotes() || hasRecording() || hasStories()) &&
               " Your recording is kept here. Come back to this tab to send it."}
           </span>
           <a

@@ -1,130 +1,83 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import { getFullState, getMemberById, insertMemoryRecord } from "@/lib/db";
-import {
-  chatCompletionJson,
-  hasSarvamKey,
-  parseDocumentWithVision,
-  translateText,
-} from "@/lib/sarvam";
-import { saveUploadedMedia } from "@/lib/storage";
+import { getFullState, getMemberById, insertMemoryRecord, setMemoryText } from "@/lib/db";
+import { MEMORY_QUESTION } from "@/lib/memory-text";
+import { overBudget } from "@/lib/sample-budget";
+import { hasSarvamKey, parseDocumentWithVision } from "@/lib/sarvam";
+import { deleteMediaByUrl, saveUploadedMedia } from "@/lib/storage";
 import { privateRoute } from "@/lib/session";
-import type { MemoryItem, SupportedLang } from "@/lib/types";
+import { MAX_UPLOAD_BYTES, type MemoryItem } from "@/lib/types";
 
-interface PromptResult {
-  promptEn: string;
+/** JPG, PNG or WebP, told by the file's first bytes. A phone's word for it proves nothing. */
+async function imageType(file: Blob): Promise<string | null> {
+  const head = Buffer.from(await file.slice(0, 12).arrayBuffer()).toString("latin1");
+  if (head.startsWith("\xff\xd8\xff")) return "image/jpeg";
+  if (head.startsWith("\x89PNG\r\n\x1a\n")) return "image/png";
+  return head.startsWith("RIFF") && head.slice(8) === "WEBP" ? "image/webp" : null;
 }
 
-export const POST = privateRoute({ feature: ["memories", "change"], body: "form" }, async ({ session, body: formData }) => {
+const refuse = (status: number, error: string) => NextResponse.json({ error }, { status });
+
+export const POST = privateRoute({ feature: ["memories", "change"], body: "form" }, async ({ session, body: form }) => {
   try {
-    const file = formData.get("file");
-    const title = String(formData.get("title") || "Untitled Family Memory").trim();
-    const yearLabel = String(formData.get("yearLabel") || "Old Photo").trim();
-    const placeLabel = String(formData.get("placeLabel") || "Family Archive").trim();
-    const memberId = String(formData.get("memberId") || "");
-    const dbMember = getMemberById(session.familyId, memberId);
-    if (!dbMember) {
-      return NextResponse.json({ error: "Family member not found" }, { status: 404 });
+    const field = (name: string) => String(form.get(name) ?? "").trim();
+    const title = field("title");
+    if (!title) return refuse(400, "Give this photo or letter a short title.");
+    if (title.length > 120) return refuse(400, "A title can have 120 characters at most.");
+    const memberId = field("memberId");
+    const member = getMemberById(session.familyId, memberId);
+    if (!member) return refuse(404, "Family member not found");
+
+    const sent = form.get("file");
+    let photo: Blob | undefined;
+    if (sent instanceof Blob && sent.size > 0) {
+      if (sent.size > MAX_UPLOAD_BYTES) return refuse(413, "That photo is too big. Pick one under 15 MB.");
+      const type = await imageType(sent);
+      if (!type) return refuse(400, "Pick a JPG, PNG or WebP picture.");
+      photo = new Blob([await sent.arrayBuffer()], { type });
     }
-    const memberName = dbMember.name.split(" ")[0];
-    const language = (String(formData.get("language") || dbMember.preferredLang) as SupportedLang);
-    const hasImageTextHint = String(formData.get("hasTextHint") || "true") === "true";
-
-    let savedImageUrl: string | undefined;
-    if (file instanceof Blob && file.size > 0) {
-      const filename = file instanceof File ? file.name : "memory.jpg";
-      const saved = await saveUploadedMedia("memories", file, filename);
-      savedImageUrl = saved.url;
+    const imageUrl = photo && (await saveUploadedMedia("memories", photo)).url;
+    if (!getMemberById(session.familyId, memberId)) {
+      deleteMediaByUrl(imageUrl); // removed while the photo arrived
+      return refuse(404, "Family member not found");
     }
-
-    if (!hasSarvamKey()) {
-      const memory: MemoryItem = {
-        id: crypto.randomUUID(),
-        title,
-        yearLabel,
-        placeLabel,
-        memberId,
-        imageUrl: savedImageUrl,
-        extractedText: "",
-        docAiStatus: "demo",
-        interviewPrompt: {
-          "en-IN": `${memberName}, what's the one tiny detail you remember from "${title}" that nobody else knows?`,
-          "hi-IN": `${memberName}, "${title}" से जुड़ी कोई ऐसी प्यारी बात बताइए जो घर में बाकी किसी को नहीं पता?`,
-          "kn-IN": `${memberName}, "${title}" ಬಗ್ಗೆ ಮನೆಯಲ್ಲಿ ಬೇರೆ ಯಾರಿಗೂ ಗೊತ್ತಿಲ್ಲದ ಒಂದು ಸಿಹಿ ನೆನಪು ಹೇಳಿ!`,
-        },
-        createdAt: new Date().toISOString(),
-        sourceMode: "demo",
-      };
-      insertMemoryRecord(session.familyId, memory);
-      const state = getFullState(session.familyId, session.memberId);
-      return NextResponse.json({
-        mode: "demo",
-        memory,
-        memories: state.memories,
-        stats: state.stats,
-      });
-    }
-
-    let extractedText = "";
-    let docAiStatus: MemoryItem["docAiStatus"] = "skipped";
-
-    if (file instanceof Blob && file.size > 0 && hasImageTextHint) {
-      try {
-        const filename = file instanceof File ? file.name : "memory.jpg";
-        const parsed = await parseDocumentWithVision(file, filename, language);
-        extractedText = parsed.text;
-        docAiStatus = parsed.status === "parsed" ? "parsed" : "no_text";
-      } catch {
-        docAiStatus = "no_text";
-      }
-    } else if (file instanceof Blob && !hasImageTextHint) {
-      docAiStatus = "no_text";
-    }
-
-    let promptEn = `What is the favorite little story behind "${title}" (${yearLabel}, ${placeLabel}) that you want the younger generation to remember?`;
-
-    try {
-      const sys = `You are a gentle Indian family biographer for Kaapi & Call. Write ONE warm, specific interview question (max 22 words) to ask an elder about an uploaded family photo or letter. Return STRICT JSON ONLY: { "promptEn": "..." }`;
-      const usr = `Memory title: ${title}\nYear: ${yearLabel}\nPlace: ${placeLabel}\nAsking: ${memberName}\nText read by Sarvam Vision OCR (may be empty if plain photo): "${extractedText}"`;
-      const out = await chatCompletionJson<PromptResult>(sys, usr, 0.55);
-      if (out.promptEn) promptEn = out.promptEn;
-    } catch {
-      // keep default warm question
-    }
-
-    const [promptHi, promptKn] = await Promise.all([
-      translateText(promptEn, "en-IN", "hi-IN").catch(() => promptEn),
-      translateText(promptEn, "en-IN", "kn-IN").catch(() => promptEn),
-    ]);
 
     const memory: MemoryItem = {
       id: crypto.randomUUID(),
       title,
-      yearLabel,
-      placeLabel,
+      yearLabel: field("yearLabel").slice(0, 60),
+      placeLabel: field("placeLabel").slice(0, 60),
       memberId,
-      imageUrl: savedImageUrl,
-      extractedText: extractedText || undefined,
-      docAiStatus,
-      interviewPrompt: {
-        "en-IN": promptEn,
-        "hi-IN": promptHi,
-        "kn-IN": promptKn,
-      },
+      imageUrl,
+      docAiStatus: "skipped",
+      interviewPrompt: MEMORY_QUESTION,
       createdAt: new Date().toISOString(),
       sourceMode: "live",
     };
-
     insertMemoryRecord(session.familyId, memory);
+
+    // Only when they said there is writing on it. Without that, nothing goes to Sarvam.
+    let reason: string | undefined;
+    if (photo && field("hasTextHint") === "true") {
+      let read: Awaited<ReturnType<typeof parseDocumentWithVision>> | undefined;
+      const over = hasSarvamKey() ? overBudget(session, "memories") : null;
+      if (over) reason = (await over.json()).error;
+      else if (hasSarvamKey()) {
+        try {
+          read = await parseDocumentWithVision(photo, `memory.${photo.type.slice(6)}`, member.preferredLang);
+        } catch (err) {
+          console.error("Could not read the writing:", err instanceof Error ? err.name : err);
+        }
+      }
+      const status = read?.status === "parsed" ? "parsed" : read?.status === "no_text" ? "no_text" : "failed";
+      setMemoryText(session.familyId, memory.id, status, status === "parsed" ? read!.text : undefined);
+      if (status === "failed") reason = `The card is saved, but the writing couldn't be read. ${reason ?? ""}`.trim();
+    }
+
     const state = getFullState(session.familyId, session.memberId);
-    return NextResponse.json({
-      mode: "live",
-      memory,
-      memories: state.memories,
-      stats: state.stats,
-    });
+    return NextResponse.json({ reason, memories: state.memories, stats: state.stats });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to save memory";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("Could not save memory:", err instanceof Error ? err.name : err);
+    return refuse(500, "The memory wasn't saved. Please try again.");
   }
 });

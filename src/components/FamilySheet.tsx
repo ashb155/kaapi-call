@@ -353,7 +353,7 @@ export function FamilySheet({
                         onClick={() => handleDeleteMember(m.id, m.name)}
                         className="min-h-11 rounded-lg bg-[#C2522D] px-3 text-xs font-bold text-white"
                       >
-                        Remove?
+                        {isReal ? "Remove, with their memory cards?" : "Remove?"}
                       </button>
                     ) : (
                       <button

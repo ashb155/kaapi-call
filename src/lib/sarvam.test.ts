@@ -401,3 +401,15 @@ test("a failed first model is warned about without any words, key or link", asyn
   assert.match(warnings[3], /bulbul:v4-flash.*400 invalid_request_error/);
   assert.doesNotMatch(warnings.join(), /secret|test-key|https/i);
 });
+
+// The shape in docs.sarvam.ai/api-reference/doc-ai/job/results
+test("the writing on a photo is found where Sarvam puts it, in reading order", async () => {
+  const { writingIn } = await import("./sarvam");
+  const blocks = [
+    { block_id: "p1-b2", text: "<table><tr><td>Rice</td><td>2 cups</td></tr></table>", reading_order: 2 },
+    { block_id: "p1-b1", text: "Ajji's dosa", layout_tag: "section-title", reading_order: 1 },
+  ];
+  assert.equal(writingIn({ documents: [{ pages: [{ blocks }] }] }), "Ajji's dosa\nRice 2 cups");
+  assert.equal(writingIn({ documents: [{ pages: [{ blocks: [] }] }] }), "");
+  assert.equal(writingIn({}), "");
+});

@@ -22,14 +22,22 @@ const USED_UP = {
 /**
  * Every route that can make Sarvam do something asks this right before it does: `notes` for a note, a recap or a
  * retry of one, `characters` for speech or a translation. Gives the answer to send instead, or null to go on.
- * It counts at once, so requests sent at the same moment can't slip past. Real families always go on, uncounted.
+ * It counts at once, so requests sent at the same moment can't slip past. Real families go on uncounted,
+ * except for `memories`: a photo's writing or a story, 20 a day for each family.
  * sample.test.ts lists those routes, and fails when there is a new one.
  */
 export function overBudget(
   session: Session,
-  what: "notes" | "characters",
+  what: "notes" | "characters" | "memories",
   { words = "", audio }: { words?: string; audio?: Blob } = {}
 ): NextResponse | null {
+  // Memories are the one thing real families have a share of. A sample's cards are only looked at.
+  if (what === "memories") {
+    if (session.kind === "sample") return NextResponse.json({ error: "A sample's memories can only be looked at." }, { status: 403 });
+    return spendInSample(session.familyId, what, 1)
+      ? NextResponse.json({ error: "Your family has used its 20 readings for today. Try again tomorrow." }, { status: 429 })
+      : null;
+  }
   if (session.kind !== "sample") return null;
   const most = MAX_CHARACTERS[what];
   if (words.length > most) {

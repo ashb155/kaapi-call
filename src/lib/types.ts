@@ -151,16 +151,13 @@ export interface MemoryItem {
   imageUrl?: string; // uploaded photo data URL
   illustrationKey?: "mysuru-wedding" | "recipe-card" | "delhi-winter";
   extractedText?: string; // from Sarvam Vision Document AI
-  docAiStatus?: "parsed" | "no_text" | "demo" | "skipped";
-  interviewPrompt: Partial<Record<SupportedLang, string>> & {
-    "en-IN": string;
-    "hi-IN": string;
-    "kn-IN": string;
-  };
+  docAiStatus?: "parsed" | "no_text" | "failed" | "demo" | "skipped";
+  interviewPrompt: Partial<Record<SupportedLang, string>> & { "en-IN": string };
   storyLanguage?: SupportedLang;
   storyTranscript?: string;
   storyTranslations?: Partial<Record<SupportedLang, string>>;
   storyAudioUrl?: string;
+  storyId?: string; // made on the phone that recorded it
   createdAt: string;
   sourceMode: "live" | "demo";
 }

@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import type { UnsentRecording } from "./note-box";
+import type { UnsentStory } from "./story-box";
 import type { CallLogEntry } from "./types";
 
 // Keeps what someone recorded and the server hasn't confirmed on this phone, so a reload doesn't lose it.
-// note-box.ts and recap-box.ts hold what is on screen; this only stores and loads it. Each row belongs to
+// note-box.ts, story-box.ts and recap-box.ts hold what is on screen; this only stores and loads it. Each row belongs to
 // one person's id, and only that person's rows are ever shown.
 
 /** On a note that is only what was recorded so far: when that began, and whether a lock says that it still runs. */
@@ -15,6 +16,7 @@ export interface Talking {
 /** `sampleAt`: when a sample's visitor left it. Without it a row is a real family's, or from before there was a mark. */
 export type KeptRow = { id: string; meId: string; sampleAt?: number } & (
   | { kind: "note"; note: UnsentRecording; talking?: Talking }
+  | { kind: "story"; story: UnsentStory }
   | { kind: "recap"; call: CallLogEntry; text: string; audio: Blob | null }
   | { kind: "words"; call: CallLogEntry; text: string } // typed for a call, not saved yet
 );
@@ -149,7 +151,7 @@ export async function store(rows: KeptRow[], drop: string[] = []): Promise<void>
     .map((row) => (samples.has(row.meId) ? { ...row, sampleAt: Date.now() } : row));
   for (const row of rows) {
     gone.delete(row.id);
-    if (row.kind === "note" || (row.kind === "recap" && row.audio)) unstored.add(row.id);
+    if (row.kind === "note" || row.kind === "story" || (row.kind === "recap" && row.audio)) unstored.add(row.id);
   }
   for (const id of drop) {
     gone.add(id);
@@ -163,7 +165,9 @@ export async function store(rows: KeptRow[], drop: string[] = []): Promise<void>
         rows.map(async (row) =>
           row.kind === "note"
             ? { ...row, note: { ...row.note, audioBlob: await pack(row.note.audioBlob) } }
-            : row.kind === "recap"
+            : row.kind === "story"
+              ? { ...row, story: { ...row.story, audioBlob: await pack(row.story.audioBlob) } }
+              : row.kind === "recap"
               ? { ...row, audio: await pack(row.audio) }
               : row
         )
@@ -206,7 +210,9 @@ export async function load(meId: string, later?: () => void): Promise<KeptRow[]>
     .map((row) =>
       row.kind === "note"
         ? { ...row, note: { ...row.note, audioBlob: unpack(row.note.audioBlob) } }
-        : row.kind === "recap"
+        : row.kind === "story"
+          ? { ...row, story: { ...row.story, audioBlob: unpack(row.story.audioBlob) } }
+          : row.kind === "recap"
           ? { ...row, audio: unpack(row.audio) }
           : row
     );

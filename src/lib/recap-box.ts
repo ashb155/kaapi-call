@@ -141,7 +141,7 @@ export function forgetRecaps(meId: string): void {
 
 export function restoreRecaps(rows: KeptRow[]): void {
   for (const row of rows) {
-    if (row.kind === "note") continue;
+    if (row.kind !== "recap" && row.kind !== "words") continue;
     change(row.meId, row.call, (box) => {
       if (row.kind === "words") box.text ||= row.text;
       else if (row.id !== box.audioId && !box.items.some((i) => i.id === row.id)) {
