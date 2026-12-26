@@ -39,6 +39,17 @@ interface MemoriesTabProps {
 const FIELD = "min-h-11 w-full min-w-0 rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] px-3 py-2 text-sm focus:border-[#2F6B55] focus:outline-none";
 const SMALL = "inline-flex min-h-11 items-center gap-1 rounded-xl px-3 text-xs font-semibold disabled:opacity-60";
 
+/** Plays a recording that is only on this phone. */
+function KeptAudio({ blob }: { blob: Blob }) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    const made = URL.createObjectURL(blob);
+    setUrl(made);
+    return () => URL.revokeObjectURL(made);
+  }, [blob]);
+  return <audio src={url} controls className="mt-2 h-11 w-full" />;
+}
+
 export function MemoriesTab({
   meId,
   canChange,
@@ -181,6 +192,12 @@ export function MemoriesTab({
     }
   }
 
+  // Someone deleted the card while I was telling its story. Its Stop button is gone, so stop and keep what was said.
+  const cardGone = recordingId !== null && !memories.some((m) => m.id === recordingId);
+  useEffect(() => {
+    if (cardGone) recorder.stop();
+  }, [cardGone]);
+
   async function send(story: UnsentStory) {
     try {
       const answer = await sendStory(story);
@@ -226,6 +243,7 @@ export function MemoriesTab({
         {isSendingStory(story.id) ? "Saving your recording..." : why}
         {onlyHere(story.id) && " Keep this page open, or it is lost."}
       </p>
+      <KeptAudio blob={story.audioBlob} />
       {!isSendingStory(story.id) && (
         <div className="mt-2 flex flex-wrap gap-2">
           {canSend && (
@@ -454,7 +472,7 @@ export function MemoriesTab({
                     : waitingBox(story, "Not sent yet. Your recording is on this phone.", true)
                 )}
 
-                {canChange && !hasStory && !mine.length && (
+                {canChange && (isRecording || (!hasStory && !mine.length)) && (
                   <button
                     type="button"
                     onClick={() => (isRecording ? recorder.stop() : record(mem.id))}

@@ -491,7 +491,7 @@ export async function synthesizeSpeechDetailed(
 
 export interface DocParseResult {
   jobId: string;
-  status: "parsed" | "no_text" | "timeout";
+  status: "parsed" | "no_text" | "timeout" | "failed"; // no_text: it was read, and there is no writing
   text: string;
 }
 
@@ -520,7 +520,7 @@ export async function parseDocumentWithVision(
   const started = (await startRes.json()) as { job_id?: string };
   const jobId = started.job_id;
   if (!jobId) {
-    return { jobId: "", status: "no_text", text: "" };
+    return { jobId: "", status: "failed", text: "" };
   }
 
   // Poll up to ~20s for quick image OCR
@@ -541,7 +541,7 @@ export async function parseDocumentWithVision(
         headers: getHeaders(false),
       });
       if (!resultsRes.ok) {
-        return { jobId, status: "no_text", text: "" };
+        return { jobId, status: "failed", text: "" };
       }
       const resultsData = await resultsRes.json();
       const extracted = extractTextRecursively(resultsData).trim();
@@ -553,7 +553,7 @@ export async function parseDocumentWithVision(
     }
 
     if (st === "failed" || st === "rejected") {
-      return { jobId, status: "no_text", text: "" };
+      return { jobId, status: "failed", text: "" };
     }
   }
 
