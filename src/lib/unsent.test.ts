@@ -394,6 +394,23 @@ test("a recap survives reloads at every point, and is saved once", async () => {
   assert.equal(phone.rows.size, 0);
 });
 
+test("only an answer with a recap in it means saved", async () => {
+  const f = await spoken();
+  const page = openPage();
+  const real = globalThis.fetch;
+  page.keepRecording(f.me, f.log, new Blob(["one"], { type: "audio/webm" }));
+  for (const junk of ["{}", "[]", '{"ok":true}', '{"callLogs":[]}', '{"callLogs":[],"recap":{}}', "null", "<html>"]) {
+    globalThis.fetch = (async () => new Response(junk)) as typeof fetch;
+    let told = false;
+    await page.saveRecap(f.me, f.log, () => (told = true));
+    const box = page.boxOf(f.me, f.log.id);
+    assert.deepEqual([told, box?.items.length, Boolean(box?.problem)], [false, 1, true], junk);
+  }
+  globalThis.fetch = real;
+  await page.saveRecap(f.me, f.log, () => {});
+  assert.deepEqual(await f.recaps(), [["", "one"]]);
+});
+
 test("a recap recorded and not saved comes back after a reload, and its owner can remove it", async () => {
   const f = await spoken();
   let page = openPage();

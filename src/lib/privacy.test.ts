@@ -509,6 +509,47 @@ test("an elder sends a note as themselves, and sees only that it was sent", asyn
   assert.equal((await call("api/voice-note/[id]", { cookie, params: { id: note.id } })).status, 404);
 });
 
+test("an elder's link reaches three things only: sending a note, asking about their own, and their own page", async () => {
+  const { a, ajji } = await twoFamilies();
+  const cookie = await linkFor(a.cookie, ajji);
+  const open: string[] = [];
+  for (const { route, method, body } of await privateHandlers()) {
+    const res = await call(`api/${route}`, {
+      method,
+      params: { id: "x", category: "notes", filename: "x.webm" },
+      cookie,
+      json: body === "json" ? {} : undefined,
+      form: body === "form" ? {} : undefined,
+    });
+    if (res.status !== 403) open.push(`${method} ${route} ${res.status}`);
+  }
+  assert.deepEqual(open.sort(), ["GET elder 200", "GET voice-note/[id] 404", "POST voice-note 400"]);
+});
+
+test("the elder page gets a first name, a language and the family's name, and nothing else", async () => {
+  const { a, b, ajji } = await twoFamilies();
+  const cookie = await linkFor(a.cookie, ajji);
+  const res = await call("api/elder", { cookie });
+  const answer = await res.json();
+  assert.deepEqual(answer, { id: ajji, name: "Kamala", language: "kn-IN", family: "Alpha Household" });
+  assert.equal(res.headers.get("cache-control"), "private, no-store");
+
+  // Who may open the page. It is drawn on the server from this same answer.
+  const { elderPage } = await import("./elder");
+  assert.deepEqual(elderPage(cookie), answer);
+  assert.equal(elderPage(a.cookie), "/");
+  assert.equal(elderPage(undefined), "/start");
+  assert.equal(elderPage("forged"), "/start");
+  assert.equal((await call("api/elder", { cookie: a.cookie })).status, 403);
+  // A page left open, after someone else's link was opened on this phone
+  const theirs = await linkFor(b.cookie, await addMember(b.cookie, "Bela", "elder"));
+  assert.equal((await call("api/elder", { cookie: theirs, headers: { "x-kaapi-me": ajji } })).status, 409);
+
+  await linkFor(a.cookie, ajji, true); // the family reset it
+  assert.equal(elderPage(cookie), "/start");
+  assert.equal((await call("api/elder", { cookie })).status, 401);
+});
+
 test("in a real family a microphone note is always mine, whatever the phone says", async () => {
   const { a, ajji } = await twoFamilies();
   const forms: Record<string, string | Blob>[] = [

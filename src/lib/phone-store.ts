@@ -6,9 +6,15 @@ import type { CallLogEntry } from "./types";
 // note-box.ts and recap-box.ts hold what is on screen; this only stores and loads it. Each row belongs to
 // one person's id, and only that person's rows are ever shown.
 
+/** On a note that is only what was recorded so far: when that began, and whether a lock says that it still runs. */
+export interface Talking {
+  readonly since: number;
+  readonly locked: boolean;
+}
+
 /** `sampleAt`: when a sample's visitor left it. Without it a row is a real family's, or from before there was a mark. */
 export type KeptRow = { id: string; meId: string; sampleAt?: number } & (
-  | { kind: "note"; note: UnsentRecording }
+  | { kind: "note"; note: UnsentRecording; talking?: Talking }
   | { kind: "recap"; call: CallLogEntry; text: string; audio: Blob | null }
   | { kind: "words"; call: CallLogEntry; text: string } // typed for a call, not saved yet
 );
@@ -95,6 +101,29 @@ export const recordingNow = new Set<object>();
 /** Whether closing the page now would lose a recording. */
 export const wouldLose = () => recordingNow.size > 0 || unstored.size > 0;
 
+const LONGEST = 150_000; // a recording of 2 minutes has ended and is stored whole by then
+const lockOf = (id: string) => `kaapi-talking-${id}`;
+
+/**
+ * For keeping parts of a recording while it runs. No page may send one before `over` is called or this page is
+ * gone: the server saves an id once, so the rest would be lost. The browser lets go of a lock when its page goes.
+ */
+export function startTalking(id: string) {
+  const since = Date.now();
+  let locked = false;
+  let over!: () => void;
+  const until = new Promise<void>((done) => (over = done));
+  navigator.locks?.request(lockOf(id), () => ((locked = true), until)).catch(() => {});
+  return { now: (): Talking => ({ since, locked }), over };
+}
+
+async function stillRuns(id: string, { since, locked }: Talking): Promise<boolean> {
+  if (locked && navigator.locks) {
+    return navigator.locks.request(lockOf(id), { ifAvailable: true }, (lock) => lock === null).catch(() => true);
+  }
+  return Math.abs(Date.now() - since) < LONGEST; // no locks on this phone, so only time can tell
+}
+
 const samples = new Set<string>(); // the server said these are visitors of a sample
 const ended = new Set<string>(); // and that these ones' sample is over
 export const markSample = (meId: string) => void samples.add(meId);
@@ -155,9 +184,21 @@ export async function store(rows: KeptRow[], drop: string[] = []): Promise<void>
   redraw();
 }
 
-/** What this person left unsent. Nobody else's is read. */
-export async function load(meId: string): Promise<KeptRow[]> {
-  const rows = ((await inTurn(() => run("readonly", (kept) => kept.index("meId").getAll(meId))).catch(() => [])) ?? []) as any[];
+/**
+ * What this person left unsent. Nobody else's is read. A recording that still runs, maybe in another tab, is left
+ * out, and `later` is called to say that it is worth looking again.
+ */
+export async function load(meId: string, later?: () => void): Promise<KeptRow[]> {
+  const read = async () =>
+    ((await inTurn(() => run("readonly", (kept) => kept.index("meId").getAll(meId))).catch(() => [])) ?? []) as any[];
+  let rows = await read();
+  const parts = rows.filter((row) => row.talking);
+  if (parts.length) {
+    const runs = await Promise.all(parts.map((row) => stillRuns(row.id, row.talking)));
+    // Read again: one that just ended is whole by now
+    rows = (await read()).filter((row) => !row.talking || parts.some((part, i) => part.id === row.id && !runs[i]));
+    if (runs.includes(true)) later?.();
+  }
   const left = goneBefore().filter((id) => rows.some((row) => row.id === id));
   if (left.length) store([], left);
   return rows

@@ -126,7 +126,11 @@ async function postNote(note: Omit<UnsentRecording, "audioBlob"> & { audioBlob?:
   form.append("language", note.language ?? "unknown");
   form.append("durationSec", String(note.durationSec || (note.audioBlob ? await readAudioDuration(note.audioBlob) : 0)));
   form.append("sourceLabel", note.sourceLabel);
-  return sendForm(note.meId, "/api/voice-note", form, note.audioBlob);
+  const answer = await sendForm(note.meId, "/api/voice-note", form, note.audioBlob);
+  // A Wi-Fi login page or a proxy can answer 200 too. Only a note in the answer says that it was saved.
+  const id: unknown = answer?.note?.id;
+  if (typeof id !== "string" || !id) throw new Error("That wasn't saved. Please try again.");
+  return answer;
 }
 
 /**
