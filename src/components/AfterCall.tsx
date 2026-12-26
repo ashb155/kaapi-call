@@ -17,7 +17,7 @@ import {
   type RecapBox,
 } from "@/lib/recap-box";
 import type { Session } from "@/lib/session";
-import type { CallLogEntry, CallRecap, CallReminder, FamilyMember } from "@/lib/types";
+import { MAX_TYPED, typedTooLong, type CallLogEntry, type CallRecap, type CallReminder, type FamilyMember } from "@/lib/types";
 import { clock, recordClip, useRecorder, useRest } from "@/lib/use-recorder";
 import { Problem, useProblem } from "./Message";
 import { BUTTON, firstName, Listen, QUIET } from "./RadarCard";
@@ -160,6 +160,8 @@ export function AfterCall({ meId, kind, call, member, onData, onClose, onSay }: 
   }
 
   function save() {
+    // Checked here too: once it leaves the form it can't be made shorter, and it would hold up every later save
+    if (text.trim().length > MAX_TYPED[kind]) return setError(typedTooLong(kind));
     setError(items.length || text.trim() || audio ? null : "Record or type what you talked about first.");
     saveRecap(meId, call, (data, older) => {
       onData(data);

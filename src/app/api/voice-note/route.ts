@@ -4,13 +4,14 @@ import { receiveNote } from "@/lib/process-note";
 import { overBudget } from "@/lib/sample-budget";
 import { hasSarvamKey } from "@/lib/sarvam";
 import { phoneId, privateRoute } from "@/lib/session";
-import { MAX_TYPED, MAX_UPLOAD_BYTES, TOO_BIG, TOO_LONG } from "@/lib/types";
+import { MAX_TYPED, MAX_UPLOAD_BYTES, TOO_BIG, typedTooLong } from "@/lib/types";
 
 export const POST = privateRoute({ who: "anyone", body: "form" }, async ({ session, body: formData }) => {
   try {
     const file = formData.get("file");
     const audio = file instanceof Blob && file.size > 0 ? file : undefined;
-    const typedText = String(formData.get("demoText") || "").trim();
+    // A form sends each new line as two characters
+    const typedText = String(formData.get("demoText") || "").replaceAll("\r\n", "\n").trim();
     if (!audio && !typedText) {
       return NextResponse.json(
         { error: "The recording was empty. Please try again." },
@@ -38,7 +39,7 @@ export const POST = privateRoute({ who: "anyone", body: "form" }, async ({ sessi
     if (!(id && getNoteSentBy(session.familyId, session.memberId, id))) {
       const over = overBudget(session, "notes", { words: typedText, audio });
       if (over) return over;
-      if (typedText.length > MAX_TYPED) return NextResponse.json({ error: TOO_LONG }, { status: 413 });
+      if (typedText.length > MAX_TYPED.real) return NextResponse.json({ error: typedTooLong("real") }, { status: 413 });
     }
 
     const { note, done } = await receiveNote(session.familyId, session.memberId, {

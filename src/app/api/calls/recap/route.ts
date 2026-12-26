@@ -3,7 +3,7 @@ import { callForRecap, getFullState, getMemberById, getRecap } from "@/lib/db";
 import { receiveRecap } from "@/lib/process-note";
 import { overBudget } from "@/lib/sample-budget";
 import { phoneId, privateRoute } from "@/lib/session";
-import { MAX_TYPED, MAX_UPLOAD_BYTES, TOO_BIG, TOO_LONG } from "@/lib/types";
+import { MAX_TYPED, MAX_UPLOAD_BYTES, TOO_BIG, typedTooLong } from "@/lib/types";
 
 /** What was said about a call I made. It joins that call and never logs another. */
 export const POST = privateRoute({ body: "form" }, async ({ session, body: form }) => {
@@ -17,7 +17,8 @@ export const POST = privateRoute({ body: "form" }, async ({ session, body: form 
     }
     const file = form.get("file");
     const audio = file instanceof Blob && file.size > 0 ? file : undefined;
-    const typedText = String(form.get("text") || "").trim();
+    // A form sends each new line as two characters
+    const typedText = String(form.get("text") || "").replaceAll("\r\n", "\n").trim();
     if (!audio && !typedText) {
       return NextResponse.json({ error: "Record or type what you talked about first." }, { status: 400 });
     }
@@ -38,7 +39,7 @@ export const POST = privateRoute({ body: "form" }, async ({ session, body: form 
     if (!id || getRecap(session.familyId, id)?.callerId !== session.memberId) {
       const over = overBudget(session, "notes", { words: typedText, audio });
       if (over) return over;
-      if (typedText.length > MAX_TYPED) return NextResponse.json({ error: TOO_LONG }, { status: 413 });
+      if (typedText.length > MAX_TYPED.real) return NextResponse.json({ error: typedTooLong("real") }, { status: 413 });
     }
 
     const { recap, done } = await receiveRecap(session.familyId, session.memberId, callId, {
