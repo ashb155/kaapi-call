@@ -25,7 +25,7 @@ let translate: Fake;
 let asked: string[];
 const chatSays = (value: unknown) => Response.json({ choices: [{ message: { content: JSON.stringify(value) } }] });
 const reads = (worry: number, over: number, wants: number) => () =>
-  Response.json({ answers: { worry: { noul: worry }, over: { noul: over }, call: { noul: wants } } });
+  Response.json({ answers: { worry: { noul: worry }, over: { noul: over }, call: { noul: wants }, body: { noul: 0 } } });
 
 before(async () => {
   process.env.DATA_DIR = dataDir;

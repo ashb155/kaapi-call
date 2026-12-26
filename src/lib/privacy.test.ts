@@ -37,7 +37,7 @@ beforeEach(() => {
       return Response.json({ choices: [{ message: { content } }] });
     }
     if (u.endsWith("/systemone")) {
-      return Response.json({ answers: { worry: { noul: 0.9 }, over: { noul: 0.1 }, call: { noul: 0.9 } } });
+      return Response.json({ answers: { worry: { noul: 0.9 }, over: { noul: 0.1 }, call: { noul: 0.9 }, body: { noul: 0 } } });
     }
     if (u.endsWith("/translate")) return Response.json({ translated_text: `[${body.target_language_code}] ${body.input}` });
     if (u.endsWith("/text-to-speech")) return Response.json({ audios: [Buffer.from("fake wav").toString("base64")] });
