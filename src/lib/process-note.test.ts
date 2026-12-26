@@ -16,7 +16,7 @@ const ANALYSIS = {
   englishSummary: "Her chest hurt a little yesterday.",
   mood: "worried",
 };
-const PAST_WORRY = { worry: { noul: 0.9 }, over: { noul: 0.9 }, call: { noul: 0.1 } };
+const PAST_WORRY = { worry: { noul: 0.9 }, over: { noul: 0.9 }, call: { noul: 0.1 }, body: { noul: 0 } };
 type Fake = (body: Record<string, string>) => Response | Promise<Response>;
 let stt: Fake;
 let chat: Fake;

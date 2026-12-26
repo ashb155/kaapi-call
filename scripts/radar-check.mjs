@@ -11,10 +11,13 @@ if (!key) {
 }
 
 let calls = 0;
+let answers = {}; // the last note's scores
 const realFetch = globalThis.fetch;
-globalThis.fetch = (...args) => {
+globalThis.fetch = async (...args) => {
   calls++;
-  return realFetch(...args);
+  const res = await realFetch(...args);
+  if (String(args[0]).endsWith("/systemone")) answers = (await res.clone().json().catch(() => null))?.answers ?? {};
+  return res;
 };
 
 const count = MADE_UP_NOTES.length;
@@ -24,6 +27,7 @@ console.log(
 
 const rows = [];
 for (const note of MADE_UP_NOTES) {
+  answers = {};
   const reading = await readNote(note);
   let result = "ok";
   if (!reading) result = "NOT READ";
@@ -36,6 +40,8 @@ for (const note of MADE_UP_NOTES) {
     note: note.id,
     expected: note.worry,
     got: reading?.worry ?? "",
+    worryScore: answers.worry?.noul?.toFixed(2),
+    jokeScore: answers.body?.noul?.toFixed(2),
     wantsCall: reading?.wantsCall ?? "",
     sentence: reading?.quoteIndex == null ? "" : reading.quoteIndex + 1,
     result,
