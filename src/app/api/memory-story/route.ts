@@ -11,73 +11,29 @@ export const POST = privateRoute({ feature: ["memories", "change"], body: "form"
     const memoryId = String(formData.get("memoryId") || "").trim();
     const file = formData.get("file");
     const language = (String(formData.get("language") || "unknown") as SupportedLang | "unknown");
-    const demoText = String(formData.get("demoText") || "").trim();
 
     if (!hasMemory(session.familyId, memoryId)) {
       return NextResponse.json({ error: "Memory not found" }, { status: 404 });
     }
 
-    let savedStoryAudioUrl: string | undefined;
-    if (file instanceof Blob && file.size > 0) {
-      const filename = file instanceof File ? file.name : "story.webm";
-      const saved = await saveUploadedMedia("stories", file, filename);
-      savedStoryAudioUrl = saved.url;
+    // A story is only ever what somebody said
+    if (!(file instanceof Blob) || file.size === 0) {
+      return NextResponse.json({ error: "There was no recording. Nothing was saved." }, { status: 400 });
     }
-
     if (!hasSarvamKey()) {
-      const langResolved: SupportedLang = language === "unknown" ? "kn-IN" : language;
-      const sample =
-        demoText ||
-        (langResolved === "hi-IN"
-          ? "उस दिन सब लोग छत पर बैठकर गर्म मूंगफली खा रहे थे और पुरानी बातें याद कर रहे थे।"
-          : langResolved === "kn-IN"
-            ? "ಆ ದಿನ ಮನೆಯವರೆಲ್ಲರೂ ಸೇರಿ ನಕ್ಕು ಮಾತಾಡಿದ್ದು ಇವತ್ತಿಗೂ ಚೆನ್ನಾಗಿ ನೆನಪಿದೆ!"
-            : "We laughed the whole evening on the verandah until the streetlights came on.");
-
-      const storyTranslations: Partial<Record<SupportedLang, string>> = {
-        "en-IN":
-          "We all sat together laughing until the streetlights came on — I still remember that evening vividly.",
-        "hi-IN":
-          "हम सब मिलकर शाम को बत्तियाँ जलने तक हँसते-बतियाते रहे — वो शाम आज भी साफ़ याद है।",
-        "kn-IN":
-          "ಆ ದಿನ ಬೀದಿ ದೀಪ ಹಚ್ಚುವವರೆಗೂ ಎಲ್ಲರೂ ಸೇರಿ ನಕ್ಕು ಮಾತಾಡಿದ್ದು ಇವತ್ತಿಗೂ ಚೆನ್ನಾಗಿ ನೆನಪಿದೆ!",
-      };
-
-      attachMemoryStoryRecord(session.familyId, memoryId, {
-        storyLanguage: langResolved,
-        storyTranscript: sample,
-        storyTranslations,
-        storyAudioUrl: savedStoryAudioUrl,
-        sourceMode: "demo",
-      });
-
-      const state = getFullState(session.familyId, session.memberId);
-      return NextResponse.json({
-        mode: "demo",
-        storyLanguage: langResolved,
-        storyTranscript: sample,
-        storyTranslations,
-        storyAudioUrl: savedStoryAudioUrl,
-        memories: state.memories,
-        stats: state.stats,
-      });
+      return NextResponse.json({ error: "We can't read recordings right now. Nothing was saved." }, { status: 503 });
     }
 
-    let transcript = demoText;
-    let detectedLang: SupportedLang = language === "unknown" ? "en-IN" : language;
-
-    if (file instanceof Blob && file.size > 0) {
-      const filename = file instanceof File ? file.name : "story.webm";
-      const stt = await transcribeAudio(file, filename, language, "codemix");
-      transcript = stt.transcript || demoText;
-      if (isSupportedLang(stt.languageCode)) {
-        detectedLang = stt.languageCode;
-      }
-    }
-
+    const filename = file instanceof File ? file.name : "story.webm";
+    const { url: storyAudioUrl } = await saveUploadedMedia("stories", file, filename);
+    const stt = await transcribeAudio(file, filename, language, "codemix");
+    const transcript = stt.transcript;
     if (!transcript) {
-      return NextResponse.json({ error: "No speech detected in recording." }, { status: 400 });
+      return NextResponse.json({ error: "We couldn't hear any words. Please record it again." }, { status: 400 });
     }
+    const detectedLang: SupportedLang = isSupportedLang(stt.languageCode)
+      ? stt.languageCode
+      : language === "unknown" ? "en-IN" : language;
 
     const targets: SupportedLang[] = ["en-IN", "hi-IN", "kn-IN"];
     const storyTranslations: Partial<Record<SupportedLang, string>> = {};
@@ -98,7 +54,7 @@ export const POST = privateRoute({ feature: ["memories", "change"], body: "form"
       storyLanguage: detectedLang,
       storyTranscript: transcript,
       storyTranslations,
-      storyAudioUrl: savedStoryAudioUrl,
+      storyAudioUrl,
       sourceMode: "live",
     });
 
@@ -108,7 +64,7 @@ export const POST = privateRoute({ feature: ["memories", "change"], body: "form"
       storyLanguage: detectedLang,
       storyTranscript: transcript,
       storyTranslations,
-      storyAudioUrl: savedStoryAudioUrl,
+      storyAudioUrl,
       memories: state.memories,
       stats: state.stats,
     });

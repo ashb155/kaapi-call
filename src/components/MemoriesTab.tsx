@@ -181,6 +181,11 @@ export function MemoriesTab({
   }
 
   async function startStoryRecording(memoryId: string) {
+    // Without a key the server can't read a story, so don't let someone tell one that would be lost
+    if (appMode !== "live") {
+      onError?.("Stories can't be recorded right now.");
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
@@ -214,18 +219,13 @@ export function MemoriesTab({
       recorderRef.current = recorder;
       recorder.start();
       setRecordingMemoryId(memoryId);
-    } catch {
-      // Fallback: save a demo story prompt reply if mic unavailable
-      setSavingStoryId(memoryId);
-      const fd = new FormData();
-      fd.append("memoryId", memoryId);
-      fd.append("language", displayLang);
-      const res = await fetchAs(meId, "/api/memory-story", { method: "POST", body: fd });
-      const data = await res.json();
-      if (res.ok && Array.isArray(data.memories)) {
-        onMemoriesUpdated(data.memories, "Voice story saved onto Memory Wall!");
-      }
-      setSavingStoryId(null);
+    } catch (err) {
+      const refused = err instanceof DOMException && err.name === "NotAllowedError";
+      onError?.(
+        refused
+          ? "The microphone is blocked. Allow it in your browser settings, then tap record again. Nothing was saved."
+          : "No microphone is working here. Nothing was saved."
+      );
     }
   }
 
