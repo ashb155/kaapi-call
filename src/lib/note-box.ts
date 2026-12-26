@@ -49,10 +49,15 @@ export function restoreNotes(rows: KeptRow[]): void {
   redraw();
 }
 
-/** An answer can be lost after the note was saved. Then it turns up in the family's notes by itself. */
-export function settleNotes(saved: VoiceNote[]): void {
+/**
+ * An answer can be lost after the note was saved. Then it turns up in the family's notes by itself.
+ * True if that happened to one that isn't being sent now, so nobody has been told.
+ */
+export function settleNotes(saved: VoiceNote[]): boolean {
   const ids = new Set(saved.map((n) => n.id));
-  notes.filter((n) => ids.has(n.id)).forEach((n) => dropNote(n.id));
+  const found = notes.filter((n) => ids.has(n.id));
+  found.forEach((n) => dropNote(n.id));
+  return found.some((n) => !isSending(n.id));
 }
 
 export interface NoteAnswer {

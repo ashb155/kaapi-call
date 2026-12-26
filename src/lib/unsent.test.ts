@@ -135,7 +135,8 @@ test("a lost answer turns up in the family's notes, and the recording is let go 
   net = "lost";
   await assert.rejects(page.sendNote(page.recording(f.me, "one")));
   await page.keepNote(page.recording(f.me, "two"));
-  page.settleNotes((await f.state()).notes);
+  assert.equal(page.settleNotes((await f.state()).notes), true);
+  assert.equal(page.settleNotes((await f.state()).notes), false);
   assert.deepEqual(await page.waiting(f.me), ["two"]);
   await page.load(f.me);
   page = openPage();

@@ -54,6 +54,11 @@ export function VoiceDropSheet({
   const [sending, setSending] = useState(false);
   const submitting = sending || (audio !== undefined && isSending(audio.id));
   const [error, setError] = useState<string | null>(null);
+  const [failedId, setFailedId] = useState(""); // the recording `error` is about, if it is about one
+  function problemWith(text: string, about = "") {
+    setError(text);
+    setFailedId(about);
+  }
   const [notice, setNotice] = useState<string | null>(null);
 
   const stopTapped = useRef(false);
@@ -80,7 +85,7 @@ export function VoiceDropSheet({
   const speakerId = (canChoose && memberId) || (isClip ? "" : session.memberId);
   const speaker = members.find((m) => m.id === speakerId);
   const problem =
-    error ||
+    (!(failedId && failedId !== audio?.id) && error) || // the recording may have turned up since
     (audio && tooBig(audio) && `${TOO_BIG} You can play this one or remove it.`) ||
     (rec.error && RECORDER_ERRORS[rec.error]) ||
     (rec.state === "stopped" && !rec.blob && "Nothing was recorded. Please try again.") ||
@@ -121,11 +126,11 @@ export function VoiceDropSheet({
     if (audio && isSending(audio.id)) return;
     const text = demoText.trim();
     if (!audio && !text) {
-      setError("Record a short clip, upload an audio file, or type a quick update first.");
+      problemWith("Record a short clip, upload an audio file, or type a quick update first.");
       return;
     }
     if (!speaker) {
-      setError("Choose who is speaking first.");
+      problemWith("Choose who is speaking first.");
       return;
     }
     rec.stop(); // a microphone still waiting for permission must not start recording during the send
@@ -140,7 +145,7 @@ export function VoiceDropSheet({
           });
       if (audio && data && !hasWords(data.note.originalTranscript, text)) {
         // It was saved by an earlier try, before these words were typed
-        setError("The recording was sent before you typed this. Send the words on their own.");
+        problemWith("The recording was sent before you typed this. Send the words on their own.");
         return;
       }
       if (data) onCreated(data.notes);
@@ -148,7 +153,7 @@ export function VoiceDropSheet({
       setMemberId("");
       onClose();
     } catch (err) {
-      setError(whyFailed(err, "Couldn't send."));
+      problemWith(whyFailed(err, "Couldn't send."), audio?.id);
       if (!openNow.current) onNotSent();
     } finally {
       setSending(false);

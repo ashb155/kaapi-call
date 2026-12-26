@@ -89,6 +89,7 @@ export function GroupChatTab({
 }: GroupChatTabProps) {
   const meId = session.memberId;
   useUnsent();
+  const waiting = waitingNotes(meId);
   const [senderId, setSenderId] = useState(meId);
   const [text, setText] = useDraft(meId, "group");
   const rec = useRecorder({ maxSeconds: NOTE_SECONDS });
@@ -98,10 +99,16 @@ export function GroupChatTab({
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [confirmNoteId, setConfirmNoteId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [failedId, setFailedId] = useState(""); // the recording `error` is about, if it is about one
+  function problemWith(text: string, about = "") {
+    setError(text);
+    setFailedId(about);
+  }
   const [dynamicTranslations, setDynamicTranslations] = useState<Record<string, string>>({});
   const [notTranslated, setNotTranslated] = useState<Record<string, boolean>>({});
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const composer = useRef<HTMLDivElement | null>(null);
   const stopTapped = useRef(false);
   const recordButton = useRef<HTMLButtonElement | null>(null);
   const leftTabRef = useGone();
@@ -115,7 +122,8 @@ export function GroupChatTab({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [chronological.length]);
+    composer.current?.scrollIntoView({ behavior: "smooth", block: "end" }); // with the Send of what wasn't sent
+  }, [chronological.length, waiting.length, failedId]);
 
   function translate(note: VoiceNote, again = false) {
     const cacheKey = `${note.id}:${displayLang}`;
@@ -165,21 +173,17 @@ export function GroupChatTab({
       setText("");
       onMessageCreated(d.notes, `Sent as ${sender.name.split(" ")[0]}`);
     } catch (err) {
-      failed(err);
+      problemWith(whyFailed(err, "Couldn't send."));
     } finally {
       setSending(false);
     }
-  }
-
-  function failed(err: unknown) {
-    setError(whyFailed(err, "Couldn't send."));
   }
 
   async function sendRecording(recording: UnsentRecording) {
     setError(null);
     if (!memberMap.has(recording.memberId)) {
       keepNote(recording);
-      setError("Choose who is speaking first. The recording is kept.");
+      problemWith("Choose who is speaking first. The recording is kept.", recording.id);
       return;
     }
     rec.clear();
@@ -187,7 +191,7 @@ export function GroupChatTab({
       const d = await sendNote(recording);
       if (d) onMessageCreated(d.notes, "Saved. Listening to it now.");
     } catch (err) {
-      failed(err);
+      problemWith(whyFailed(err, "Couldn't send."), recording.id);
       if (leftTabRef.current) onNotSent();
     }
   }
@@ -211,7 +215,7 @@ export function GroupChatTab({
     if (stopTapped.current) return sendRecording(recording);
     keepNote(recording);
     if (leftTabRef.current) onNotSent();
-    else setError(`${whyItStopped(clip.seconds)} Tap Send below.`);
+    else problemWith(`${whyItStopped(clip.seconds)} Tap Send below.`, recording.id);
   }
 
   function handleFileAttach(e: React.ChangeEvent<HTMLInputElement>) {
@@ -287,7 +291,7 @@ export function GroupChatTab({
     !recording &&
     ((rec.error && RECORDER_ERRORS[rec.error]) ||
       (rec.state === "stopped" && !rec.blob && "Nothing was recorded. Please try again.") ||
-      error);
+      ((!failedId || waiting.some((r) => r.id === failedId)) && error)); // it may have turned up since
 
   return (
     <div className="flex h-full flex-col">
@@ -513,7 +517,7 @@ export function GroupChatTab({
       </div>
 
       {/* Warm Bottom Composer */}
-      <div className="shrink-0 border-t border-[#E8DCCA] bg-[#FAF5EC] pt-2.5 pb-2">
+      <div ref={composer} className="shrink-0 scroll-mb-[4.25rem] border-t border-[#E8DCCA] bg-[#FAF5EC] pt-2.5 pb-2 md:scroll-mb-0">
         {/* Speak as anyone, in the sample only */}
         {session.kind === "sample" && (
           <div className="no-scrollbar mb-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
@@ -546,7 +550,7 @@ export function GroupChatTab({
           <Problem className="mb-2 rounded-xl bg-[#C2522D]/10 px-2.5 py-1.5 text-[#9F3E1E]">{problem}</Problem>
         )}
 
-        {waitingNotes(meId).map((r) => {
+        {waiting.map((r) => {
           const speaker = memberMap.get(r.memberId);
           const now = isSending(r.id);
           return (

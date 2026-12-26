@@ -261,7 +261,7 @@ export function KaapiCallApp() {
 
   useUnsent();
   useEffect(() => {
-    settleNotes(notes);
+    if (settleNotes(notes)) sayNow("Your recording was sent.");
     const older = settleRecaps(callLogs);
     if (older) sayNow(savedWith(older));
   }, [notes, callLogs, restored]);
