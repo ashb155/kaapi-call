@@ -97,9 +97,14 @@ export function speakFallback(
   text: string,
   lang: SupportedLang,
   rate = 0.95,
-  onEnd?: () => void
+  onEnd?: () => void,
+  onFail?: () => void // given it, a voice that can't be heard is reported and not passed over
 ): () => void {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+    if (onFail) {
+      const t = globalThis.setTimeout(onFail, 0);
+      return () => globalThis.clearTimeout(t);
+    }
     const t = globalThis.setTimeout(() => onEnd?.(), Math.min(4500, Math.max(1800, text.length * 42)));
     return () => globalThis.clearTimeout(t);
   }
@@ -117,24 +122,36 @@ export function speakFallback(
   if (matched) utter.voice = matched;
 
   let finished = false;
-  const done = () => {
+  const finish = (then?: () => void) => {
     if (!finished) {
       finished = true;
-      onEnd?.();
+      window.clearTimeout(watch);
+      window.clearTimeout(safety);
+      then?.();
     }
   };
+  const done = () => finish(onEnd);
+  const failed = () => finish(onFail ?? onEnd);
 
   utter.onend = done;
-  utter.onerror = done;
+  utter.onerror = failed;
 
   // Safety timeout in case a headless/silent browser stalls onended
   const safety = window.setTimeout(done, Math.min(22000, Math.max(4000, text.length * 90)));
+  // A browser can also ignore speak() without a word, as Safari does outside a tap
+  const watch = window.setTimeout(() => {
+    if (onFail && !window.speechSynthesis.speaking) failed();
+  }, 3000);
 
-  window.speechSynthesis.speak(utter);
+  const prefix = lang.split("-")[0];
+  if (onFail && voices.length && !voices.some((v) => v.lang.toLowerCase().startsWith(prefix === "od" ? "or" : prefix))) {
+    window.setTimeout(failed, 0); // it would read these letters in another language's voice, or not at all
+  } else {
+    window.speechSynthesis.speak(utter);
+  }
 
   return () => {
-    finished = true;
-    window.clearTimeout(safety);
+    finish();
     window.speechSynthesis.cancel();
   };
 }

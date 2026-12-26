@@ -621,13 +621,13 @@ export function TodayTab({
             </span>
             <div>
               <p className="text-[11px] font-medium text-[#EAB85E]">
-                Weekly ritual · {notes.length} clips · {uniqueCities || 1} cities
+                {isSample ? `Weekly ritual · ${notes.length} clips · ${uniqueCities || 1} cities` : "From the last 7 days"}
               </p>
-              <p className="font-display text-sm font-medium">{sundayLabel}</p>
+              <p className="font-display text-sm font-medium">{isSample ? sundayLabel : "Your family's radio"}</p>
             </div>
           </div>
           <span className="rounded-full bg-white/12 px-2.5 py-1 text-[11px] font-medium text-[#FCEFD5] transition group-hover:bg-white/20">
-            Preview →
+            {isSample ? "Preview →" : "Listen →"}
           </span>
         </button>
       )}
@@ -641,7 +641,7 @@ export function TodayTab({
       <section className="space-y-2.5 pt-1">
         <div className="flex items-center justify-between px-0.5">
           <h3 className="font-display text-lg font-semibold text-[#231A14]">
-            {onJumpToRadio ? "Collected for Sunday Radio" : "Voice notes"}
+            {onJumpToRadio && isSample ? "Collected for Sunday Radio" : "Voice notes"}
           </h3>
           <span className="rounded-full bg-[#E8DCCA]/70 px-2 py-0.5 text-xs font-semibold text-[#4E3F33]">
             {notes.length}

@@ -44,6 +44,7 @@ interface RadioTabProps {
 }
 
 const BAR_COUNT = 14;
+const SILENCE = "data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==";
 
 function formatSec(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return "0:00";
@@ -76,10 +77,13 @@ export function RadioTab({
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [bars, setBars] = useState<number[]>(() => Array(BAR_COUNT).fill(18));
+  const isReal = session.kind === "real";
 
+  // One player for the whole show. Safari only lets a player make sound that was first started by a tap.
   const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const playRef = useRef(0); // goes up at every stop, so a late answer or event knows it is too late
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null); // null when there is nothing to draw from
   const rafRef = useRef<number | null>(null);
   const stopSpeakRef = useRef<(() => void) | null>(null);
   const playingRef = useRef(false);
@@ -110,6 +114,7 @@ export function RadioTab({
     stopAllAudio();
     setPlaying(false);
     setActiveIdx(0);
+    setError(null);
   }, [episode.id]);
 
   function stopVisualizerLoop() {
@@ -161,13 +166,14 @@ export function RadioTab({
   }
 
   function stopAllAudio() {
+    playRef.current++;
     stopVisualizerLoop();
     if (audioElRef.current) {
       audioElRef.current.pause();
       audioElRef.current.ontimeupdate = null;
       audioElRef.current.onloadedmetadata = null;
       audioElRef.current.onended = null;
-      audioElRef.current = null;
+      audioElRef.current.onerror = null;
     }
     if (stopSpeakRef.current) {
       stopSpeakRef.current();
@@ -178,56 +184,62 @@ export function RadioTab({
     }
   }
 
-  function playHtmlAudioWithVisualizer(src: string, onDone: () => void) {
-    const audio = new Audio(src);
-    audio.crossOrigin = "anonymous";
-    audioElRef.current = audio;
+  /** The one player, joined to the visualiser when it is made. Call it from a tap first. */
+  function player(): HTMLAudioElement {
+    let audio = audioElRef.current;
+    if (!audio) {
+      audio = new Audio();
+      audio.crossOrigin = "anonymous";
+      audioElRef.current = audio;
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          audioCtxRef.current = ctx;
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 64;
+          analyser.smoothingTimeConstant = 0.78;
+          ctx.createMediaElementSource(audio).connect(analyser); // an element can only ever have one
+          analyser.connect(ctx.destination);
+          analyserRef.current = analyser;
+        }
+      } catch {
+        analyserRef.current = null;
+      }
+    }
+    const ctx = audioCtxRef.current;
+    if (ctx && ctx.state !== "running") ctx.resume().catch(() => {});
+    return audio;
+  }
+
+  function playClip(src: string, onDone: () => void, onFail: () => void) {
+    const audio = player();
+    const play = playRef.current;
     setCurrentTime(0);
     setDuration(0);
-
     audio.onloadedmetadata = () => {
-      setDuration(audio.duration || 0);
+      setDuration(Number.isFinite(audio.duration) ? audio.duration : 0);
     };
     audio.ontimeupdate = () => {
       setCurrentTime(audio.currentTime || 0);
-      if (audio.duration) setDuration(audio.duration);
+      if (Number.isFinite(audio.duration) && audio.duration) setDuration(audio.duration);
     };
     audio.onended = onDone;
-    audio.onerror = onDone;
-
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (AudioCtx) {
-        if (!audioCtxRef.current || audioCtxRef.current.state === "closed") {
-          audioCtxRef.current = new AudioCtx();
-        }
-        const ctx = audioCtxRef.current;
-        if (ctx.state === "suspended") ctx.resume().catch(() => {});
-        const source = ctx.createMediaElementSource(audio);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 64;
-        analyser.smoothingTimeConstant = 0.78;
-        source.connect(analyser);
-        analyser.connect(ctx.destination);
-        analyserRef.current = analyser;
-        startAnalyserLoop(analyser);
-      } else {
-        startFallbackPulse();
-      }
-    } catch {
-      startFallbackPulse();
-    }
-
+    audio.onerror = onFail;
+    audio.src = src;
+    if (analyserRef.current) startAnalyserLoop(analyserRef.current);
+    else startFallbackPulse();
     audio.play().catch(() => {
-      onDone();
+      if (play === playRef.current) onFail();
     });
   }
 
   function playSegmentAt(idx: number, ep: WeeklyEpisode = episode) {
     if (leftTabRef.current) return;
     stopAllAudio();
+    setError(null);
     if (idx >= ep.segments.length) {
       setPlaying(false);
       setActiveIdx(0);
@@ -235,6 +247,9 @@ export function RadioTab({
       return;
     }
     const seg = ep.segments[idx];
+    const lang = seg.language ?? ep.language;
+    const play = playRef.current;
+    const current = () => play === playRef.current;
     setActiveIdx(idx);
     setPlaying(true);
     playingRef.current = true;
@@ -242,65 +257,63 @@ export function RadioTab({
     setDuration(seg.durationHintSec || 10);
 
     const advance = () => {
-      if (!playingRef.current) return;
+      if (!current()) return;
       if (idx + 1 < ep.segments.length) {
         playSegmentAt(idx + 1, ep);
       } else {
+        stopAllAudio();
         setPlaying(false);
         setActiveIdx(0);
         setCurrentTime(0);
       }
     };
+    // Stops here and says so. Play tries this part again.
+    const fail = () => {
+      if (!current()) return;
+      stopAllAudio();
+      setPlaying(false);
+      playingRef.current = false;
+      setError(
+        seg.recording
+          ? "This recording wouldn't play. Tap Play to try again."
+          : "This part couldn't be read aloud. Tap Play to try again."
+      );
+    };
+    const speak = () => {
+      if (!current()) return;
+      startFallbackPulse();
+      stopSpeakRef.current = speakFallback(seg.text, lang, seniorMode ? 0.86 : 0.96, advance, fail);
+    };
 
     if (seg.audioUrl) {
-      playHtmlAudioWithVisualizer(seg.audioUrl, advance);
+      playClip(seg.audioUrl, advance, fail);
     } else if (seg.audioBase64) {
-      playHtmlAudioWithVisualizer(`data:audio/wav;base64,${seg.audioBase64}`, advance);
+      playClip(`data:audio/wav;base64,${seg.audioBase64}`, advance, fail);
     } else if (appMode === "live") {
+      // The sound comes after an answer, so start the player now, while this may still be the tap
+      const audio = player();
+      audio.src = SILENCE;
+      audio.play().catch(() => {});
       const segMember = seg.memberId ? _members.find((m) => m.id === seg.memberId) : undefined;
       fetchAs(session.memberId, "/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text: seg.text,
-          language: ep.language,
+          language: lang,
           pace: seniorMode ? 0.88 : 0.96,
           gender: segMember?.voiceGender || "female",
         }),
       })
         .then((r) => r.json())
         .then((d) => {
-          if (!playingRef.current) return;
-          if (d.audioUrl) {
-            playHtmlAudioWithVisualizer(d.audioUrl, advance);
-          } else {
-            startFallbackPulse();
-            stopSpeakRef.current = speakFallback(
-              seg.text,
-              ep.language,
-              seniorMode ? 0.86 : 0.96,
-              advance
-            );
-          }
+          if (!current()) return;
+          if (d.audioUrl) playClip(d.audioUrl, advance, fail);
+          else speak();
         })
-        .catch(() => {
-          if (!playingRef.current) return;
-          startFallbackPulse();
-          stopSpeakRef.current = speakFallback(
-            seg.text,
-            ep.language,
-            seniorMode ? 0.86 : 0.96,
-            advance
-          );
-        });
+        .catch(speak);
     } else {
-      startFallbackPulse();
-      stopSpeakRef.current = speakFallback(
-        seg.text,
-        ep.language,
-        seniorMode ? 0.86 : 0.96,
-        advance
-      );
+      speak();
     }
   }
 
@@ -311,7 +324,7 @@ export function RadioTab({
       stopAllAudio();
     } else {
       if (activeIdx === 0) playRadioChime();
-      window.setTimeout(() => playSegmentAt(activeIdx), activeIdx === 0 ? 450 : 0);
+      playSegmentAt(activeIdx); // at once, or Safari no longer counts it as the tap
     }
   }
 
@@ -349,9 +362,11 @@ export function RadioTab({
 
   const handleShareWithFamily = () => {
     if (typeof window === "undefined") return;
-    const url = `${window.location.origin}/?tab=radio&lang=${displayLang}&senior=1`;
-    const msg =
-      displayLang === "kn-IN"
+    // A real family's link says nothing about them. Each one opens it in their own language.
+    const url = `${window.location.origin}/?tab=radio${isReal ? "" : `&lang=${displayLang}&senior=1`}`;
+    const msg = isReal
+      ? `Listen to our family's radio on Kaapi & Call: ${url}`
+      : displayLang === "kn-IN"
         ? `ನಮ್ಮ ಈ ವಾರದ ಕಾಫಿ & ಕಾಲ್ ಭಾನುವಾರದ ರೇಡಿಯೋ ಕೇಳಿ (ಅಪ್ಲಿಕೇಶನ್ ಇನ್‌ಸ್ಟಾಲ್ ಬೇಡ): ${url}`
         : displayLang === "hi-IN"
           ? `हमारा इस हफ़्ते का कापी एंड कॉल रविवार रेडियो सुनिए (कोई ऐप इंस्टॉल नहीं): ${url}`
@@ -394,11 +409,11 @@ export function RadioTab({
             filename: "elder-reply.webm",
             sourceLabel: "mic",
             durationSec,
-            memberId: _members[0].id,
+            memberId: session.memberId,
             meId: session.memberId,
             language: displayLang,
           });
-          if (sent) onQuickReplySaved("Voice reply sent to Call Radar & next Sunday's show!");
+          if (sent) onQuickReplySaved("Voice reply sent. You can find it in Notes.");
         } catch (err) {
           setError(`${whyFailed(err, "Your reply wasn't sent.")} It is kept in Notes.`);
           if (leftTabRef.current) onNotSent();
@@ -417,9 +432,16 @@ export function RadioTab({
   }
 
   // The sample's radio only plays. And this recorder doesn't know a sample's 25 seconds.
-  const canReply = session.kind === "real";
+  const canReply = isReal;
   const currentSegment = episode.segments[activeIdx] || episode.segments[0];
   const hasRealAudio = Boolean(currentSegment?.audioUrl || currentSegment?.audioBase64);
+  // A real family's recording and its translation are shown together, whichever of the two is playing
+  const other = currentSegment?.recording
+    ? episode.segments[activeIdx + 1]
+    : currentSegment?.translation
+      ? episode.segments[activeIdx - 1]
+      : undefined;
+  const pair = other && (other.recording || other.translation) && other.memberId === currentSegment.memberId ? other : null;
 
   return (
     <div className="space-y-4 pb-6">
@@ -483,7 +505,7 @@ export function RadioTab({
           <div className="mt-2.5 flex items-center justify-between text-[10px] text-[#D9C7B2]">
             <span className="font-semibold text-[#EAB85E]">
               {playing ? "ON AIR" : "READY"} · Track {activeIdx + 1}/{episode.segments.length}
-              {hasRealAudio ? " · Bulbul WAV" : ""}
+              {hasRealAudio && !isReal ? " · Bulbul WAV" : ""}
             </span>
             <span>
               {formatSec(currentTime)} / {formatSec(duration || currentSegment?.durationHintSec || 10)}
@@ -545,7 +567,13 @@ export function RadioTab({
           <p className={`mt-1.5 font-medium leading-relaxed text-[#231A14] ${seniorMode ? "text-lg" : "text-sm"}`}>
             {currentSegment.text}
           </p>
-          {episode.language !== "en-IN" && (
+          {pair && (
+            <div className="mt-2 border-t border-[#E8DCCA] pt-2">
+              <p className="text-[11px] font-medium text-[#9F3E1E]">{pair.speakerLabel}</p>
+              <p className={`mt-1 leading-relaxed text-[#4E3F33] ${seniorMode ? "text-lg" : "text-sm"}`}>{pair.text}</p>
+            </div>
+          )}
+          {!isReal && episode.language !== "en-IN" && (
             <p className="mt-2 border-t border-[#E8DCCA] pt-2 text-xs italic text-[#6E5B4B]">
               {currentSegment.englishCaption}
             </p>
@@ -556,7 +584,7 @@ export function RadioTab({
       {/* Language + Generate Fresh Preview */}
       <div className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-4">
         <p className="mb-2 text-xs font-semibold text-[#6E5B4B]">
-          Broadcast this Sunday edition in (10 Indian languages + EN):
+          {isReal ? "Hear this show in:" : "Broadcast this Sunday edition in (10 Indian languages + EN):"}
         </p>
         <div className="mb-3 flex flex-wrap gap-1.5">
           {(["en-IN", "hi-IN", "kn-IN"] as SupportedLang[]).map((code) => {
@@ -687,7 +715,7 @@ export function RadioTab({
                 </div>
               </div>
               <span className="shrink-0 text-[10px] font-medium text-[#6E5B4B]">
-                {seg.durationHintSec}s
+                {seg.durationHintSec > 0 && `${seg.durationHintSec}s`}
               </span>
             </button>
           );

@@ -275,11 +275,28 @@ test("real family gets 403 from episode, memory, memory-story and ask", async ()
   assert.equal(fs.readdirSync(path.join(dataDir, "media", "memories")).length, files);
 });
 
-test("state for a real family has no episodes or memories", async () => {
-  const { a } = await twoFamilies(); // it has a memory in the database
+test("state for a real family has no memories, and no show but its own", async () => {
+  const { a, b } = await twoFamilies(); // it has a memory in the database
+  db.saveEpisodeRecord(a.familyId, {
+    id: crypto.randomUUID(),
+    editionLabel: "Secret edition",
+    title: "Secret show",
+    subtitle: "",
+    dateLabel: "",
+    language: "en-IN",
+    hostName: "Ananya",
+    segments: [],
+    sourceMode: "live",
+    createdAt: new Date().toISOString(),
+  });
   const state = await getState(a.cookie);
-  for (const key of ["episode", "episodes", "memories"]) assert.ok(!(key in state), key);
+  for (const key of ["episode", "memories"]) assert.ok(!(key in state), key);
   assert.ok(!JSON.stringify(state).includes("Secret photo"));
+  const theirs = await getState(b.cookie);
+  assert.deepEqual(theirs.episodes, []);
+  assert.ok(!("memories" in theirs));
+  // Family B's radio is made from what its state holds, and that has none of A's sound or words
+  for (const secret of [HEARD, "Secret", "/api/media/notes/"]) assert.ok(!JSON.stringify(theirs).includes(secret), secret);
 });
 
 test("an empty family looks empty, never like the sample", async () => {
