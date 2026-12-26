@@ -73,7 +73,7 @@ export function clientAddress(headers: Headers): string {
 /** The first half of an IPv6 address: a home or a phone has the whole other half to itself. IPv4 stays as it is. */
 function network(address: string): string {
   if (!address.includes(":")) return address;
-  if (address.includes(".")) return address.slice(address.lastIndexOf(":") + 1); // ::ffff:1.2.3.4
+  if (address.includes(".")) return address.match(/\d+(\.\d+){3}/)?.[0] ?? address; // ::ffff:1.2.3.4 or 1.2.3.4:5678
   const [head, tail] = address.split("::").map((half) => half.split(":"));
   const zeros = tail ? Array(Math.max(0, 8 - head.length - tail.length)).fill("0") : [];
   return [...head, ...zeros, ...(tail ?? [])].slice(0, 4).map((group) => parseInt(group || "0", 16)).join(":");

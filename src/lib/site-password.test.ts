@@ -160,6 +160,7 @@ test("the address is the one the nearest proxy added, not one the visitor sent",
   assert.notEqual(v6("2001:db8:1:2::1"), v6("2001:db8:1:3::1"));
   assert.equal(v6("2001:db8::1"), v6("2001:db8:0:0:9::"));
   assert.equal(v6("::ffff:3.3.3.3"), "3.3.3.3");
+  assert.equal(v6("3.3.3.3:5678"), "3.3.3.3");
   // Only Render is known to sit behind Cloudflare, which overwrites this one. Anywhere else a visitor could make it up.
   const both = { "x-forwarded-for": "9.9.9.9, 10.0.0.1", "cf-connecting-ip": "4.4.4.4" };
   assert.equal(from(both), "10.0.0.1");
