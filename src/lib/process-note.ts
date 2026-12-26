@@ -113,7 +113,8 @@ export async function processNote(familyId: string, noteId: string): Promise<voi
     }
 
     const speaker = getMemberById(familyId, note.memberId);
-    const languages = [...new Set<SupportedLang>(["en-IN", ...getMembers(familyId).map((m) => m.preferredLang)])];
+    const theirs = [...new Set<SupportedLang>(["en-IN", ...getMembers(familyId).map((m) => m.preferredLang)])];
+    const languages = isSampleFamily(familyId) ? theirs.filter((l) => SAMPLE_LANGUAGES.includes(l)) : theirs;
     const words = note.originalTranscript;
     const [analysis, reading] = await Promise.all([
       analyse(speaker, note.language, words),
@@ -147,6 +148,9 @@ export async function processNote(familyId: string, noteId: string): Promise<voi
     }
   }
 }
+
+// A sample's people can't be changed. This is a second wall, because each language more is paid for in every note.
+const SAMPLE_LANGUAGES: SupportedLang[] = ["en-IN", "kn-IN", "hi-IN"];
 
 // More than anyone says in 30 seconds, so a sample's visitor can't have a whole book translated
 const SAMPLE_HEARD_MAX = 800;

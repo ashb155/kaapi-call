@@ -57,11 +57,13 @@ interface Rule<B extends keyof Bodies> {
   /** Callers only, unless this says otherwise. */
   who?: "anyone";
   feature?: [Feature, "view" | "change"];
+  /** It changes the family or its people. A sample's stay as they are, or one more language would make its notes cost more. */
+  changesFamily?: boolean;
   body?: B;
 }
 
 /** Whoever is asking, or the answer to send instead. */
-function check(req: NextRequest, { who, feature }: Rule<keyof Bodies>): Session | NextResponse {
+function check(req: NextRequest, { who, feature, changesFamily }: Rule<keyof Bodies>): Session | NextResponse {
   const session = getSession(req);
   if (!session) {
     return isSampleToken(req.cookies.get(SESSION_COOKIE)?.value ?? "")
@@ -76,6 +78,9 @@ function check(req: NextRequest, { who, feature }: Rule<keyof Bodies>): Session 
   }
   if (who !== "anyone" && session.role !== "caller") {
     return refuse(403, "elder", "Your link is for sending voice notes only.");
+  }
+  if (changesFamily && session.kind === "sample") {
+    return refuse(403, "sample", "You can't change the sample family. Start your own family to do that.");
   }
   if (feature && !canUse(session, ...feature)) {
     return refuse(403, "not_open", "This part of the app isn't open yet.");

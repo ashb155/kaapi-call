@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
+import { checkText } from "@/lib/contact";
 import { getFullState, updateFamilyName } from "@/lib/db";
 import { privateRoute } from "@/lib/session";
 
-export const PATCH = privateRoute({ body: "json" }, async ({ session, body }) => {
+export const PATCH = privateRoute({ body: "json", changesFamily: true }, async ({ session, body }) => {
   try {
     const { name } = body as { name?: string };
-    if (!name?.trim()) {
-      return NextResponse.json({ error: "Family name is required" }, { status: 400 });
-    }
-    const family = updateFamilyName(session.familyId, name);
+    const problem = checkText("A family name", name ?? "", 60) ?? (name?.trim() ? null : "Family name is required");
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+    const family = updateFamilyName(session.familyId, name!);
     const state = getFullState(session.familyId, session.memberId);
     return NextResponse.json({ family, stats: state.stats });
   } catch (err) {

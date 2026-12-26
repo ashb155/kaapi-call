@@ -68,7 +68,7 @@ export function FamilySheet({
   const [linkBusy, setLinkBusy] = useState(false);
   // The server keeps only a hash of a link, so this is the one time it can be shown
   const [madeLink, setMadeLink] = useState<{ memberId: string; url: string } | null>(null);
-  const hasLinks = session.kind === "real";
+  const isReal = session.kind === "real";
   const [error, setError, tries] = useProblem();
 
   useEffect(() => {
@@ -173,7 +173,7 @@ export function FamilySheet({
         targetEveryDays,
         voiceGender,
         bio: bio.trim(),
-        role: hasLinks && role && editingId !== session.memberId ? role : undefined,
+        role: isReal && role && editingId !== session.memberId ? role : undefined,
       };
 
       const res = editingId
@@ -260,7 +260,7 @@ export function FamilySheet({
               Family circle
             </p>
             <h2 className="font-display text-2xl font-semibold text-[#231A14]">
-              Manage People
+              {isReal ? "Manage People" : "Sample people"}
             </h2>
           </div>
           <button
@@ -279,27 +279,33 @@ export function FamilySheet({
         </div>
 
         {/* Rename Family Circle */}
-        <div className="mb-4 rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3">
-          <label className="mb-1 block text-[11px] font-medium text-[#6E5B4B]">
-            Family name
-          </label>
-          <div className="flex gap-2">
-            <input
-              value={familyName}
-              onChange={(e) => setFamilyName(e.target.value)}
-              aria-label="Family name"
-              className="min-h-11 min-w-0 flex-1 rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 text-base font-medium focus:border-[#2F6B55] focus:outline-none"
-            />
-            <button
-              type="button"
-              onClick={handleSaveFamilyName}
-              disabled={savingFamily}
-              className="min-h-11 rounded-xl bg-[#231A14] px-4 text-xs font-semibold text-[#FAF5EC]"
-            >
-              {savingFamily ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Save"}
-            </button>
+        {isReal ? (
+          <div className="mb-4 rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3">
+            <label className="mb-1 block text-[11px] font-medium text-[#6E5B4B]">
+              Family name
+            </label>
+            <div className="flex gap-2">
+              <input
+                value={familyName}
+                onChange={(e) => setFamilyName(e.target.value)}
+                aria-label="Family name"
+                className="min-h-11 min-w-0 flex-1 rounded-xl border border-[#E8DCCA] bg-[#FAF5EC] px-3 text-base font-medium focus:border-[#2F6B55] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleSaveFamilyName}
+                disabled={savingFamily}
+                className="min-h-11 rounded-xl bg-[#231A14] px-4 text-xs font-semibold text-[#FAF5EC]"
+              >
+                {savingFamily ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Save"}
+              </button>
+            </div>
           </div>
-        </div>
+        ) : (
+          <p className="mb-4 text-sm text-[#4E3F33]">
+            This sample can&apos;t be changed. In your own family you can add people and choose how often to call them.
+          </p>
+        )}
 
         {!formOpen && errorBox}
 
@@ -321,7 +327,7 @@ export function FamilySheet({
                       {m.id === session.memberId && " (you)"}
                     </p>
                     <p className="truncate text-[11px] text-[#6E5B4B]">
-                      {!hasLinks && <strong className="text-[#6B4212]">Sample · </strong>}
+                      {!isReal && <strong className="text-[#6B4212]">Sample · </strong>}
                       {[
                         m.relation,
                         m.city,
@@ -335,37 +341,39 @@ export function FamilySheet({
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => startEdit(m)}
-                    aria-label={`Edit ${m.name}`}
-                    className="flex h-11 w-11 items-center justify-center rounded-lg text-[#6E5B4B] hover:bg-[#E8DCCA]/70"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </button>
-                  {m.id === session.memberId ? null : confirmDeleteId === m.id ? (
+                {isReal && (
+                  <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
-                      onClick={() => handleDeleteMember(m.id, m.name)}
-                      className="min-h-11 rounded-lg bg-[#C2522D] px-3 text-xs font-bold text-white"
+                      onClick={() => startEdit(m)}
+                      aria-label={`Edit ${m.name}`}
+                      className="flex h-11 w-11 items-center justify-center rounded-lg text-[#6E5B4B] hover:bg-[#E8DCCA]/70"
                     >
-                      Remove?
+                      <Pencil className="h-3.5 w-3.5" />
                     </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(m.id)}
-                      aria-label={`Delete ${m.name}`}
-                      className="flex h-11 w-11 items-center justify-center rounded-lg text-[#6E5B4B] hover:bg-[#C2522D]/10 hover:text-[#C2522D]"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
+                    {m.id === session.memberId ? null : confirmDeleteId === m.id ? (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteMember(m.id, m.name)}
+                        className="min-h-11 rounded-lg bg-[#C2522D] px-3 text-xs font-bold text-white"
+                      >
+                        Remove?
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(m.id)}
+                        aria-label={`Delete ${m.name}`}
+                        className="flex h-11 w-11 items-center justify-center rounded-lg text-[#6E5B4B] hover:bg-[#C2522D]/10 hover:text-[#C2522D]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
-              {hasLinks && (
+              {isReal && (
                 <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#E8DCCA] pt-2">
                   <span className="text-xs text-[#6E5B4B]">{ROLE_LABELS[m.role || ""]}</span>
                   <button
@@ -561,7 +569,7 @@ export function FamilySheet({
                 className={FIELD}
               />
             </label>
-            {hasLinks && editingId !== session.memberId && (
+            {isReal && editingId !== session.memberId && (
               <label className={LABEL}>
                 What their private link lets them do
                 <select value={role} onChange={(e) => setRole(e.target.value as Role)} className={FIELD}>
@@ -593,7 +601,7 @@ export function FamilySheet({
               </button>
             </div>
           </div>
-        ) : (
+        ) : isReal && (
           <button
             type="button"
             onClick={() => {

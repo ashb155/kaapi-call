@@ -931,3 +931,51 @@ test("one bad reminder never stops the page loading", async () => {
   sql("UPDATE call_reminders SET due_at = ?, recurrence = 'daily'", latest);
   assert.equal((await f.card()).followUpId, null); // it isn't due yet
 });
+
+test("what is written about a person or a family has a longest size, and an older longer one doesn't stop other changes", async () => {
+  const f = await family({});
+  const add = (json: object) => post("api/members", f.cookie, { json: { name: "Nani", ...json } });
+  const change = (id: string, json: object) => post("api/members/[id]", f.cookie, { method: "PATCH", params: { id }, json });
+  const longest = { name: 60, relation: 40, city: 60, bio: 500 };
+  const full = Object.fromEntries(Object.entries(longest).map(([field, most]) => [field, "x".repeat(most)]));
+  const { member } = await add(full);
+  for (const [field, most] of Object.entries(longest)) {
+    assert.equal(member[field].length, most);
+    for (const res of [await add({ [field]: "x".repeat(most + 1) }), await change(member.id, { [field]: "x".repeat(most + 1) })]) {
+      assert.equal(res.status, 400, field);
+      assert.match(res.error, new RegExp(`${most} characters at most`));
+    }
+    for (const res of [await add({ [field]: 5 }), await change(member.id, { [field]: ["x"] })]) assert.equal(res.status, 400, field);
+  }
+  const { members } = await f.state();
+  assert.deepEqual(members.find((m: { id: string }) => m.id === member.id), member);
+
+  // From before there was a limit. The form sends every field, also the ones nobody touched.
+  const old = { ...full, relation: "r".repeat(300), bio: "b".repeat(2000) };
+  db.updateMember(f.familyId, member.id, old);
+  const edited = await change(member.id, { ...old, city: "Mysuru" });
+  assert.deepEqual([edited.status, edited.member.city, edited.member.relation, edited.member.bio], [200, "Mysuru", old.relation, old.bio]);
+  assert.equal((await change(member.id, { relation: "r".repeat(299) })).status, 400);
+  assert.equal((await change(member.id, { relation: "Aunt" })).member.relation, "Aunt");
+
+  const rename = (name: unknown) => post("api/family", f.cookie, { method: "PATCH", json: { name } });
+  assert.equal((await rename("x".repeat(60))).family.name.length, 60);
+  for (const bad of ["x".repeat(61), 5, "  "]) assert.equal((await rename(bad)).status, 400);
+  const start = (more: object) => post("api/families", "", { json: { familyName: "A", myName: "B", language: "en-IN", ...more } });
+  for (const more of [{ familyName: "x".repeat(61) }, { myName: "x".repeat(61) }]) assert.match((await start(more)).error, /60 characters at most/);
+
+  // A reminder has two fields that are picked, not typed
+  const { status } = await post("api/reminders", f.cookie, { json: { memberId: f.ajji, title: "x", recurrence: "x".repeat(99) } });
+  const { reminder } = await post("api/reminders", f.cookie, { json: { memberId: f.ajji, title: "x", recurrence: "weekly" } });
+  const moved = await post("api/reminders/[id]", f.cookie, { method: "PATCH", params: { id: reminder.id }, json: { status: "x".repeat(99) } });
+  assert.deepEqual([status, reminder.recurrence, moved.status], [400, "weekly", 400]);
+});
+
+test("a family can have 30 people", async () => {
+  const f = await family({});
+  const add = () => post("api/members", f.cookie, { json: { name: "Nani" } });
+  while ((await f.state()).members.length < 30) assert.equal((await add()).status, 200);
+  const all = await Promise.all([add(), add()]);
+  assert.deepEqual(all.map((r) => [r.status, r.error]), Array(2).fill([400, "A family can have 30 people at most."]));
+  assert.equal((await f.state()).members.length, 30);
+});

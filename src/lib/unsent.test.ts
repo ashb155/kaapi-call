@@ -833,3 +833,25 @@ test("a recording still in the form is let go once it was saved from another tab
   const box = one.boxOf(f.me, f.log.id)!;
   assert.deepEqual([box.audio, box.audioId, box.text, one.unsavedIn(box).length], [null, "", "Words.", 1]);
 });
+
+test("a send of an old sample that hangs doesn't take the newest one's recording with it when it ends", async () => {
+  const page = openPage();
+  page.markSample("x");
+  let fail!: (err: Error) => void;
+  globalThis.fetch = (() => new Promise((_, no) => (fail = no))) as typeof fetch;
+  const sending = page.sendNote(page.recording("x", "one"));
+  await until(() => Boolean(fail), "nothing was sent");
+  const cleaning = ["a", "b"].map((me) => {
+    page.markSample(me); // opened one after the other, while the first is still being sent
+    return page.forgetSamples(me, true);
+  });
+  await page.keepNote(page.recording("b", "newest"));
+  // And one more, in another tab: this page has never heard of its visitor
+  const tab = openPage();
+  tab.markSample("c");
+  await tab.keepNote(tab.recording("c", "in a tab"));
+  fail(new TypeError("Failed to fetch"));
+  await sending.catch(() => {});
+  await Promise.all(cleaning);
+  assert.deepEqual([ownersOnPhone(), await page.waiting("b"), await page.waiting("x")], [["b", "c"], ["newest"], []]);
+});

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { checkText } from "@/lib/contact";
 import { createFamily, createLink, createSampleCopy } from "@/lib/db";
 import { isSupportedLang } from "@/lib/languages";
 import { NO_STORE, readJson, setSessionCookie } from "@/lib/session";
@@ -22,7 +23,7 @@ function tooMany(req: NextRequest, what: "sample" | "family", most: number): boo
 const refuse = (error: string) =>
   NextResponse.json({ error }, { status: 429, headers: { "Cache-Control": NO_STORE } });
 
-const shortText = (value: unknown) => (typeof value === "string" ? value.trim().slice(0, 60) : "");
+const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 
 /** Starts a real family, or makes this visitor a sample family of their own. Public: there is no session yet. */
 export async function POST(req: NextRequest) {
@@ -37,15 +38,17 @@ export async function POST(req: NextRequest) {
       person = createSampleCopy();
       if (!person) return refuse("All the samples for today have been opened. Please try again tomorrow.");
     } else {
-      const name = shortText(body.familyName);
-      const memberName = shortText(body.myName);
-      const preferredLang = shortText(body.language);
+      const name = text(body.familyName);
+      const memberName = text(body.myName);
+      const preferredLang = text(body.language);
       if (!name || !memberName || !isSupportedLang(preferredLang)) {
         return NextResponse.json(
           { error: "Enter a family name, your name and your language." },
           { status: 400 }
         );
       }
+      const tooLong = checkText("A family name", name, 60) ?? checkText("A name", memberName, 60);
+      if (tooLong) return NextResponse.json({ error: tooLong }, { status: 400 });
       if (tooMany(req, "family", 5)) {
         return refuse("Many families were started from this connection. Please try again in an hour.");
       }

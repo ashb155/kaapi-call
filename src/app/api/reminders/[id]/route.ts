@@ -19,6 +19,9 @@ export const PATCH = privateRoute({ body: "json" }, async ({ session, params: { 
       return NextResponse.json({ error: "Pick a date and time from the last year to 10 years ahead." }, { status: 400 });
     }
 
+    if (body.status && !["pending", "done"].includes(body.status)) {
+      return NextResponse.json({ error: "A reminder is either waiting or done." }, { status: 400 });
+    }
     const updated = updateReminder(session.familyId, id, { status: body.status, dueAt: due?.toISOString() });
     if (!updated) {
       return NextResponse.json({ error: "Reminder not found" }, { status: 404 });
