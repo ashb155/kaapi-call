@@ -336,6 +336,21 @@ test("an ended sample says so on the next request, before anything is deleted", 
   assert.equal((await (await call("api/state", { cookie: "x".repeat(43) })).json()).ended, undefined);
 });
 
+test("a judge who comes back after their sample ended is not told to ask their family for a link", async (t) => {
+  const v = await visit();
+  const { NextRequest } = await import("next/server");
+  const { middleware } = await import("../middleware");
+  const before = process.env.SITE_PASSWORD;
+  process.env.SITE_PASSWORD = "made-up-password-1";
+  t.after(() => (before === undefined ? delete process.env.SITE_PASSWORD : (process.env.SITE_PASSWORD = before)));
+  // Their phone has forgotten the password by now, so the gate answers
+  const go = (path: string) =>
+    middleware(new NextRequest(`http://localhost:3000${path}`, { headers: { host: "localhost:3000", cookie: `kc_session=${v.cookie}` } }));
+  setAge(v.familyId, 24.01);
+  assert.equal((await go("/try")).headers.get("location"), "http://localhost:3000/unlock?next=%2Ftry");
+  assert.equal((await (await go("/api/state")).json()).code, undefined);
+});
+
 test("10 new notes in a copy, also when some are deleted; then it can still be looked at", async () => {
   const { cookie, familyId } = await visit();
   for (let i = 0; i < 10; i++) {

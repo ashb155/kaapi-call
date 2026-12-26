@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { sessionForToken } from "@/lib/db";
+import { isSampleToken, sessionForToken } from "@/lib/db";
 import { SESSION_COOKIE } from "@/lib/session";
 import { SITE_COOKIE, siteAccess } from "@/lib/site-password";
 
@@ -8,7 +8,8 @@ export const config = { runtime: "nodejs" }; // so that it can look a private li
 // A private link alone doesn't open these. Someone could start a family there, and stay after their link is reset.
 const PASSWORD_ONLY = /^\/(start|try|api\/families)(\/|$)/;
 
-// No matcher on purpose: every request passes through here, so a new route is locked by default.
+// No matcher on purpose: every request passes through here, so a new route is locked by default. A private link
+// does open it, so use privateRoute, or add it to PASSWORD_ONLY.
 export async function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
   const access = await siteAccess({
@@ -24,7 +25,7 @@ export async function middleware(req: NextRequest) {
   const link = req.cookies.get(SESSION_COOKIE)?.value;
   const mine = access === "locked" && link ? sessionForToken(link) : null;
   if (mine?.kind === "real" && !PASSWORD_ONLY.test(pathname)) return NextResponse.next();
-  const badLink = Boolean(link) && !mine;
+  const badLink = Boolean(link) && !mine && !isSampleToken(link!); // a sample has no family to ask for a new one
 
   const headers = { "Cache-Control": "no-store" };
   const isApi = pathname.startsWith("/api/");

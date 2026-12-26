@@ -419,9 +419,23 @@ test("a private link that works opens its own family without the site password, 
   const api = await go("/api/voice-note", `kc_session=${old}`);
   assert.deepEqual([api.status, (await api.json()).code], [401, "no_session"]);
   assert.equal((await go("/elder", `kc_session=${old}`)).headers.get("location"), "http://localhost:3000/unlock?next=%2Fstart%3Ferror%3Dlink");
+  // Someone whose sample ended has no family to ask, so they get the plain password page
+  const back = await go("/try", `kc_session=${sample}`);
+  assert.equal(back.headers.get("location"), "http://localhost:3000/unlock?next=%2Ftry");
+  assert.equal((await (await go("/api/state", `kc_session=${sample}`)).json()).code, undefined);
   // The right password still opens everything
   const pass = `kc_site=${await siteToken("made-up-password-1")}`;
   for (const path of [...OWN, ...LOCKED]) assert.ok(await passes(path, pass), path);
+
+  // A live site that lost its password stays shut, whatever link someone has
+  const env = process.env as Record<string, string | undefined>;
+  const mode = env.NODE_ENV;
+  delete env.SITE_PASSWORD;
+  env.NODE_ENV = "production";
+  const shut = await go("/elder", `kc_session=${now}`);
+  if (mode === undefined) delete env.NODE_ENV;
+  else env.NODE_ENV = mode;
+  assert.equal(shut.status, 503);
 });
 
 test("a bad link goes to /start and leaves the session alone", async () => {
