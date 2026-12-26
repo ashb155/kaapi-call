@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { spendInSample } from "./db";
 import type { Session } from "./session";
+import { MAX_TYPED, typedTooLong } from "./types";
 
 // In one request. A note is translated into every language of its family, so its words cost several times more.
-const MAX_CHARACTERS = { notes: 300, characters: 2000 };
+const MAX_CHARACTERS = { notes: MAX_TYPED.sample, characters: 2000 };
 // The 25 seconds that a sample records are 0.6 MB at most, on an iPhone. How long it is, Sarvam checks: see process-note.ts.
 const MAX_BYTES = 2 * 1024 * 1024;
 
@@ -32,7 +33,7 @@ export function overBudget(
   if (session.kind !== "sample") return null;
   const most = MAX_CHARACTERS[what];
   if (words.length > most) {
-    return NextResponse.json({ error: `In a sample, a text can have ${most} characters at most.` }, { status: 413 });
+    return NextResponse.json({ error: what === "notes" ? typedTooLong("sample") : `In a sample, a text can have ${most} characters at most.` }, { status: 413 });
   }
   // Its size, because the length the phone claims proves nothing
   if (audio && audio.size > MAX_BYTES) {

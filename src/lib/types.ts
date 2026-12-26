@@ -73,8 +73,11 @@ export interface VoiceNote {
 export const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 export const TOO_BIG = "That recording is too big. Send one under 15 MB.";
 // Typed with a note or a recap. Each is translated into every language of the family, which costs by the character.
-export const MAX_TYPED = 5000;
-export const TOO_LONG = "What you typed is too long. It can have 5,000 characters at most.";
+export const MAX_TYPED = { real: 5000, sample: 300 };
+export const typedTooLong = (kind: "real" | "sample") =>
+  kind === "sample"
+    ? `In a sample, a text can have ${MAX_TYPED.sample} characters at most.`
+    : "What you typed is too long. It can have 5,000 characters at most.";
 
 export interface EpisodeSegment {
   id: string;

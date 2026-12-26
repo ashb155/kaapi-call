@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isSampleToken, sessionForToken } from "@/lib/db";
 import { SESSION_COOKIE } from "@/lib/session";
 import { SITE_COOKIE, siteAccess } from "@/lib/site-password";
+import { TOO_BIG } from "@/lib/types";
 
 export const config = { runtime: "nodejs" }; // so that it can look a private link up in the database
 
@@ -18,13 +19,13 @@ export async function middleware(req: NextRequest) {
     cookie: req.cookies.get(SITE_COOKIE)?.value,
     pathname,
   });
-  if (access === "allow") return NextResponse.next();
+  if (access === "allow") return pass(req);
 
   // A real family's link that works counts too: an elder can't be asked for a password in English.
   // Looked up each time, so a reset works at once.
   const link = req.cookies.get(SESSION_COOKIE)?.value;
   const mine = access === "locked" && link ? sessionForToken(link) : null;
-  if (mine?.kind === "real" && !PASSWORD_ONLY.test(pathname)) return NextResponse.next();
+  if (mine?.kind === "real" && !PASSWORD_ONLY.test(pathname)) return pass(req);
   const badLink = Boolean(link) && !mine && !isSampleToken(link!); // a sample has no family to ask for a new one
 
   const headers = { "Cache-Control": "no-store" };
@@ -47,4 +48,17 @@ export async function middleware(req: NextRequest) {
   const unlock = new URL("/unlock", req.headers.has("host") && URL.canParse(site) ? site : req.url);
   unlock.searchParams.set("next", badLink ? "/start?error=link" : pathname + search);
   return NextResponse.redirect(unlock, { status: 303, headers });
+}
+
+/**
+ * Lets a request through once its whole body is here. On the Node runtime Next.js 15.5 doesn't wait for that itself
+ * (`finalize()` in next-server.js has no await), so some uploads failed with "body is disturbed or locked".
+ */
+async function pass(req: NextRequest) {
+  // Next.js cuts a longer one short: see middlewareClientMaxBodySize in next.config.ts
+  if (Number(req.headers.get("content-length")) > 16 * 1024 * 1024) {
+    return NextResponse.json({ error: TOO_BIG }, { status: 413, headers: { "Cache-Control": "no-store" } });
+  }
+  if (req.body) for await (const _ of req.body as unknown as AsyncIterable<Uint8Array>);
+  return NextResponse.next();
 }

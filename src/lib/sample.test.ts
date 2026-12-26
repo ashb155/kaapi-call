@@ -663,6 +663,10 @@ test("typed words have a longest size in a real family too, because each note is
   await saidNo(await translate(real.cookie, "x".repeat(10_001)), /too long/, 413);
   assert.equal(asked, 0);
   assert.equal((await getState(real.cookie)).notes.length, 0);
+  // A form sends each new line as two characters, but whoever typed it sees one
+  const lines = "x".repeat(4950) + "\r\n".repeat(49) + "x";
+  assert.equal((await send(real.cookie, { demoText: lines })).status, 200);
+  assert.equal((await recap(lines)).status, 200);
   assert.equal((await send(real.cookie, { demoText: "x".repeat(5000) })).status, 200);
   assert.equal((await recap("x".repeat(5000))).status, 200);
 });
