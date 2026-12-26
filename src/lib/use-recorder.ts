@@ -28,7 +28,8 @@ export interface Recorder {
   state: "idle" | "recording" | "stopped";
   /** Stopped, and the last piece of the recording is still on its way. */
   finishing: boolean;
-  seconds: number;
+  seconds: number; // 1 for a finished recording of under a second too: see `brief`
+  brief: boolean; // finished, and under a second: a slip of the finger
   blob: Blob | null;
   error: "blocked" | "unsupported" | null;
   /**
@@ -61,6 +62,7 @@ export function createRecorder(maxSeconds: number, phone: Phone, changed: () => 
     state: "idle",
     finishing: false,
     seconds: 0,
+    brief: false,
     blob: null,
     error: null,
 
@@ -109,6 +111,7 @@ export function createRecorder(maxSeconds: number, phone: Phone, changed: () => 
               state: "stopped",
               finishing: false,
               seconds: chunks.length ? Math.max(1, Math.round(elapsed())) : 0,
+              brief: elapsed() < 1,
               blob: chunks.length ? new Blob(chunks, { type: recorder.mimeType || chunks[0].type }) : null,
             });
             done();
@@ -153,12 +156,12 @@ export function createRecorder(maxSeconds: number, phone: Phone, changed: () => 
 }
 
 /** Records once and takes the finished recording, or gives null. Works after the screen has gone too. */
-export async function recordClip(rec: Recorder): Promise<{ blob: Blob; seconds: number } | null> {
+export async function recordClip(rec: Recorder): Promise<{ blob: Blob; seconds: number; brief: boolean } | null> {
   await rec.start();
-  const { blob, seconds } = rec;
+  const { blob, seconds, brief } = rec;
   if (!blob) return null;
   rec.clear(); // so nobody else can take it
-  return { blob, seconds };
+  return { blob, seconds, brief };
 }
 
 /** True for the second in which Record ignores taps, so the button can show it. Call `rest` when a recording ends. */

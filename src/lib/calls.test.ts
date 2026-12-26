@@ -680,7 +680,7 @@ test("a recording still being made when a lost save turns up is kept, and is the
   await p.save();
   let stop!: () => void;
   const rec: Recorder = {
-    state: "recording", finishing: false, seconds: 3, blob: null, error: null,
+    state: "recording", finishing: false, seconds: 3, brief: false, blob: null, error: null,
     start: () => new Promise((done) => (stop = () => ((rec.blob = new Blob(["two"], { type: "audio/webm" })), done()))),
     stop: () => stop(),
     clear: () => (rec.blob = null),
