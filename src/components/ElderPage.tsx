@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Check, Loader2, Mic, RotateCw, Square, Volume2 } from "lucide-react";
 import { fetchAs } from "@/lib/drafts";
 import type { ElderHome } from "@/lib/elder";
@@ -17,6 +17,66 @@ import { Message } from "./Message";
 /** WhatsApp's own browser, or another app's. There the microphone can be missing, whatever the person allows. */
 const insideAnApp = () =>
   /WhatsApp|; wv\)/.test(navigator.userAgent) || (/iPhone|iPad/.test(navigator.userAgent) && !/Safari\//.test(navigator.userAgent));
+
+/**
+ * Keeps the one button on the screen, with its label. True when the main line, the button and the safety line don't
+ * fit there together, as with the browser's own zoom: then the page scrolls as one, and the safety line comes below.
+ */
+function useButtonInView(page: RefObject<HTMLDivElement | null>, main: string): boolean {
+  const [tight, setTight] = useState(false);
+  const [width, setWidth] = useState(0);
+  const moved = useRef(-Infinity); // when the person last moved the page
+  const parts = () => {
+    const [header, middle, safety] = page.current!.children;
+    return { header, middle, safety, line: middle.children[0], button: middle.children[1] };
+  };
+
+  useLayoutEffect(() => {
+    const { header, middle, safety, line, button } = parts();
+    const measure = () => {
+      const box = (e: Element) => e.getBoundingClientRect();
+      const above = box(button).bottom - box(page.current!).top + middle.scrollTop;
+      const below = box(page.current!).bottom - box(safety).top;
+      setTight(Math.round(above + below) > document.documentElement.clientHeight);
+      setWidth(document.documentElement.clientWidth);
+    };
+    measure();
+    const sizes = new ResizeObserver(measure);
+    for (const part of [header, line, button, safety]) sizes.observe(part);
+    const moves = () => void (moved.current = performance.now());
+    const rolls = () => performance.now() - moved.current < 1000 && moves(); // it rolls on after the finger is gone
+    history.scrollRestoration = "manual"; // a page opened again starts at its button too
+    window.addEventListener("resize", measure);
+    window.addEventListener("wheel", moves, { passive: true });
+    window.addEventListener("touchmove", moves, { passive: true });
+    window.addEventListener("scroll", rolls, { passive: true });
+    return () => {
+      sizes.disconnect();
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("wheel", moves);
+      window.removeEventListener("touchmove", moves);
+      window.removeEventListener("scroll", rolls);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    let later: number;
+    function show() {
+      window.clearTimeout(later);
+      if (!page.current) return;
+      const rest = moved.current + 1000 - performance.now();
+      if (rest > 0) return void (later = window.setTimeout(show, rest)); // never against their own scrolling
+      // At once, not smoothly. The button comes last, so it wins when the main line doesn't fit above it
+      const { line, button } = parts();
+      for (const part of [line, button]) part.scrollIntoView({ block: "nearest", behavior: "instant" });
+    }
+    show();
+    document.fonts.ready.then(show); // a letter that comes late can move the button
+    return () => window.clearTimeout(later);
+  }, [main, tight, width]); // not the height: the browser's own bar changes that while she scrolls
+
+  return tight;
+}
 
 /** One button for someone who has never used the app: tap, talk, tap, and the family has it. */
 export function ElderPage({ home }: { home: ElderHome }) {
@@ -142,6 +202,8 @@ export function ElderPage({ home }: { home: ElderHome }) {
     return () => window.speechSynthesis?.removeEventListener?.("voiceschanged", look);
   }, [me.language]);
 
+  const page = useRef<HTMLDivElement>(null);
+  const tight = useButtonInView(page, main);
   const again = main === "notSent";
   const busy = sending || rec.finishing;
   const begun = recording && !busy && !canStop(rec); // it doesn't offer Stop until Stop works
@@ -153,9 +215,10 @@ export function ElderPage({ home }: { home: ElderHome }) {
       className={`text-xl leading-snug text-[#231A14] ${main === "finish" ? "bg-[#F6DCCF]" : "bg-[#FAF5EC]"}`}
     >
       <Message heard />
-      {/* The page is as high as the screen, and only the middle scrolls, so the safety line below it is always there.
-          Text grows with the phone's own setting as far as the longest language still fits. */}
-      <div className="mx-auto flex h-dvh w-full max-w-[430px] flex-col py-[12px] wrap-anywhere">
+      {/* The page is as high as the screen, and only the middle scrolls, so the safety line below it is always there,
+          unless the screen is too small for it and the button. Text grows with the phone's own setting as far as the
+          longest language still fits. */}
+      <div ref={page} className={`mx-auto flex ${tight ? "min-h-dvh" : "h-dvh"} w-full max-w-[430px] flex-col py-[12px] wrap-anywhere`}>
         <header className="flex min-h-[48px] items-center justify-between gap-3 px-[16px]">
           <p className="min-w-0 truncate text-[max(20px,min(1.25rem,3.1dvh))] text-[#6E5B4B]">
             <strong className="font-semibold text-[#231A14]">{me.name}</strong> {me.family}
@@ -175,7 +238,7 @@ export function ElderPage({ home }: { home: ElderHome }) {
           )}
         </header>
 
-        <div className="flex min-h-0 flex-1 flex-col items-center gap-[8px] overflow-y-auto px-[16px] py-[8px] text-[max(20px,min(1.25rem,3.1dvh))] text-center">
+        <div className={`flex flex-1 flex-col items-center gap-[8px] ${tight ? "" : "min-h-0 overflow-y-auto"} px-[16px] py-[8px] text-[max(20px,min(1.25rem,3.1dvh))] text-center`}>
           {/* Room for three lines, or two on a short screen, so the button stays in one place while its words change */}
           <div className="flex min-h-[100px] shrink-0 flex-col justify-end [@media(max-height:600px)]:min-h-[66px]">
             <h1 className={`text-[max(24px,min(1.5rem,8vw,3.7dvh))] font-bold leading-tight text-balance ${again || main === "blocked" || main === "noMic" ? "text-[#8A3416]" : ""}`}>
