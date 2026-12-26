@@ -543,8 +543,7 @@ export async function parseDocumentWithVision(
       if (!resultsRes.ok) {
         return { jobId, status: "failed", text: "" };
       }
-      const resultsData = await resultsRes.json();
-      const extracted = extractTextRecursively(resultsData).trim();
+      const extracted = writingIn((await resultsRes.json()) as ParseResults);
       return {
         jobId,
         status: extracted.length > 2 ? "parsed" : "no_text",
@@ -560,23 +559,16 @@ export async function parseDocumentWithVision(
   return { jobId, status: "timeout", text: "" };
 }
 
-function extractTextRecursively(node: unknown): string {
-  if (!node) return "";
-  if (typeof node === "string") return node;
-  if (Array.isArray(node)) {
-    return node.map(extractTextRecursively).filter(Boolean).join("\n");
-  }
-  if (typeof node === "object") {
-    const obj = node as Record<string, unknown>;
-    const preferredKeys = ["markdown", "md", "text", "content", "pages", "blocks", "results", "data"];
-    const chunks: string[] = [];
-    for (const k of preferredKeys) {
-      if (k in obj) {
-        const val = extractTextRecursively(obj[k]);
-        if (val) chunks.push(val);
-      }
-    }
-    return chunks.join("\n").trim();
-  }
-  return "";
+interface ParseResults {
+  documents?: { pages?: { blocks?: { text?: string; reading_order?: number }[] }[] }[];
+}
+
+/** The words of every block, in the order they are read. A table comes as HTML, and only its words are kept. */
+export function writingIn(results: ParseResults): string {
+  return (results.documents ?? [])
+    .flatMap((doc) => doc.pages ?? [])
+    .flatMap((page) => [...(page.blocks ?? [])].sort((a, b) => (a.reading_order ?? 0) - (b.reading_order ?? 0)))
+    .map((block) => (block.text ?? "").replace(/<[^>]*>/g, " ").replace(/ {2,}/g, " ").trim())
+    .filter(Boolean)
+    .join("\n");
 }
