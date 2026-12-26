@@ -6,6 +6,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, before, beforeEach, mock, test } from "node:test";
 import { API, call, load } from "./call-route.fixture";
+import { siteToken } from "./site-password";
 import type { MemoryItem } from "./types";
 
 // Two real families, used only through the route handlers, as two strangers' phones would.
@@ -379,6 +380,32 @@ test("opening a link twice changes nothing in the database", async () => {
   // Tokens are never stored, only their SHA-256
   for (const token of [a.cookie, caller, elder]) assert.ok(!before.includes(token));
   assert.ok(before.includes(crypto.createHash("sha256").update(caller).digest("hex")));
+});
+
+test("a private link that works counts as the site password, and nothing else does", async (t) => {
+  const { a } = await twoFamilies();
+  const before = process.env.SITE_PASSWORD;
+  process.env.SITE_PASSWORD = "made-up-password-1";
+  t.after(() => (before === undefined ? delete process.env.SITE_PASSWORD : (process.env.SITE_PASSWORD = before)));
+  const right = await siteToken("made-up-password-1");
+  const open = async (token: string) => (await call("f/[token]", { params: { token } })).headers.getSetCookie().find((c) => c.startsWith("kc_site="));
+
+  const ajji = await addMember(a.cookie, "Another Ajji", "elder");
+  const elder = await linkFor(a.cookie, ajji);
+  for (const token of [a.cookie, elder]) {
+    const pass = (await open(token))!;
+    assert.ok(pass.startsWith(`kc_site=${right};`));
+    assert.match(pass, /Max-Age=31536000/); // as long as the link's own cookie, or an elder meets the form a week later
+    assert.match(pass, /HttpOnly/i);
+    assert.match(pass, /SameSite=lax/i);
+  }
+  const reset = await linkFor(a.cookie, ajji, true);
+  assert.ok(await open(reset));
+  const sample = cookieFrom(await call("api/families", { json: { sample: true } }));
+  // An old link, a made-up one, and a sample's cookie used as a link
+  for (const token of [elder, "x", crypto.randomBytes(32).toString("base64url"), sample]) assert.equal(await open(token), undefined);
+  delete process.env.SITE_PASSWORD;
+  assert.equal(await open(reset), undefined);
 });
 
 test("a bad link goes to /start and leaves the session alone", async () => {

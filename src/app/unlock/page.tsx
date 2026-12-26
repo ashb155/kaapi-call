@@ -11,6 +11,8 @@ export default async function UnlockPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { error, next } = await searchParams;
+  // Someone whose link was reset lands here, and may never have had a password
+  const badLink = next === "/start?error=link";
   const message = typeof error === "string" ? ERRORS[error] : undefined;
 
   return (
@@ -18,7 +20,8 @@ export default async function UnlockPage({
       {/* A plain form, so it works without JavaScript and inside WhatsApp's browser. */}
       <form method="post" action="/api/unlock" className="w-full max-w-sm">
         <h1 className="font-display text-3xl font-semibold">Kaapi &amp; Call</h1>
-        <p className="mt-2 text-base text-[#6E5B4B]">Enter the password you were given.</p>
+        {badLink && <p className="mt-2 text-base font-semibold">That link doesn&apos;t work any more. Ask your family for a new one.</p>}
+        <p className="mt-2 text-base text-[#6E5B4B]">{badLink ? "Or enter the password you were given." : "Enter the password you were given."}</p>
         <input type="hidden" name="next" value={safeNextPath(typeof next === "string" ? next : null)} />
         <label htmlFor="password" className="mt-8 block text-base font-semibold">
           Password

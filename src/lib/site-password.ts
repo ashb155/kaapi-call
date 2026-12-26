@@ -22,7 +22,8 @@ export function cleanPassword(value: string | undefined): string | undefined {
 const PUBLIC_PATHS = ["/unlock", "/api/unlock", "/api/status", "/icon.svg", "/manifest.json", "/sw.js"];
 
 export function isPublicPath(pathname: string): boolean {
-  return PUBLIC_PATHS.includes(pathname) || pathname.startsWith("/_next/static/");
+  // A private link is let through to its own route, which checks it and gives nothing for a bad one
+  return PUBLIC_PATHS.includes(pathname) || pathname.startsWith("/_next/static/") || /^\/f\/[\w-]+$/.test(pathname);
 }
 
 export async function siteAccess(input: {
