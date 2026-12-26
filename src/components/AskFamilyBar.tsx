@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useRef, useState } from "react";
-import { Loader2, Mic, Search, Sparkles, Square, Volume2, X } from "lucide-react";
+import { Loader2, Mic, Search, Square, Volume2, X } from "lucide-react";
 import { playAudioUrl, speakFallback } from "@/lib/audio";
 import { fetchAs, useGone } from "@/lib/drafts";
 import type { SupportedLang } from "@/lib/types";
@@ -133,14 +133,14 @@ export function AskFamilyBar({ meId, displayLang, seniorMode }: AskFamilyBarProp
           e.preventDefault();
           submitQuestion();
         }}
-        className="flex items-center gap-2 rounded-2xl border border-[#DFC9A6] bg-[#FFFBF4] px-3 py-2 shadow-sm focus-within:border-[#C2522D]"
+        className="flex items-center gap-2 rounded-2xl border border-[#DFC9A6] bg-[#FFFBF4] px-3 py-2 focus-within:border-[#C2522D]"
       >
-        <Search className="h-4 w-4 shrink-0 text-[#8E7A68]" />
+        <Search className="h-4 w-4 shrink-0 text-[#6E5B4B]" />
         <input
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
           placeholder="Ask your family archive anything..."
-          className={`min-w-0 flex-1 bg-transparent text-[#231A14] placeholder:text-[#9A8572] focus:outline-none ${
+          className={`min-w-0 flex-1 bg-transparent text-[#231A14] focus:outline-none ${
             seniorMode ? "text-base" : "text-xs"
           }`}
         />
@@ -149,7 +149,7 @@ export function AskFamilyBar({ meId, displayLang, seniorMode }: AskFamilyBarProp
           onClick={toggleVoiceAsk}
           title="Ask by voice"
           aria-label="Ask family archive by voice"
-          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-xl transition ${
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition ${
             recording
               ? "bg-[#C2522D] text-white"
               : "bg-[#FAF5EC] text-[#C2522D] hover:bg-[#C2522D]/12"
@@ -164,7 +164,7 @@ export function AskFamilyBar({ meId, displayLang, seniorMode }: AskFamilyBarProp
         <button
           type="submit"
           disabled={loading}
-          className="flex h-7 items-center justify-center rounded-xl bg-[#231A14] px-2.5 text-[11px] font-semibold text-[#FAF5EC] disabled:opacity-60"
+          className="flex h-11 items-center justify-center rounded-xl bg-[#231A14] px-3.5 text-[11px] font-semibold text-[#FAF5EC] disabled:opacity-60"
         >
           {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Ask"}
         </button>
@@ -178,7 +178,7 @@ export function AskFamilyBar({ meId, displayLang, seniorMode }: AskFamilyBarProp
               key={s}
               type="button"
               onClick={() => submitQuestion(s)}
-              className="shrink-0 rounded-full border border-[#E8DCCA] bg-[#FFFBF4] px-2.5 py-1 text-[10px] font-medium text-[#6E5B4B] hover:border-[#C2522D]/40 hover:text-[#231A14]"
+              className="min-h-11 shrink-0 rounded-full border border-[#E8DCCA] bg-[#FFFBF4] px-3 text-[10px] font-medium text-[#6E5B4B] hover:border-[#C2522D]/40 hover:text-[#231A14]"
             >
               {s}
             </button>
@@ -191,17 +191,16 @@ export function AskFamilyBar({ meId, displayLang, seniorMode }: AskFamilyBarProp
       )}
 
       {answer && (
-        <div className="rounded-2xl border border-[#2F6B55]/30 bg-[#FFFBF4] p-3.5 shadow-sm">
+        <div className="rounded-2xl border border-[#2F6B55]/30 bg-[#FFFBF4] p-3.5">
           <div className="mb-1.5 flex items-center justify-between">
-            <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.14em] text-[#2F6B55]">
-              <Sparkles className="h-3 w-3" />
-              From Your Family Archive
+            <span className="text-[11px] font-medium text-[#2F6B55]">
+              From your family archive
             </span>
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={speakAnswer}
-                className="inline-flex items-center gap-1 rounded-full bg-[#2F6B55] px-2 py-0.5 text-[10px] font-semibold text-white"
+                className="inline-flex min-h-11 items-center gap-1 rounded-xl bg-[#2F6B55] px-3 text-xs font-semibold text-white"
               >
                 {speaking ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -217,7 +216,7 @@ export function AskFamilyBar({ meId, displayLang, seniorMode }: AskFamilyBarProp
                   setSources([]);
                 }}
                 aria-label="Clear answer"
-                className="rounded-full p-1 text-[#8E7A68] hover:bg-[#E8DCCA]/60"
+                className="flex h-11 w-11 items-center justify-center rounded-full text-[#6E5B4B] hover:bg-[#E8DCCA]/60"
               >
                 <X className="h-3.5 w-3.5" />
               </button>

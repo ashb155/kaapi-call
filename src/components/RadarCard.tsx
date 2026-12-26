@@ -362,7 +362,7 @@ export function RadarCard({
   return (
     <article
       aria-label={`${member.name}: ${badge.label}`}
-      className={`space-y-2.5 rounded-3xl border bg-[#FFFBF4] p-4 shadow-sm ${
+      className={`space-y-2.5 rounded-2xl border bg-[#FFFBF4] p-4 ${
         card.callNow ? "border-[#9F3E1E]" : "border-[#E8DCCA]"
       }`}
     >
@@ -370,7 +370,7 @@ export function RadarCard({
         <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
           <div
             aria-hidden
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-sm font-bold text-white"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-sm font-bold text-white"
             style={{ backgroundColor: member.accentColor }}
           >
             {member.avatarInitials}
@@ -478,7 +478,7 @@ export function RadarCard({
             {callLabel}
           </a>
         ) : (
-          <div className="space-y-2 rounded-2xl bg-[#FAF5EC] p-3">
+          <div className="space-y-2 rounded-xl bg-[#FAF5EC] p-3">
             <p className="text-sm text-[#4E3F33]">
               {member.phone
                 ? `${name}'s number isn't complete. Edit it to start with + and the country code.`

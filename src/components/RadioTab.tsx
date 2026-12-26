@@ -10,7 +10,6 @@ import {
   RefreshCw,
   Share2,
   SkipForward,
-  Sparkles,
   Square,
 } from "lucide-react";
 import { LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
@@ -423,16 +422,13 @@ export function RadioTab({
   return (
     <div className="space-y-4 pb-6">
       {/* Radio Hero Card */}
-      <div className="relative overflow-hidden rounded-[28px] border border-[#3E2C22] bg-gradient-to-br from-[#2B1F17] via-[#231A14] to-[#3B2619] p-5 text-[#FAF5EC] shadow-xl">
-        <div className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-[#D99429]/15 blur-2xl" />
-        <div className="pointer-events-none absolute -bottom-10 -left-10 h-40 w-40 rounded-full bg-[#C2522D]/20 blur-2xl" />
-
-        <div className="relative flex items-center justify-between">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#D99429]/20 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-[#F4C465]">
-            <Radio className="h-3 w-3" />
+      <div className="relative overflow-hidden rounded-2xl border border-[#3B2E25] bg-[#241B15] p-5 text-[#FAF5EC]">
+        <div className="relative flex items-center justify-between gap-2 border-b border-white/10 pb-3">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#EAB85E]">
+            <Radio className="h-3.5 w-3.5 shrink-0" />
             Weekly · {episode.editionLabel}
           </span>
-          <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-[#EAD9C3]">
+          <span className="shrink-0 text-[11px] font-medium text-[#D9C7B2]">
             {LANGUAGES[episode.language].nativeLabel}
           </span>
         </div>
@@ -448,7 +444,7 @@ export function RadioTab({
             {bars.map((pct, i) => (
               <span
                 key={i}
-                className="flex-1 rounded-full transition-[height] duration-75"
+                className="flex-1 rounded-full transition-[height] duration-75 motion-reduce:h-1/3!"
                 style={{
                   height: `${playing ? pct : 14 + (i % 3) * 8}%`,
                   background:
@@ -464,7 +460,7 @@ export function RadioTab({
           </div>
 
           <div className="mt-2.5 flex items-center justify-between text-[10px] text-[#D9C7B2]">
-            <span className="font-semibold text-[#F4C465]">
+            <span className="font-semibold text-[#EAB85E]">
               {playing ? "ON AIR" : "READY"} · Track {activeIdx + 1}/{episode.segments.length}
               {hasRealAudio ? " · Bulbul WAV" : ""}
             </span>
@@ -492,7 +488,7 @@ export function RadioTab({
           <button
             type="button"
             onClick={handlePlayPause}
-            className={`flex flex-1 items-center justify-center gap-2.5 rounded-2xl bg-[#C2522D] font-semibold text-white shadow-lg shadow-[#C2522D]/30 transition hover:bg-[#d35e37] ${
+            className={`flex flex-1 items-center justify-center gap-2.5 rounded-xl bg-[#C2522D] font-semibold text-white transition hover:bg-[#AE4725] ${
               seniorMode ? "py-4 text-lg" : "py-3.5 text-sm"
             }`}
           >
@@ -512,7 +508,7 @@ export function RadioTab({
             type="button"
             onClick={() => playSegmentAt((activeIdx + 1) % episode.segments.length)}
             aria-label="Next segment"
-            className="flex h-[50px] w-[50px] items-center justify-center rounded-2xl border border-white/15 bg-white/10 text-[#FFF8EE] hover:bg-white/20"
+            className="flex h-[50px] w-[50px] items-center justify-center rounded-xl border border-white/15 bg-white/10 text-[#FFF8EE] hover:bg-white/20"
           >
             <SkipForward className="h-5 w-5" />
           </button>
@@ -521,8 +517,8 @@ export function RadioTab({
 
       {/* Live Caption Box */}
       {currentSegment && (
-        <div className="rounded-2xl border border-[#DFC9A6] bg-[#FFFBF4] p-4 shadow-sm">
-          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#C2522D]">
+        <div className="rounded-2xl border border-[#DFC9A6] bg-[#FFFBF4] p-4">
+          <p className="text-[11px] font-medium text-[#9F3E1E]">
             {currentSegment.speakerLabel}
           </p>
           <p className={`mt-1.5 font-medium leading-relaxed text-[#231A14] ${seniorMode ? "text-lg" : "text-sm"}`}>
@@ -550,7 +546,7 @@ export function RadioTab({
                 key={code}
                 type="button"
                 onClick={() => onChangeLang(code)}
-                className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                className={`min-h-11 min-w-11 rounded-xl border px-3 text-xs font-semibold transition ${
                   active
                     ? "border-[#231A14] bg-[#231A14] text-[#FAF5EC]"
                     : "border-[#E8DCCA] bg-[#FAF5EC] text-[#6E5B4B] hover:border-[#231A14]/30"
@@ -564,7 +560,7 @@ export function RadioTab({
             value={displayLang}
             onChange={(e) => onChangeLang(e.target.value as SupportedLang)}
             aria-label="Select any supported Indian language"
-            className="flex-1 rounded-xl border border-[#DFC9A6] bg-[#FAF5EC] px-2.5 py-1.5 text-xs font-semibold text-[#231A14] focus:border-[#C2522D] focus:outline-none"
+            className="min-h-11 min-w-0 flex-1 rounded-xl border border-[#DFC9A6] bg-[#FAF5EC] px-2.5 text-xs font-semibold text-[#231A14] focus:border-[#C2522D] focus:outline-none"
           >
             {LANGUAGE_LIST.map((l) => (
               <option key={l.code} value={l.code}>
@@ -579,7 +575,7 @@ export function RadioTab({
             type="button"
             onClick={() => handleGenerateFresh(displayLang)}
             disabled={generating}
-            className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#C2522D]/35 bg-[#C2522D]/10 px-4 py-2.5 text-xs font-semibold text-[#9F3E1E] transition hover:bg-[#C2522D]/16 disabled:opacity-60"
+            className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#C2522D]/35 bg-[#C2522D]/10 px-4 py-2.5 text-xs font-semibold text-[#9F3E1E] transition hover:bg-[#C2522D]/16 disabled:opacity-60"
           >
             {generating ? (
               <>
@@ -588,11 +584,7 @@ export function RadioTab({
               </>
             ) : (
               <>
-                {appMode === "live" ? (
-                  <Sparkles className="h-4 w-4" />
-                ) : (
-                  <RefreshCw className="h-4 w-4" />
-                )}
+                <RefreshCw className="h-4 w-4" />
                 Preview This Week&apos;s Sunday Cut ({notes.length} clips ·{" "}
                 {LANGUAGES[displayLang].shortLabel})
               </>
@@ -605,7 +597,7 @@ export function RadioTab({
           <button
             type="button"
             onClick={handleShareWithFamily}
-            className="flex items-center justify-center gap-1.5 rounded-xl bg-[#2F6B55] px-3 py-2.5 text-xs font-semibold text-white hover:bg-[#245543]"
+            className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-[#2F6B55] px-3 py-2.5 text-xs font-semibold text-white hover:bg-[#245543]"
           >
             <Share2 className="h-3.5 w-3.5" />
             Share Link
@@ -614,7 +606,7 @@ export function RadioTab({
             type="button"
             onClick={toggleElderReply}
             disabled={replySaving}
-            className={`flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-semibold text-white transition ${
+            className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-semibold text-white transition ${
               replyRecording ? "bg-[#9F3E1E]" : "bg-[#C2522D] hover:bg-[#9F3E1E]"
             }`}
           >
@@ -636,8 +628,8 @@ export function RadioTab({
 
       {/* Chapter List */}
       <div className="space-y-2">
-        <p className="px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-[#6E5B4B]">
-          Episode Chapters
+        <p className="px-1 text-[11px] font-medium text-[#6E5B4B]">
+          Episode chapters
         </p>
         {episode.segments.map((seg, idx) => {
           const isActive = idx === activeIdx;
@@ -648,7 +640,7 @@ export function RadioTab({
               onClick={() => playSegmentAt(idx)}
               className={`flex w-full items-center justify-between gap-3 rounded-2xl border px-3.5 py-3 text-left transition ${
                 isActive
-                  ? "border-[#C2522D]/50 bg-[#FFFBF4] shadow-sm"
+                  ? "border-[#C2522D]/50 bg-[#FFFBF4]"
                   : "border-[#E8DCCA] bg-[#FFFBF4]/70 hover:bg-[#FFFBF4]"
               }`}
             >
@@ -671,7 +663,7 @@ export function RadioTab({
                   </p>
                 </div>
               </div>
-              <span className="shrink-0 text-[10px] font-medium text-[#8E7A68]">
+              <span className="shrink-0 text-[10px] font-medium text-[#6E5B4B]">
                 {seg.durationHintSec}s
               </span>
             </button>
@@ -682,8 +674,8 @@ export function RadioTab({
       {/* Persisted Weekly Archive */}
       {episodes.length > 1 && (
         <div className="space-y-2 pt-2">
-          <p className="px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-[#6E5B4B]">
-            Past Sunday Archive ({episodes.length})
+          <p className="px-1 text-[11px] font-medium text-[#6E5B4B]">
+            Past Sunday archive ({episodes.length})
           </p>
           <div className="space-y-1.5">
             {episodes.map((ep) => {

@@ -255,9 +255,9 @@ export function FamilySheet({
       <div className="no-scrollbar max-h-[88dvh] w-full max-w-[430px] overflow-y-auto rounded-t-3xl border border-[#E8DCCA] bg-[#FAF5EC] p-5 shadow-2xl md:rounded-3xl">
         <div className="mb-4 flex items-start justify-between">
           <div>
-            <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#2F6B55]">
+            <p className="flex items-center gap-1.5 text-[11px] font-medium text-[#2F6B55]">
               <Users className="h-3.5 w-3.5" />
-              Family Circle
+              Family circle
             </p>
             <h2 className="font-display text-2xl font-semibold text-[#231A14]">
               Manage People
@@ -280,7 +280,7 @@ export function FamilySheet({
 
         {/* Rename Family Circle */}
         <div className="mb-4 rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3">
-          <label className="mb-1 block text-[10px] font-bold uppercase tracking-[0.14em] text-[#6E5B4B]">
+          <label className="mb-1 block text-[11px] font-medium text-[#6E5B4B]">
             Family name
           </label>
           <div className="flex gap-2">
@@ -356,7 +356,7 @@ export function FamilySheet({
                       type="button"
                       onClick={() => setConfirmDeleteId(m.id)}
                       aria-label={`Delete ${m.name}`}
-                      className="flex h-11 w-11 items-center justify-center rounded-lg text-[#8E7A68] hover:bg-[#C2522D]/10 hover:text-[#C2522D]"
+                      className="flex h-11 w-11 items-center justify-center rounded-lg text-[#6E5B4B] hover:bg-[#C2522D]/10 hover:text-[#C2522D]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -599,7 +599,7 @@ export function FamilySheet({
               resetForm();
               setShowAdd(true);
             }}
-            className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[#2F6B55]/50 bg-[#FFFBF4] py-3 text-xs font-semibold text-[#2F6B55] hover:bg-[#2F6B55]/5"
+            className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[#2F6B55]/50 bg-[#FFFBF4] min-h-12 text-xs font-semibold text-[#2F6B55] hover:bg-[#2F6B55]/5"
           >
             <Plus className="h-4 w-4" />
             Add Family Member

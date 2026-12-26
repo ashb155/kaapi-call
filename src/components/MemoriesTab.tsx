@@ -10,7 +10,6 @@ import {
   Square,
   Volume2,
   X,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import { LANGUAGES } from "@/lib/languages";
@@ -239,8 +238,8 @@ export function MemoriesTab({
     <div className="space-y-4 pb-6">
       <div className="flex items-end justify-between px-0.5">
         <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#2F6B55]">
-            Evergreen Archive
+          <p className="text-[11px] font-medium text-[#2F6B55]">
+            Evergreen archive
           </p>
           <h2 className="font-display text-2xl font-semibold text-[#231A14]">
             Memory Wall
@@ -250,7 +249,7 @@ export function MemoriesTab({
           <button
             type="button"
             onClick={() => setUploadOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#231A14] px-3.5 py-2 text-xs font-semibold text-[#FAF5EC] transition hover:bg-[#3A281E]"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[#231A14] px-3.5 text-xs font-semibold text-[#FAF5EC] transition hover:bg-[#3A281E]"
           >
             <ImagePlus className="h-3.5 w-3.5" />
             Add Photo
@@ -276,7 +275,7 @@ export function MemoriesTab({
           return (
             <article
               key={mem.id}
-              className="rounded-3xl border border-[#E8DCCA] bg-[#FFFBF4] p-3.5 shadow-sm"
+              className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3.5"
             >
               {/* Photo or vintage illustration */}
               {mem.imageUrl ? (
@@ -287,7 +286,7 @@ export function MemoriesTab({
                     alt={mem.title}
                     className="h-full w-full object-cover"
                   />
-                  <span className="absolute bottom-2 left-2 rounded-full bg-[#231A14]/75 px-2.5 py-0.5 text-[10px] font-semibold text-[#FAF5EC] backdrop-blur-sm">
+                  <span className="absolute bottom-2 left-2 rounded-full bg-[#231A14]/85 px-2.5 py-0.5 text-[10px] font-semibold text-[#FAF5EC]">
                     {mem.yearLabel} · {mem.placeLabel}
                   </span>
                 </div>
@@ -325,7 +324,7 @@ export function MemoriesTab({
                           setConfirmMemId(null);
                           onDeleteMemory(mem.id);
                         }}
-                        className="rounded-lg bg-[#C2522D] px-1.5 py-0.5 text-[9px] font-bold text-white"
+                        className="min-h-11 rounded-xl bg-[#C2522D] px-3 text-xs font-bold text-white"
                       >
                         Delete?
                       </button>
@@ -334,7 +333,7 @@ export function MemoriesTab({
                         type="button"
                         onClick={() => setConfirmMemId(mem.id)}
                         aria-label="Delete memory"
-                        className="rounded-lg p-1 text-[#A99582] hover:bg-[#C2522D]/10 hover:text-[#C2522D]"
+                        className="flex h-11 w-11 items-center justify-center rounded-xl text-[#6E5B4B] hover:bg-[#C2522D]/10 hover:text-[#9F3E1E]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -345,7 +344,7 @@ export function MemoriesTab({
                 {/* OCR text read from card/letter */}
                 {mem.extractedText && (
                   <div className="rounded-xl border border-dashed border-[#D9C4A4] bg-[#FBF4E6] px-3 py-2">
-                    <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-[#8A5A10]">
+                    <p className="text-[10px] font-medium text-[#8A5A10]">
                       Read from print / handwriting
                     </p>
                     <p className="mt-1 whitespace-pre-line text-xs leading-relaxed text-[#3A281A]">
@@ -356,8 +355,7 @@ export function MemoriesTab({
 
                 {/* Interview Prompt */}
                 <div className="rounded-xl bg-[#FAF5EC] p-3">
-                  <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#C2522D]">
-                    <Sparkles className="h-3 w-3" />
+                  <p className="text-[11px] font-medium text-[#9F3E1E]">
                     Ask {member?.name.split(" ")[0] || "them"}
                   </p>
                   <p className={`mt-1 leading-relaxed text-[#231A14] ${seniorMode ? "text-sm" : "text-xs"}`}>
@@ -369,8 +367,8 @@ export function MemoriesTab({
                 {storyShown ? (
                   <div className="rounded-2xl border border-[#2F6B55]/25 bg-[#2F6B55]/[0.06] p-3">
                     <div className="mb-1 flex items-center justify-between">
-                      <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#2F6B55]">
-                        Voice Story ·{" "}
+                      <span className="text-[11px] font-medium text-[#2F6B55]">
+                        Voice story ·{" "}
                         {mem.storyLanguage
                           ? LANGUAGES[mem.storyLanguage].nativeLabel
                           : "Saved"}
@@ -380,7 +378,7 @@ export function MemoriesTab({
                         onClick={() =>
                           speakStory(mem.id, storyShown, displayLang, member?.voiceGender || "female")
                         }
-                        className="inline-flex items-center gap-1 rounded-full bg-[#2F6B55] px-2.5 py-1 text-[10px] font-semibold text-white"
+                        className="inline-flex min-h-11 items-center gap-1 rounded-xl bg-[#2F6B55] px-3 text-xs font-semibold text-white"
                       >
                         {speakingId === mem.id ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -397,7 +395,7 @@ export function MemoriesTab({
                       <audio
                         src={mem.storyAudioUrl}
                         controls
-                        className="mt-2 h-8 w-full"
+                        className="mt-2 h-11 w-full"
                       />
                     )}
                   </div>
@@ -408,7 +406,7 @@ export function MemoriesTab({
                       isRecording ? stopStoryRecording() : startStoryRecording(mem.id)
                     }
                     disabled={isSaving}
-                    className={`flex w-full items-center justify-center gap-2 rounded-2xl font-semibold text-white transition ${
+                    className={`flex w-full items-center min-h-11 justify-center gap-2 rounded-xl font-semibold text-white transition ${
                       isRecording
                         ? "bg-[#9F3E1E]"
                         : "bg-[#C2522D] hover:bg-[#9F3E1E]"
@@ -444,8 +442,8 @@ export function MemoriesTab({
           <div className="w-full max-w-[430px] rounded-t-3xl border border-[#E8DCCA] bg-[#FAF5EC] p-5 shadow-2xl md:rounded-3xl">
             <div className="mb-4 flex items-start justify-between">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#2F6B55]">
-                  Memory Wall
+                <p className="text-[11px] font-medium text-[#2F6B55]">
+                  Memory wall
                 </p>
                 <h3 className="font-display text-2xl font-semibold text-[#231A14]">
                   Add Old Photo or Letter
@@ -454,7 +452,7 @@ export function MemoriesTab({
               <button
                 type="button"
                 onClick={() => setUploadOpen(false)}
-                className="rounded-full p-2 text-[#6E5B4B] hover:bg-[#E8DCCA]/60"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[#6E5B4B] hover:bg-[#E8DCCA]/60"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -539,7 +537,7 @@ export function MemoriesTab({
               type="button"
               onClick={handleCreateMemory}
               disabled={creatingMemory}
-              className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-[#2F6B55] py-3 text-sm font-semibold text-white transition hover:bg-[#245543] disabled:opacity-60"
+              className="mt-4 flex w-full items-center justify-center gap-2 min-h-11 rounded-xl bg-[#2F6B55] py-3 text-sm font-semibold text-white transition hover:bg-[#245543] disabled:opacity-60"
             >
               {creatingMemory ? (
                 <>
@@ -547,12 +545,7 @@ export function MemoriesTab({
                   Scanning &amp; crafting question...
                 </>
               ) : (
-                <>
-                  <Sparkles className="h-4 w-4" />
-                  {appMode === "live"
-                    ? "Save & Scan with Sarvam Vision"
-                    : "Save to Memory Wall (Demo)"}
-                </>
+                appMode === "live" ? "Save & Scan with Sarvam Vision" : "Save to Memory Wall (Demo)"
               )}
             </button>
           </div>

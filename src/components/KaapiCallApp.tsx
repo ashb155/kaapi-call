@@ -442,13 +442,12 @@ export function KaapiCallApp() {
       <aside className="hidden w-[340px] shrink-0 flex-col space-y-6 py-4 lg:flex">
         {/* Eyebrow + Brand Lockup */}
         <div>
-          <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#DFC9A6] bg-[#FFFBF4]/90 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-[#C2522D] shadow-xs">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#C2522D]" />
+          <span className="whitespace-nowrap text-[11px] font-medium text-[#9F3E1E]">
             Call Family More · 2026
           </span>
 
           <div className="mt-4 flex items-center gap-3.5">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#C2522D] to-[#9F3E1E] text-[#FFF8EE] shadow-md shadow-[#C2522D]/25">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#C2522D] text-[#FFF8EE]">
               <Radio className="h-6 w-6" />
             </div>
             <div>
@@ -469,14 +468,14 @@ export function KaapiCallApp() {
         </div>
 
         {/* This Week's Circle Card */}
-        <div className="rounded-3xl border border-[#E4D5BF] bg-[#FFFBF4]/95 p-5 shadow-sm shadow-[#231A14]/[0.04]">
-          <div className="mb-3.5 flex items-center justify-between">
-            <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#6E5B4B]">
-              This Week in Your Circle
+        <div className="rounded-2xl border border-[#E2D5C0] bg-[#FAF6EE] p-5">
+          <div className="mb-3.5 flex items-center justify-between border-b border-[#E8DCCA] pb-2.5">
+            <p className="text-[11px] font-medium text-[#6E5B4B]">
+              This week in your circle
             </p>
             {liveConnected && isReal && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#2F6B55]/10 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.1em] text-[#2F6B55]">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#2F6B55]" />
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#2F6B55]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#2F6B55]" />
                 Live
               </span>
             )}
@@ -499,7 +498,7 @@ export function KaapiCallApp() {
                 onClick={() => setTab("today")}
                 className="rounded-2xl border border-[#EFE6D8] bg-[#FAF5EC] p-3 text-left transition hover:border-[#D99429]/50"
               >
-                <p className="font-display text-2xl font-semibold tabular-nums leading-none text-[#C48216]">
+                <p className="font-display text-2xl font-semibold tabular-nums leading-none text-[#8A5A10]">
                   {stats.pendingRemindersToday}
                 </p>
                 <p className="mt-1.5 text-[11px] font-medium text-[#6E5B4B]">Due today</p>
@@ -509,7 +508,7 @@ export function KaapiCallApp() {
                 onClick={() => setTab("group")}
                 className="rounded-2xl border border-[#EFE6D8] bg-[#FAF5EC] p-3 text-left transition hover:border-[#C2522D]/40"
               >
-                <p className="font-display text-2xl font-semibold tabular-nums leading-none text-[#C2522D]">
+                <p className="font-display text-2xl font-semibold tabular-nums leading-none text-[#9F3E1E]">
                   {stats.totalNotes}
                 </p>
                 <p className="mt-1.5 text-[11px] font-medium text-[#6E5B4B]">Voice notes</p>
@@ -528,7 +527,7 @@ export function KaapiCallApp() {
               )}
             </div>
           ) : (
-            !locked && <p className="text-xs text-[#8E7A68]">Loading circle activity...</p>
+            !locked && <p className="text-xs text-[#6E5B4B]">Loading circle activity...</p>
           )}
 
           {/* Quick Explore Actions */}
@@ -543,7 +542,7 @@ export function KaapiCallApp() {
                   setPickedEpisode("kn-IN");
                   sayNow("Previewing Ajji's Kannada Senior view");
                 }}
-                className="rounded-full bg-[#231A14] px-3 py-1.5 text-[11px] font-semibold text-[#FAF5EC] transition hover:bg-[#3A281E]"
+                className="min-h-11 rounded-xl bg-[#231A14] px-3 text-[11px] font-semibold text-[#FAF5EC] transition hover:bg-[#3A281E]"
               >
                 Try Ajji View · ಕನ್ನಡ
               </button>
@@ -551,7 +550,7 @@ export function KaapiCallApp() {
             <button
               type="button"
               onClick={() => setFamilyOpen(true)}
-              className="rounded-full border border-[#DFC9A6] bg-[#FAF5EC] px-3 py-1.5 text-[11px] font-semibold text-[#231A14] transition hover:border-[#2F6B55]"
+              className="min-h-11 rounded-xl border border-[#DFC9A6] bg-[#FAF5EC] px-3 text-[11px] font-semibold text-[#231A14] transition hover:border-[#2F6B55]"
             >
               Manage Circle
             </button>
@@ -559,7 +558,7 @@ export function KaapiCallApp() {
         </div>
 
         {/* Crisp Powered-By Strip */}
-        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-medium text-[#7D6A59]">
+        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-medium text-[#6E5B4B]">
           {isReal && (
             <span
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold ${
@@ -596,15 +595,15 @@ export function KaapiCallApp() {
 
       {/* Mobile-First PWA Shell */}
       <main
-        className={`relative flex min-h-[100dvh] w-full flex-col bg-[#FAF5EC] md:h-[min(860px,92dvh)] md:min-h-0 md:w-[430px] md:overflow-hidden md:rounded-[38px] md:border md:border-[#DFC9A6] md:shadow-2xl md:shadow-[#231A14]/15 ${
+        className={`relative flex min-h-[100dvh] w-full flex-col bg-[#FAF6EE] md:h-[min(860px,92dvh)] md:min-h-0 md:w-[430px] md:overflow-hidden md:rounded-[28px] md:border md:border-[#DFD1BA] md:shadow-[0_18px_48px_rgba(35,26,20,0.09)] ${
           seniorMode ? "senior-mode" : ""
         }`}
       >
         {/* Top Bar */}
-        <header className="sticky top-0 z-20 border-b border-[#E8DCCA] bg-[#FAF5EC]/92 px-4 pb-3 pt-4 backdrop-blur-md">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <header className="sticky top-0 z-20 border-b border-[#E8DCCA] bg-[#FAF6EE] px-4 pb-3 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-x-1 gap-y-2">
             <div className="flex items-center gap-2">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#C2522D] text-white shadow-sm">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#C2522D] text-white">
                 <Radio className="h-4.5 w-4.5" />
               </div>
               <div>
@@ -634,12 +633,12 @@ export function KaapiCallApp() {
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1">
               <select
                 value={displayLang}
                 onChange={(e) => setDisplayLang(e.target.value as SupportedLang)}
                 aria-label="Choose display language (10 Indian languages + English)"
-                className="h-8 rounded-full border border-[#E8DCCA] bg-[#FFFBF4] px-2.5 text-[11px] font-bold text-[#231A14] focus:border-[#C2522D] focus:outline-none"
+                className="h-11 w-[5.6rem] rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] px-1 text-[11px] font-bold text-[#231A14] focus:border-[#C2522D] focus:outline-none"
               >
                 {LANGUAGE_LIST.map((l) => (
                   <option key={l.code} value={l.code}>
@@ -653,7 +652,7 @@ export function KaapiCallApp() {
                 onClick={() => setFamilyOpen(true)}
                 title="Manage family circle"
                 aria-label="Manage family circle"
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-[#E8DCCA] bg-[#FFFBF4] text-[#6E5B4B] hover:border-[#2F6B55] hover:text-[#2F6B55]"
+                className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] text-[#6E5B4B] hover:border-[#2F6B55] hover:text-[#2F6B55]"
               >
                 <Users className="h-4 w-4" />
               </button>
@@ -663,7 +662,7 @@ export function KaapiCallApp() {
                 onClick={() => setSeniorMode((s) => !s)}
                 title="Toggle larger elder-friendly Senior Mode"
                 aria-label="Toggle Senior Mode"
-                className={`flex h-8 w-8 items-center justify-center rounded-full border transition ${
+                className={`flex h-11 w-11 items-center justify-center rounded-xl border transition ${
                   seniorMode
                     ? "border-[#2F6B55] bg-[#2F6B55] text-white"
                     : "border-[#E8DCCA] bg-[#FFFBF4] text-[#6E5B4B]"
@@ -690,8 +689,8 @@ export function KaapiCallApp() {
                 : "Welcome back"}
             </span>
             {liveConnected && isReal && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#2F6B55]/10 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.12em] text-[#2F6B55]">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#2F6B55]" />
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#2F6B55]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#2F6B55]" />
                 Real-time
               </span>
             )}
@@ -702,7 +701,7 @@ export function KaapiCallApp() {
               <button
                 type="button"
                 onClick={() => hydrateFromBackend()}
-                className="rounded-xl bg-[#C2522D] px-4 py-2 font-semibold text-white"
+                className="min-h-11 rounded-xl bg-[#C2522D] px-4 font-semibold text-white"
               >
                 Try again
               </button>
@@ -810,12 +809,12 @@ export function KaapiCallApp() {
         </div>
 
         {/* Bottom Mobile Navigation (Radar first) */}
-        <nav className="sticky bottom-0 z-20 grid auto-cols-fr grid-flow-col border-t border-[#E8DCCA] bg-[#FFFBF4]/95 px-1.5 pb-2 pt-2 backdrop-blur-md">
+        <nav className="sticky bottom-0 z-20 grid auto-cols-fr grid-flow-col border-t border-[#E8DCCA] bg-[#FFFBF4] px-1.5 pb-2 pt-2">
           <button
             type="button"
             onClick={() => setTab("today")}
             className={`flex flex-col items-center gap-1 rounded-2xl py-1.5 transition ${
-              shownTab === "today" ? "text-[#C2522D]" : "text-[#8E7A68]"
+              shownTab === "today" ? "text-[#9F3E1E]" : "text-[#6E5B4B]"
             }`}
           >
             <span className="relative">
@@ -844,7 +843,7 @@ export function KaapiCallApp() {
             type="button"
             onClick={() => setTab("group")}
             className={`flex flex-col items-center gap-1 rounded-2xl py-1.5 transition ${
-              shownTab === "group" ? "text-[#C2522D]" : "text-[#8E7A68]"
+              shownTab === "group" ? "text-[#9F3E1E]" : "text-[#6E5B4B]"
             }`}
           >
             <span className="relative">
@@ -859,7 +858,7 @@ export function KaapiCallApp() {
               type="button"
               onClick={() => setTab("radio")}
               className={`flex flex-col items-center gap-1 rounded-2xl py-1.5 transition ${
-                shownTab === "radio" ? "text-[#C2522D]" : "text-[#8E7A68]"
+                shownTab === "radio" ? "text-[#9F3E1E]" : "text-[#6E5B4B]"
               }`}
             >
               <Radio className="h-5 w-5" />
@@ -872,7 +871,7 @@ export function KaapiCallApp() {
               type="button"
               onClick={() => setTab("memories")}
               className={`flex flex-col items-center gap-1 rounded-2xl py-1.5 transition ${
-                shownTab === "memories" ? "text-[#C2522D]" : "text-[#8E7A68]"
+                shownTab === "memories" ? "text-[#9F3E1E]" : "text-[#6E5B4B]"
               }`}
             >
               <Images className="h-5 w-5" />
@@ -888,7 +887,7 @@ export function KaapiCallApp() {
       {locked && (
         <div
           role="alert"
-          className="fixed inset-x-4 top-4 z-[60] mx-auto flex max-w-[400px] items-center justify-between gap-3 rounded-2xl bg-[#231A14] px-4 py-3 text-sm text-[#FAF5EC] shadow-lg"
+          className="fixed inset-x-4 top-4 z-[60] mx-auto flex max-w-[400px] items-center justify-between gap-3 rounded-xl border border-[#3B2E25] bg-[#241B15] px-4 py-3 text-sm text-[#FAF5EC] shadow-md"
         >
           <span>
             {locked === "link"
@@ -904,7 +903,7 @@ export function KaapiCallApp() {
             }
             target="_blank"
             rel="noopener"
-            className="shrink-0 rounded-xl bg-[#C2522D] px-3 py-2 font-semibold text-white"
+            className="inline-flex min-h-11 shrink-0 items-center rounded-xl bg-[#C2522D] px-3 font-semibold text-white"
           >
             Open
           </a>

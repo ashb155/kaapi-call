@@ -196,7 +196,7 @@ export function AfterCall({ meId, call, member, onData, onClose, onSay }: AfterC
       ref={panel}
       tabIndex={-1}
       aria-label={removed ? "After the call" : `After the call with ${name}`}
-      className="space-y-2.5 rounded-3xl border border-[#2F6B55] bg-[#FFFBF4] p-4 shadow-sm focus:outline-none"
+      className="space-y-2.5 rounded-2xl border border-[#2F6B55] bg-[#FFFBF4] p-4 focus:outline-none"
     >
       <div className="flex items-center justify-between gap-2">
         <p role="status" className="text-sm font-semibold text-[#225241]">
@@ -225,7 +225,7 @@ export function AfterCall({ meId, call, member, onData, onClose, onSay }: AfterC
       {hasRecap && <Recaps meId={meId} call={call} onData={onData} />}
 
       {box && notSaved.length > 0 && (
-        <div className="space-y-1 rounded-2xl bg-[#FAF5EC] p-3 text-sm text-[#231A14]">
+        <div className="space-y-1 rounded-xl bg-[#FAF5EC] p-3 text-sm text-[#231A14]">
           <p role="status" className="font-semibold text-[#6B4212]">
             {saving ? "Saving this now:" : "Not saved yet:"}
           </p>

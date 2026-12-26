@@ -39,7 +39,7 @@ afterEach(() => ["me", "small", "big", "diya"].forEach(forgetVisitor)); // a rec
 
 test("the app opens on Radar", () => {
   const lit = [...html(KaapiCallApp, {}).matchAll(/<button[^>]*class="([^"]*)"[^>]*>(?:(?!<\/button>).)*>(Radar|Notes)<\/span><\/button>/g)];
-  assert.deepEqual(lit.map(([, look, name]) => [name, look.includes("text-[#C2522D]")]), [["Radar", true], ["Notes", false]]);
+  assert.deepEqual(lit.map(([, look, name]) => [name, look.includes("text-[#9F3E1E]")]), [["Radar", true], ["Notes", false]]);
 });
 
 test("We spoke sends the id made when Call was tapped", async () => {

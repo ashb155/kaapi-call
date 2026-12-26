@@ -13,7 +13,7 @@ export default async function StartPage({
   const session = token ? sessionForToken(token) : null;
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-[#FAF5EC] px-6 py-10 text-[#231A14]">
+    <main className="flex min-h-dvh items-center justify-center bg-[#FAF6EE] px-6 py-10 text-[#231A14]">
       <div className="w-full max-w-sm">
         <h1 className="font-display text-3xl font-semibold">Kaapi &amp; Call</h1>
         <p className="mt-2 text-base text-[#6E5B4B]">
@@ -26,7 +26,7 @@ export default async function StartPage({
         )}
         <StartForm signedIn={session?.kind === "real"}>
           {session && (
-            <div className="mt-6 rounded-xl border border-[#E8DCCA] bg-white p-4 text-base">
+            <div className="mt-6 rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] p-4 text-base">
               <p>
                 This phone is signed in to{" "}
                 <strong>{session.role === "elder" ? "your family" : getFullState(session.familyId).family.name}</strong>.
