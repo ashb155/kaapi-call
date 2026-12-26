@@ -359,7 +359,7 @@ test("no recorder of its own, without the 25 seconds, can be reached in a sample
   const own = (fs.readdirSync(src, { recursive: true }) as string[])
     .filter((f) => /\.tsx?$/.test(f) && !/\.(test|fixture)\.|use-recorder/.test(f) && fs.readFileSync(path.join(src, f), "utf8").includes("new MediaRecorder"))
     .map((f) => path.basename(f, ".tsx"));
-  assert.deepEqual(own.sort(), ["AskFamilyBar", "RadioTab"]);
+  assert.deepEqual(own.sort(), ["RadioTab"]);
 
   const sample = { ...session, kind: "sample" as const };
   const today = drawn(TodayTab, {

@@ -632,9 +632,9 @@ export function TodayTab({
         </button>
       )}
 
-      {/* Ask Your Family (Sarvam 105B semantic search across notes, recaps & memories) */}
+      {/* Ask Your Family (answers from this family's notes, recaps and memories, with sources) */}
       {canUse(session, "ask", "view") && (
-        <AskFamilyBar meId={meId} displayLang={displayLang} seniorMode={seniorMode} />
+        <AskFamilyBar meId={meId} members={members} notes={notes} reminders={reminders} displayLang={displayLang} seniorMode={seniorMode} />
       )}
 
       {/* Incoming Week's Voice Notes (strictly feeds Weekly Sunday Radio) */}

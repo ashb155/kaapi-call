@@ -7,5 +7,6 @@ export function canUse(session: Session, feature: Feature, action: "view" | "cha
   // A real family's radio is made on the phone from its own notes, so there is only something to view
   if (feature === "radio" && action === "view") return true;
   if (feature === "memories") return session.kind === "real" || action === "view";
-  return session.kind === "sample" && feature !== "ask" && action === "view";
+  if (feature === "ask") return session.kind === "real"; // never in a sample
+  return session.kind === "sample" && action === "view";
 }

@@ -761,6 +761,10 @@ test("a sample's recorder stops at 25 seconds and says so, and a real family's a
       assert.match(source, /useRecorder\(\{ maxSeconds: NOTE_SECONDS \}\)/); // an elder is always in a real family
       continue;
     }
+    if (f === "AskFamilyBar.tsx") {
+      assert.match(source, /const MAX_SECONDS = 25;/); // a question, never a note
+      continue;
+    }
     for (const [, seconds] of source.matchAll(/useRecorder\(\{ maxSeconds: ([^}]*) \}/g)) assert.match(seconds, /^longest\(/, f);
     assert.doesNotMatch(source, /whyItStopped|NOTE_SECONDS/, f);
   }
