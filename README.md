@@ -1,81 +1,93 @@
 # Kaapi & Call
 
-**A multilingual family voice circle, daily call tracker, weekly Sunday radio show, and evergreen photo memory wall — built across 10 Indian languages & English/Hinglish.**
+A voice circle for one family. Each person sends short voice notes in their own language. The app turns them into a daily list of who to call, why, and what to say.
 
-Built for the **Sarvam AI Year-End Hackathon 2026** (*Resolution 06 · Call Family More*).
+Built for the Sarvam AI Year-End Hackathon 2026 (Resolution 06, Call Family More).
 
-**Live demo:** [https://kaapi-call.onrender.com](https://kaapi-call.onrender.com) — click **Open demo** (no password or sign-up needed). You get a made-up family of your own, which ends within 24 hours. *(Hosted on Render Free: first visit after inactivity may take ~30–60s to wake up, and test entries reset to the seeded family on restart.)*
+**Live site:** [https://kaapi-call.onrender.com](https://kaapi-call.onrender.com). Click **Open demo**. No password or sign-up is needed. You get a made-up family of your own, which lasts up to 24 hours and starts with 10 new notes.
 
----
+## What is open
 
-## Why Kaapi & Call?
-
-Most people don't stop calling family because they don't care — they stop because of **language gaps**, **awkward *"had food?"* small talk**, **missed timing**, and **chaotic voice notes buried in group chats**.
-
-**Kaapi & Call** turns that chaos into a calm, realistic rhythm:
-
-| Tab | Cadence | What it does |
+| Part | Real family | Open demo |
 |---|---|---|
-| **Group** *(default)* | Real-time | Warm family voice-note chat room where every clip/message shows its **original script + audio** alongside auto-translated subtitles in **EN / HI / KN** and mood/urgency tags. Includes a **`As:`** sender picker to switch personas or attach WhatsApp `.ogg` clips. |
-| **Radar** | Daily / Regular | **Call Rhythm** weekly progress bar (`X of Y reached`), persistent **Daily Reminders** (Once / Daily / Weekly rollover, `+3h` snooze, `.ics` calendar download), **Live Call Radar** nudges with non-awkward starters (and Bulbul voice playback), a **10s Post-Call Voice Recap** that auto-creates follow-up reminders, and **"Ask Your Family"** voice/text search. |
-| **Radio** | **Weekly** (Sunday) | Compiles the week's scattered notes, Call Radar picks, and Memory Wall highlights into a cozy host-narrated Sunday episode in **English/Hinglish, Hindi, or Kannada**. Features a live **Web Audio `AnalyserNode` waveform**, interactive scrubber, **cached Bulbul WAV playback**, past Sunday archive, **Share Link** (WhatsApp), and one-tap **Reply by Voice**. |
-| **Memories** | Evergreen | Polaroid-style archive for old family photos, wedding invites, and handwritten recipe cards. **Sarvam Vision OCR** extracts printed/handwritten text when present, generates a warm interview question for elders, and pins their translated voice story permanently onto the card. |
+| **Group** (voice-note chat) | Open | Open |
+| **Radar** (who to call) | Open | Open |
+| **Elder page** (`/elder`, one big button) | Open | Open |
+| **Radio** (Sunday show) | Off for now | Look only (sample show) |
+| **Memories** (photo wall) | Off for now | Look only (sample cards) |
+| **Ask Your Family** | Off for now | Off |
 
-> **Zero app install for grandparents:** Tap **Share Link** (or **Try Ajji View · ಕನ್ನಡ** on desktop) to open `/?tab=radio&lang=kn-IN&senior=1` — launches straight into **Sunday Radio** in Kannada with larger elder-friendly **Senior Mode**.
-
----
-
-## Sarvam AI Stack (6 APIs)
-
-| Capability | Sarvam Model / Endpoint | Role in Kaapi & Call |
-|---|---|---|
-| **Speech-to-Text** | `saaras:v4` (`POST /speech-to-text`, `mode=codemix`) | Transcribes Hindi, Kannada, English & code-mixed WhatsApp `.ogg`/`.mp3`/`.wav`/`.webm` voice notes and recaps |
-| **Worry & Call Triage** | `sarvam-prism` (`POST /v2/systemone`) | Returns calibrated `noul` probabilities (`worry`, `over`, `call`) for every voice note to prioritize **Call Radar** safely without generative guesswork |
-| **Reasoning & Scripts** | `sarvam-105b-conversations` with `sarvam-105b` (`reasoning_effort: "none"`) fallback (`POST /v2/chat/completions`) | Mood/urgency extraction, non-awkward starters, post-call follow-up plans, weekly Sunday Radio scripts, photo interview prompts, and **"Ask Your Family"** grounded answers |
-| **Translation** | `mayura:v1` with `sarvam-translate:v1` fallback (`POST /translate`) | Bridges every voice note, starter, prompt, and memory story across `en-IN`, `hi-IN`, and `kn-IN` |
-| **Text-to-Speech** | `bulbul:v4-flash` with `bulbul:v3` fallback (`POST /text-to-speech`) | Warm Indian narration for Sunday Radio episodes, starters, group translations, and memory stories |
-| **Document AI / OCR** | Sarvam Vision (`POST /doc-ai/v1/job/parse`) | Extracts dates, names, and handwritten Indic/English notes from uploaded letters, invites & photo backs |
+Radio, Memories and Ask are switched off for real families (`src/lib/features.ts`). Ask is off in the demo too. In the demo, Radio and Memories can only be looked at.
 
 ---
+
+## Why it exists
+
+Many people stop calling family, not because they stop caring, but because of language gaps, small talk that goes nowhere, bad timing, and voice notes lost in a group chat. Kaapi & Call shows who has not been called, what they said, and a starting line for the call.
+
+## What the app does
+
+- **Group.** A family chat of voice notes. Each note shows its text, translated into the family's languages, and plays as audio.
+- **Radar.** One card per person, with their own words and every worry since the last call. Buttons: **Listen**, **Call now**, **We spoke**, **No answer** and **Undo**. After a call, add a recap by voice or by typing it. Reminders come at each person's local time. Reminders can repeat once, daily or weekly, and can be snoozed for 3 hours.
+- **Elder page.** Each person has a private link to their family. The elder page has one big button. Tap it to start recording, and tap again to stop and send. What is said is kept on the phone while recording.
+- **Radio.** A weekly Sunday show built from the week's notes, read out by a host voice. Off for real families.
+- **Memories.** An archive for old photos and letters. Off for real families.
+
+Every note is saved before it is read. If a Sarvam call fails, the app says so and offers **Try again**. It never shows made-up text.
+
+## Languages
+
+The app works in 11 languages: English (with Hinglish), Hindi, Kannada, Tamil, Telugu, Malayalam, Bengali, Marathi, Gujarati, Punjabi and Odia. Translations go into the languages of the family.
+
+## Sarvam AI APIs
+
+| Job | Model and endpoint | Used for | Status |
+|---|---|---|---|
+| Speech-to-text | `saaras:v4` (`POST /speech-to-text`, `mode=codemix`) | Voice notes and recaps in mixed languages | Open |
+| Call triage | `sarvam-prism` (`POST /v2/systemone`) | Worry and call scores that order Radar | Open |
+| Chat | `sarvam-105b-conversations`, with `sarvam-105b` as backup (`POST /v2/chat/completions`) | Starting lines and follow-up plans for Radar. Also the Radio script and Ask. | Radar open. Radio and Ask off. |
+| Translation | `mayura:v1`, with `sarvam-translate:v1` as backup (`POST /translate`) | Translating notes and starting lines | Open |
+| Text-to-speech | `bulbul:v4-flash`, with `bulbul:v3` as backup (`POST /text-to-speech`) | Reading starting lines and notes aloud. Radio audio. | Open. Radio audio off. |
+| Document AI | Sarvam Vision (`POST /doc-ai/v1/job/parse`) | Reading text from photos and letters | Built, not open yet |
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  UI["Mobile-First Next.js PWA<br/>(Group · Radar · Radio · Memories)"]
-  SSE["Live SSE Stream<br/>GET /api/events"]
-  API["Next.js App Router APIs<br/>(/api/voice-note · /api/calls · /api/reminders<br/>/api/episode · /api/ask · /api/memory · /api/tts)"]
+  UI["Next.js app<br/>(Group · Radar · Elder page · Radio · Memories)"]
+  SSE["Live updates<br/>GET /api/events"]
+  API["Next.js route handlers<br/>(/api/voice-note · /api/calls · /api/reminders<br/>/api/tts · /api/translate · /api/state)"]
   DB["SQLite (node:sqlite)<br/>data/kaapi-and-call.db"]
-  MEDIA["Local Media & WAV Cache<br/>data/media/ (HTTP 206 Ranges)"]
-  SARVAM["Sarvam AI APIs<br/>(Saaras v4 · Prism · 105B · Mayura · Bulbul · Vision)"]
+  MEDIA["Local media<br/>data/media/"]
+  SARVAM["Sarvam AI APIs"]
 
-  UI -->|"Record / Upload / Ask / Log"| API
+  UI -->|"Record / Upload / Log"| API
   API --> SARVAM
   API --> DB
   API --> MEDIA
   API -->|"emitLiveUpdate()"| SSE
-  SSE -->|"Instant multi-tab sync"| UI
-  MEDIA -->|"Zero-credit cached playback"| UI
+  SSE -->|"Open phones update"| UI
+  MEDIA -->|"Audio playback"| UI
 ```
 
-### Key Engineering Details
-- **Zero native dependency database:** Uses Node 24's built-in `node:sqlite` (`DatabaseSync`) with normalized tables (`families`, `members`, `voice_notes`, `call_nudges`, `call_logs`, `call_reminders`, `episodes`, `memories`, `tts_cache`).
-- **0-credit TTS replay cache:** Every synthesized Bulbul `.wav` clip is SHA-256 hashed and stored under `data/media/tts/`, so replaying episodes or starters costs **0 Sarvam credits**.
-- **Smooth audio scrubbing:** `/api/media/[category]/[filename]` supports HTTP `206 Partial Content` byte ranges with strict path-traversal guards.
-- **Full Family Circle CRUD:** Add, edit, remove members, rename your family circle, and delete voice notes or memories (cleans up disk media automatically).
-- **Real-time sync:** Server-Sent Events (`/api/events`) keep multiple tabs/devices synced without refreshes.
-- **Graceful Demo Mode:** Runs cleanly out of the box without `SARVAM_API_KEY` (clearly labeled **Demo Mode**); flips automatically to **Sarvam Live** the moment a key is set in `.env.local`.
+### Key details
+
+- **SQLite with no database server.** The app uses Node's built-in `node:sqlite`. It needs no database server and no native database package. Tables: `families`, `links`, `members`, `voice_notes`, `call_nudges`, `call_logs`, `call_reminders`, `recaps`, `episodes`, `memories`, `tts_cache` and `sample_costs`.
+- **Replay cache for speech.** Each Bulbul clip is saved under `data/media/tts/`, named by its SHA-256 hash. Playing the same clip again does not call Sarvam.
+- **Audio playback.** Media files are served with HTTP `206` byte ranges, so audio can be scrubbed. Each file path is checked before it is read.
+- **Live updates.** Server-Sent Events on `/api/events` keep open phones in step without a refresh.
+- **Demo Mode.** Without `SARVAM_API_KEY`, the header says **Demo Mode**. With a key set in `.env.local`, it says **Sarvam AI Live**.
 
 ---
 
 ## Local Quickstart
 
-**Prerequisites:** Node.js `>= 22.13` (recommended `v24+` for `node:sqlite`), npm.
+**Prerequisites:** Node.js 22.13 or newer (24 is best), npm.
 
 ```bash
 git clone https://github.com/ashb155/kaapi-call.git
 cd kaapi-call
-npm install
+npm ci
 cp .env.example .env.local
 ```
 
@@ -92,15 +104,15 @@ npm run dev
 ```
 
 Open:
-- **App:** `http://localhost:3000` (lands on **Group**)
-- **Call Radar deep link:** `http://localhost:3000/?tab=radar`
-- **Ajji View (Elder Kannada Sunday Radio):** `http://localhost:3000/?tab=radio&lang=kn-IN&senior=1`
+- **App:** `http://localhost:3000` (opens on **Group**)
+- **Radar:** `http://localhost:3000/?tab=radar`
 
 ### Scripts
-- `npm run dev` — Start development server
-- `npm run build` — Production build
-- `npm run start` — Serve production build
-- `npm run typecheck` — Run `tsc --noEmit`
+- `npm run dev`: start the development server
+- `npm run build`: production build
+- `npm run start`: serve the production build
+- `npm run typecheck`: run `tsc --noEmit`
+- `npm test`: run the tests. They never call Sarvam.
 
 ---
 
@@ -141,29 +153,44 @@ Phone browsers only allow the microphone on `https://` pages. Render gives you h
 
 ---
 
-## API Routes Overview
+## API Routes
 
-| Method & Route | Purpose |
-|---|---|
-| `GET /api/status` | Live vs. Demo mode and active model config |
-| `GET /api/state` | Full hydrated circle state, auto-overdue nudges & stats |
-| `GET /api/events` | Real-time SSE update stream |
-| `PATCH /api/family` | Rename family circle |
-| `POST /api/members` · `PATCH/DELETE /api/members/[id]` | Family Circle CRUD |
-| `POST /api/voice-note` · `DELETE /api/voice-note/[id]` | STT + analysis + EN/HI/KN translation + Call Radar update |
-| `POST /api/calls` · `POST /api/calls/recap` | Log call + 10s post-call voice recap → auto follow-up reminder |
-| `GET/POST /api/reminders` · `PATCH/DELETE /api/reminders/[id]` | Daily/weekly recurring reminders with rollover & snooze |
-| `POST /api/episode` | Build weekly Sunday Radio script + cached Bulbul `.wav` segments |
-| `POST /api/ask` | Grounded voice/text search across notes, recaps, reminders & memories |
-| `POST /api/memory` · `DELETE /api/memory/[id]` | Photo/letter upload + Sarvam Vision OCR + interview prompt |
-| `POST /api/memory-story` | Record & translate elder's voice story onto a memory card |
-| `POST /api/tts` · `POST /api/translate` | Cached TTS synthesis & on-demand translation |
-| `GET /api/media/[category]/[filename]` | Safe media streaming with HTTP `206` byte ranges |
+| Method & route | Purpose | Status |
+|---|---|---|
+| `GET /api/status` | Demo or live mode, and the model names | Open |
+| `GET /api/state` | Family, notes, reminders and stats. Radio and Memories only where they are open. | Open |
+| `GET /api/events` | Live update stream (Server-Sent Events) | Open |
+| `GET /api/elder` | What an elder's page shows | Open |
+| `PATCH /api/family` | Rename the family | Open |
+| `POST /api/members` · `PATCH/DELETE /api/members/[id]` | Add, edit and remove people | Open |
+| `POST /api/voice-note` · `GET/DELETE /api/voice-note/[id]` · `POST /api/voice-note/[id]/retry` | Save, transcribe, translate and update Radar | Open |
+| `POST /api/calls` · `DELETE /api/calls/[id]` | Log a call | Open |
+| `POST /api/calls/recap` · `POST /api/calls/recap/[id]/retry` · `POST /api/calls/recap/[id]/dismiss` | Recap after a call | Open |
+| `GET/POST /api/reminders` · `PATCH/DELETE /api/reminders/[id]` | Reminders, with repeat and snooze | Open |
+| `POST /api/tts` · `POST /api/translate` | Read aloud and translate on request | Open |
+| `GET /api/media/[category]/[filename]` | Audio and photo files, with byte ranges | Open |
+| `POST /api/episode` | Build the Sunday Radio episode | Off for real families |
+| `POST /api/ask` | Ask Your Family search | Off |
+| `POST /api/memory` · `DELETE /api/memory/[id]` | Photo or letter upload, with Vision reading | Off for real families. Vision not open yet. |
+| `POST /api/memory-story` | Voice story for a memory card | Off for real families |
 
 ---
 
-## Suggested 90-Second Demo Flow
-1. **Group:** Play a Kannada voice note and show its live Hindi/English translation, then post a quick voice note as **Diya** and watch **Call Radar** update across tabs via SSE.
-2. **Radar:** Highlight the Call Rhythm bar, check off a daily reminder (`.ics` export), log a call + **10s Post-Call Recap**, and ask **"Ask Your Family"**: *"What is Ajji's dosa trick and what did Papa ask?"*
-3. **Radio:** Hit **Play Sunday Edition** to show the dancing **Web Audio** waveform on real **Bulbul v4** audio, then click **Try Ajji View · ಕನ್ನಡ**.
-4. **Memories:** Show a scanned handwritten note with **Vision OCR** + pinned translated voice story.
+## Suggested Demo Flow (about 90 seconds)
+
+1. **Start:** open the live site and click **Open demo**. You get your own made-up family.
+2. **Group:** play a voice note and read its translation. Post a voice note as someone else with the **Speak as** picker. This picker is in the demo only.
+3. **Radar:** open a card and read the person's own words. Tap **Listen**, then **Call now**. Mark **We spoke**, then add a recap by voice or by typing it.
+4. **Elder page:** open one person's private link from the family sheet. Tap the big button, speak, and tap again to send.
+5. **Radio and Memories:** look only. Open the sample show and the sample cards. Ask is off.
+
+---
+
+## Known limits
+
+- The data lives on one 1 GB disk at `/app/data`. If that disk is lost or reset, the family's recordings go with it.
+- Radio, Memories and Ask are not open to real families yet.
+- Real families have no spending limit yet. Only the demo has one.
+- Live updates work within one server process only. Run one server.
+- The app has not been tested widely on real phones.
+- The password page is in English only.
