@@ -138,7 +138,6 @@ test("family B gets 404 for family A's note, retry, delete, member, reminder, ph
     ["call to", call("api/calls", { ...asB, json: { memberId: ajji, outcome: "spoke" } })],
     ["undo call", call("api/calls/[id]", { ...asB, method: "DELETE", params: { id: callId } })],
     ["recap of", call("api/calls/recap", { ...asB, form: { memberId: ajji, text: "x" } })],
-    ["recap on their call", call("api/calls/recap", { ...asB, form: { memberId: theirs, callId, file: recording() } })],
     ["recap retry", call("api/calls/recap/[id]/retry", { ...asB, method: "POST", params: { id: recap.id } })],
     ["recap dismiss", call("api/calls/recap/[id]/dismiss", { ...asB, method: "POST", params: { id: recap.id } })],
     ["recap audio", getMedia(recap.audioUrl, b.cookie)],
@@ -152,6 +151,13 @@ test("family B gets 404 for family A's note, retry, delete, member, reminder, ph
   // The refused upload must not leave a file behind either
   assert.equal(fs.readdirSync(path.join(dataDir, "media", "notes")).length, 1);
   assert.equal(fs.readdirSync(path.join(dataDir, "media", "recaps")).length, 1);
+
+  // A recap sent with the id of family A's call goes to B's own call, as with an id that doesn't exist
+  const sent = await call("api/calls/recap", { ...asB, form: { memberId: theirs, callId, file: recording() } });
+  assert.equal(sent.status, 200);
+  assert.ok(!(await sent.text()).includes(callId));
+  assert.equal(JSON.stringify(await getState(a.cookie)), before);
+  assert.deepEqual((await getState(b.cookie)).callLogs.map((c: { recaps: unknown[] }) => c.recaps.length), [1]);
 });
 
 test("family B's state contains no text, name, phone or link from family A", async () => {

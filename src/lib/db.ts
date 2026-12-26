@@ -1056,7 +1056,10 @@ export function undoCall(familyId: string, callerId: string, callId: string): "u
   return "undone";
 }
 
-/** The call a recap belongs to: the one named, or else my last one with them. Null if there is none. */
+/**
+ * The call a recap belongs to: the one named, or else my last one with them. Null if there is none.
+ * The named one may have been undone since. An id that isn't my call with them counts as undone too.
+ */
 export function callForRecap(
   familyId: string,
   callerId: string,
@@ -1066,8 +1069,8 @@ export function callForRecap(
   const row = getDb()
     .prepare(
       `SELECT id FROM call_logs
-       WHERE family_id = ?1 AND caller_id = ?2 AND member_id = ?3 AND outcome = 'spoke' AND id = COALESCE(?4, id)
-       ORDER BY called_at DESC LIMIT 1`
+       WHERE family_id = ?1 AND caller_id = ?2 AND member_id = ?3 AND outcome = 'spoke'
+       ORDER BY id = ?4 DESC, called_at DESC LIMIT 1`
     )
     .get(familyId, callerId, memberId, callId || null) as { id: string } | undefined;
   return row?.id ?? null;

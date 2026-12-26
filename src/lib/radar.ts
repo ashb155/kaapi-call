@@ -62,6 +62,18 @@ export function splitSentences(text: string): string[] {
     .filter((s) => /[\p{L}\p{N}]/u.test(s));
 }
 
+/** A note whose words must be seen before calling anyone. The rest can wait, or be a count. */
+export const needsShowing = (r: Omit<NoteReason, "noteId">) => r.group === "worry" || r.unread || r.listening || !r.quote;
+
+/** Moves the person being called up, but never past a worry or a note nobody has read. Everyone else keeps their place. */
+export function callingFirst(cards: RadarCard[], memberId: string | null): RadarCard[] {
+  const at = cards.findIndex((c) => c.memberId === memberId);
+  if (at < 0) return cards;
+  const above = cards.slice(0, at);
+  const to = above.findLastIndex((c) => (c.noteId !== null && needsShowing(c)) || c.more.some(needsShowing)) + 1;
+  return [...above.slice(0, to), cards[at], ...above.slice(to), ...cards.slice(at + 1)];
+}
+
 /** One card per person except `me`, most urgent first. Notes about people not in `members` are ignored. */
 export function decideRadar(input: RadarInput): RadarCard[] {
   const now = input.now.getTime();

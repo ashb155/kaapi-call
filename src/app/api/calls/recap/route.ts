@@ -9,7 +9,10 @@ export const POST = privateRoute({ body: "form" }, async ({ session, body: form 
   try {
     const memberId = String(form.get("memberId") || "");
     if (!getMemberById(session.familyId, memberId)) {
-      return NextResponse.json({ error: "Family member not found" }, { status: 404 });
+      return NextResponse.json(
+        { error: "This can't be saved, because they were removed from your family.", code: "no_member" },
+        { status: 404 }
+      );
     }
     const file = form.get("file");
     const audio = file instanceof Blob && file.size > 0 ? file : undefined;
@@ -20,11 +23,11 @@ export const POST = privateRoute({ body: "form" }, async ({ session, body: form 
     if (audio && audio.size > MAX_UPLOAD_BYTES) {
       return NextResponse.json({ error: TOO_BIG }, { status: 413 });
     }
-    // A recording kept in Group after a failed send doesn't know its call
+    // The call may have been undone on another phone. The phone uses the code to say so.
     const callId = callForRecap(session.familyId, session.memberId, memberId, String(form.get("callId") || ""));
     if (!callId) {
       return NextResponse.json(
-        { error: "Tap We spoke first, then add what you talked about." },
+        { error: "Tap We spoke first, then add what you talked about.", code: "no_call" },
         { status: 404 }
       );
     }

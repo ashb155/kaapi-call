@@ -8,10 +8,10 @@ import { downloadReminderIcs, formatReminderWhen } from "@/lib/reminders";
 import { canUse } from "@/lib/features";
 import { othersWaiting, useRecapBoxes, waitingBoxes } from "@/lib/recap-box";
 import { eveningFor, formatBoth, isTimeZone } from "@/lib/when";
-import { AfterCall, callsToList, Recaps } from "./AfterCall";
+import { AfterCall, callsToList, ListenHere, Recaps, REMOVED } from "./AfterCall";
 import { AskFamilyBar } from "./AskFamilyBar";
 import { BUTTON, daysWords, firstName, QUIET, RadarCard, recapSource, whenWords } from "./RadarCard";
-import type { RadarCard as Card } from "@/lib/radar";
+import { callingFirst, type RadarCard as Card } from "@/lib/radar";
 import type { Session } from "@/lib/session";
 import type {
   BackendStats,
@@ -57,17 +57,24 @@ const FIELD = "min-h-11 rounded-xl border border-[#CDBBA2] bg-white px-3 text-sm
 
 // Who I tapped Call for. Kept through a reload, because a phone can drop the page while it is in the dialler.
 const ASKING = "kaapi-asking";
-function askedBefore(meId: string): string | null {
+const ASKING_MS = 2 * 3600_000;
+interface Asked {
+  meId: string;
+  memberId: string;
+  at: number;
+  top?: string; // whose card was first by then
+}
+function askedBefore(meId: string): Asked | null {
   try {
     const last = JSON.parse(sessionStorage.getItem(ASKING) ?? "null");
-    return last?.meId === meId && Date.now() - last.at < 12 * 3600_000 ? last.memberId : null;
+    return last?.meId === meId ? last : null;
   } catch {
     return null;
   }
 }
-function rememberAsking(meId: string, memberId: string | null) {
+function rememberAsking(asked: Asked | null) {
   try {
-    if (memberId) sessionStorage.setItem(ASKING, JSON.stringify({ meId, memberId, at: Date.now() }));
+    if (asked) sessionStorage.setItem(ASKING, JSON.stringify(asked));
     else sessionStorage.removeItem(ASKING);
   } catch {
     // Storage can be off. Then it only lasts until a reload.
@@ -97,14 +104,18 @@ export function TodayTab({
   const meId = session.memberId;
   const [confirmNoteId, setConfirmNoteId] = useState<string | null>(null);
   const [openCallId, setOpenCallId] = useState<string | null>(null); // the call just logged, or one being added to
-  const [askingId, setAskingId] = useState(() => askedBefore(meId));
+  const [asked, setAsked] = useState(() => askedBefore(meId));
+  const askingId = asked && Date.now() - asked.at < ASKING_MS ? asked.memberId : null;
   useRecapBoxes();
   function ask(memberId: string | null) {
-    rememberAsking(meId, memberId);
-    if (!memberId) return setAskingId(null);
+    const next = memberId
+      ? { meId, memberId, at: Date.now(), top: callingFirst(people, memberId)[0]?.memberId }
+      : null;
+    rememberAsking(next);
+    if (!next) return setAsked(null);
     // Not until the tap has opened the dialler, because this takes the link that was tapped off the page
     setTimeout(() => {
-      setAskingId(memberId);
+      setAsked(next);
       setOpenCallId(null); // so the card is right under the heading, where its next step stays in view
     });
   }
@@ -138,14 +149,15 @@ export function TodayTab({
     ...callsToList(spokenCalls).filter((c) => !notSaved.some((box) => box.call.id === c.id)),
   ];
   const needsCall = radar.some((card) => card.group !== "good");
-  // The person I'm calling stays on top, whatever arrives meanwhile
-  const cards = radar
-    .filter((card) => memberMap.has(card.memberId))
-    .sort((a, b) => Number(b.memberId === askingId) - Number(a.memberId === askingId));
-  const asking = cards[0]?.memberId === askingId;
+  const people = radar.filter((card) => memberMap.has(card.memberId));
+  const cards = callingFirst(people, askingId);
+  const topId = cards[0]?.memberId;
+  const asking = topId === askingId;
+  // How did it go? is what to look at, until somebody else's worry comes to the top
+  const lookAt = askingId && !openCall ? (topId === asked?.top ? askingId : topId) : null;
 
   // Just after the cards change places, or Call turns into the next step, a tap was meant for what was there before
-  const layout = [asking, ...cards.map((card) => card.memberId)].join();
+  const layout = [askingId, ...cards.map((card) => card.memberId)].join();
   const lastLayout = useRef(layout);
   const [paused, setPaused] = useState(false);
   useLayoutEffect(() => {
@@ -306,6 +318,7 @@ export function TodayTab({
               displayLang={displayLang}
               seniorMode={seniorMode}
               asking={member.id === askingId}
+              inView={member.id === lookAt}
               paused={paused}
               onCall={() => ask(member.id)}
               onSkip={() => ask(null)}
@@ -353,19 +366,32 @@ export function TodayTab({
           </h2>
           {listedCalls.map((call) => {
             const caller = memberMap.get(call.callerId);
+            const member = memberMap.get(call.memberId); // gone when they were removed, with something not saved
             const box = notSaved.find((b) => b.call.id === call.id);
             return (
               <div key={call.id} className="space-y-2 rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3">
                 <p className="text-sm font-semibold text-[#231A14]">
-                  {call.callerId === meId ? "You and" : caller ? `${firstName(caller)} and` : "A call with"}{" "}
-                  {firstName(memberMap.get(call.memberId))}
+                  {member
+                    ? `${call.callerId === meId ? "You and" : caller ? `${firstName(caller)} and` : "A call with"} ${firstName(member)}`
+                    : "A call with a person who was removed"}
                   <span className="block text-xs font-normal text-[#6E5B4B]">{whenWords(call.calledAt)}</span>
                 </p>
                 <Recaps meId={meId} call={call} onData={onData} />
                 {box && (
-                  <p className="text-sm font-semibold text-[#8A3416]">
-                    {box.saving ? "Saving what you added." : "What you added isn't saved yet."}
-                  </p>
+                  <>
+                    <p className="text-sm font-semibold text-[#8A3416]">
+                      {box.saving
+                        ? "Saving what you added."
+                        : !member || box.refused === "no_member"
+                          ? REMOVED
+                          : `${box.refused ? "This call was undone. " : ""}What you added isn't saved yet.`}
+                    </p>
+                    <div className="flex flex-wrap gap-2 empty:hidden">
+                      {[...box.items, { id: "form", audio: box.audio }].map(
+                        ({ id, audio }) => audio && <ListenHere key={id} clip={audio} />
+                      )}
+                    </div>
+                  </>
                 )}
                 {(box || (call.callerId === meId && !call.note && call.recaps.length === 0)) && (
                   <button type="button" onClick={() => setOpenCallId(call.id)} className={QUIET}>

@@ -16,6 +16,19 @@ const FAILED: Record<NonNullable<CallRecap["failReason"]>, string> = {
   interrupted: "We couldn't read this. It is kept.",
 };
 
+/** Plays a recording that is only on this phone so far. */
+export function ListenHere({ clip }: { clip: Blob }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    const made = URL.createObjectURL(clip);
+    setUrl(made);
+    return () => URL.revokeObjectURL(made);
+  }, [clip]);
+  return <Listen url={url} label="Listen to your recording" />;
+}
+
+export const REMOVED = "This can't be saved, because they were removed from your family.";
+
 /** The newest calls, and any older one whose recap still needs someone, or was read in the last hour. */
 export const callsToList = (calls: CallLogEntry[]) =>
   calls.filter(
@@ -90,7 +103,7 @@ interface AfterCallProps {
 /** Shown once a call is logged, apart from the card, because the card may have gone by then. */
 export function AfterCall({ meId, call, member, onData, onClose, onKept }: AfterCallProps) {
   useRecapBoxes();
-  const { text = "", audio = null, items = [], saving = false, problem = null } = boxOf(meId, call.id) ?? {};
+  const { text = "", audio = null, items = [], saving = false, problem = null, refused = null } = boxOf(meId, call.id) ?? {};
   const rec = useRecorder({ maxSeconds: NOTE_SECONDS });
   const recording = rec.state === "recording";
   const [resting, rest] = useRest();
@@ -145,7 +158,11 @@ export function AfterCall({ meId, call, member, onData, onClose, onKept }: After
   const spoke = call.outcome === "spoke";
   const hasRecap = call.recaps.length > 0;
   const more = text.trim() !== "" || audio !== null; // in the form, and not part of any save
-  const showForm = spoke && (!hasRecap || recording || saving || items.length > 0 || text !== "" || audio !== null);
+  const removed = !member || refused === "no_member";
+  const showForm =
+    recording || (!removed && spoke && (!hasRecap || saving || items.length > 0 || text !== "" || audio !== null));
+  // With no form, what was in it is shown here
+  const notSaved = removed && !recording && more ? [...items, { id: "form", text, audio }] : items;
   const shownError =
     error ??
     (!recording &&
@@ -156,14 +173,20 @@ export function AfterCall({ meId, call, member, onData, onClose, onKept }: After
     <section
       ref={panel}
       tabIndex={-1}
-      aria-label={`After the call with ${name}`}
+      aria-label={removed ? "After the call" : `After the call with ${name}`}
       className="space-y-2.5 rounded-3xl border border-[#2F6B55] bg-[#FFFBF4] p-4 shadow-sm focus:outline-none"
     >
       <div className="flex items-center justify-between gap-2">
         <p role="status" className="text-sm font-semibold text-[#225241]">
-          {spoke ? `Saved: you spoke with ${name}.` : `Saved: no answer. ${name} stays on Radar.`}
+          {removed
+            ? REMOVED
+            : refused
+              ? `Your call with ${name} was undone.`
+              : spoke
+                ? `Saved: you spoke with ${name}.`
+                : `Saved: no answer. ${name} stays on Radar.`}
         </p>
-        {!hasRecap && (
+        {!hasRecap && !removed && !refused && (
           <button
             type="button"
             disabled={undoing || recording || saving || audio !== null || items.length > 0}
@@ -177,17 +200,18 @@ export function AfterCall({ meId, call, member, onData, onClose, onKept }: After
 
       {hasRecap && <Recaps meId={meId} call={call} onData={onData} />}
 
-      {items.length > 0 && (
+      {notSaved.length > 0 && (
         <div className="space-y-1 rounded-2xl bg-[#FAF5EC] p-3 text-sm text-[#231A14]">
           <p role="status" className="font-semibold text-[#6B4212]">
             {saving ? "Saving this now:" : "Not saved yet:"}
           </p>
-          {items.map((item) => (
-            <p key={item.id} className="whitespace-pre-line break-words">
-              {[item.text, item.audio && "Your recording"].filter(Boolean).join("\n")}
-            </p>
+          {notSaved.map((item) => (
+            <div key={item.id} className="space-y-1">
+              {item.text && <p className="whitespace-pre-line break-words">{item.text}</p>}
+              {item.audio && <ListenHere clip={item.audio} />}
+            </div>
           ))}
-          {problem && !saving && (
+          {problem && !saving && !removed && (
             <p role="alert" className="font-semibold text-[#8A3416]">
               {problem}
             </p>
@@ -216,6 +240,7 @@ export function AfterCall({ meId, call, member, onData, onClose, onKept }: After
           {audio && !recording ? (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm font-semibold text-[#225241]">Recording ready. Tap Save.</p>
+              <ListenHere clip={audio} />
               <button
                 type="button"
                 onClick={removal.tap}

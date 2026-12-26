@@ -799,6 +799,95 @@ test("a second recording never replaces the first, and what isn't saved is only 
   assert.equal(p.box()!.items.length, 1);
 });
 
+/** Every recap in the family, and the call it is on. */
+const recapsOf = async (f: Awaited<ReturnType<typeof family>>) =>
+  ((await f.state()).callLogs as CallLogEntry[]).flatMap((c) => c.recaps.map((r) => [c.id, r.text.split("\n")[0], Boolean(r.audioUrl)]));
+
+test("a recap whose call was undone on another phone joins my last call with them", async () => {
+  const f = await family();
+  const { callId: older } = await f.spoke();
+  sql("UPDATE call_logs SET called_at = ? WHERE id = ?", ago(DAY), older);
+  const p = await browser(f);
+  p.type("Hello.");
+  p.record("one");
+  p.net = "dead";
+  await p.save();
+  assert.equal((await f.undo(p.log.id)).status, 200);
+  p.net = "lost"; // saved, and nobody heard so
+  await p.save();
+  p.net = "ok";
+  await p.save();
+  assert.deepEqual(await recapsOf(f), [[older, "Hello.", true]]);
+  assert.equal(p.box(), undefined);
+});
+
+test("the only call was undone: the recap waits, and We spoke then Try again saves it", async () => {
+  const f = await family();
+  const p = await browser(f);
+  p.type("Hello.");
+  p.record("one");
+  p.net = "dead";
+  await p.save();
+  assert.equal(p.box()!.refused, null); // no connection says nothing about the call
+  await f.undo(p.log.id);
+  p.net = "ok";
+  await p.save();
+  assert.deepEqual([p.box()!.refused, p.box()!.problem], ["no_call", "Tap We spoke first, then add what you talked about."]);
+  await p.turnsUp();
+  assert.match(p.box()!.problem!, /We spoke first/);
+  const { callId } = await f.spoke();
+  await p.turnsUp();
+  assert.equal(p.box()!.problem, null); // they did what it asked
+  assert.equal(p.box()!.items.length, 1);
+  await p.save();
+  assert.deepEqual(await recapsOf(f), [[callId, "Hello.", true]]);
+  assert.equal(p.box(), undefined);
+});
+
+test("someone else's call id is the same as one that doesn't exist", async () => {
+  const f = await family();
+  const g = await family();
+  const { callId: theirs } = await g.spoke(); // another family's
+  const { member: ravi } = await post("api/members", f.cookie, { json: { name: "Ravi", role: "caller" } });
+  const asRavi = db.createLink(f.familyId, ravi.id, "caller");
+  const { callId: ravis } = await post("api/calls", asRavi, { json: { memberId: f.ajji, outcome: "spoke" } });
+  const { callId: withRavi } = await post("api/calls", f.cookie, { json: { memberId: ravi.id, outcome: "spoke" } }); // mine, not with Ajji
+  const ids = [theirs, ravis, withRavi];
+
+  const missing = await f.recap({ callId: "nothing", text: "Hello." });
+  assert.deepEqual([missing.status, missing.code], [404, "no_call"]);
+  for (const callId of ids) assert.deepEqual(await f.recap({ callId, text: "Hello." }), missing);
+
+  const { callId: mine } = await f.spoke();
+  for (const callId of ids) assert.equal((await f.recap({ callId, text: "Hello." })).status, 200);
+  assert.deepEqual(await recapsOf(f), ids.map(() => [mine, "Hello.", false]));
+  assert.deepEqual(await recapsOf(g), []);
+});
+
+test("the same recap sent twice around an undo is saved once", async () => {
+  const f = await family();
+  const { callId: older } = await f.spoke();
+  sql("UPDATE call_logs SET called_at = ? WHERE id = ?", ago(DAY), older);
+  const { callId } = await f.spoke();
+  const send = () => f.recap({ callId, id: "cd".repeat(16), text: "Hello.", file: recording() });
+  await Promise.all([send(), f.undo(callId), send()]);
+  assert.equal((await send()).status, 200);
+  const saved = await recapsOf(f);
+  assert.equal(saved.length, 1);
+  assert.ok([older, callId].includes(String(saved[0][0])));
+});
+
+test("the person was removed: the recap can't be saved, says why, and stays on the phone", async () => {
+  const f = await family();
+  const p = await browser(f);
+  p.record("one");
+  await call("api/members/[id]", { cookie: f.cookie, method: "DELETE", params: { id: f.ajji } });
+  await p.save();
+  assert.equal(p.box()!.refused, "no_member");
+  assert.match(p.box()!.problem!, /removed from your family/);
+  assert.equal(await p.box()!.items[0].audio!.text(), "one");
+});
+
 test("a recap with no words in it can be dismissed, and keeps its recording", async () => {
   const f = await family();
   const { callId } = await f.spoke();

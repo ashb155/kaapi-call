@@ -18,7 +18,7 @@ import { playAudioUrl } from "@/lib/audio";
 import { COUNTRIES, normalisePhone } from "@/lib/countries";
 import { LANGUAGES } from "@/lib/languages";
 import { oneAtATime } from "@/lib/drafts";
-import type { NoteReason as Note, RadarCard as Card } from "@/lib/radar";
+import { needsShowing, type NoteReason as Note, type RadarCard as Card } from "@/lib/radar";
 import type { CallLogEntry, CallReminder, FamilyMember, SupportedLang, VoiceNote } from "@/lib/types";
 
 export const BUTTON =
@@ -153,9 +153,6 @@ export function recapSource(reminder: CallReminder | undefined, meId: string, me
   return caller ? `from ${firstName(caller)}'s recap` : "from a call recap";
 }
 
-/** A note whose words must be seen before calling, because "We spoke" clears it. The rest can be a count. */
-const needsShowing = (r: Note) => r.group === "worry" || r.unread || r.listening || !r.quote;
-
 /** What else is waiting, said above the Call button. Null when there is only one note. */
 function moreWords(card: Card): string | null {
   if (!card.noteId || card.more.length === 0) return null;
@@ -260,6 +257,7 @@ interface RadarCardProps {
   displayLang: SupportedLang;
   seniorMode: boolean;
   asking: boolean; // did they call? then how did it go?
+  inView: boolean; // bring the button or the next step on screen
   paused: boolean; // the cards just moved, so a tap may be meant for someone else
   onCall: () => void;
   onSkip: () => void;
@@ -280,6 +278,7 @@ export function RadarCard({
   displayLang,
   seniorMode,
   asking,
+  inView,
   paused,
   onCall,
   onSkip,
@@ -313,14 +312,19 @@ export function RadarCard({
     };
   }, []);
 
-  // The next step is on screen after tapping Call, and again on coming back from the phone's dialler
+  // The next step is on screen after tapping Call, and again on coming back from the phone's dialler.
+  // Or someone else's Call, when their worry has come above it since. Not while something is being typed.
   useEffect(() => {
-    if (!asking) return;
-    const show = () => block.current?.scrollIntoView({ block: "nearest" });
+    if (!inView) return;
+    const show = () => {
+      if (asking || !document.activeElement?.matches("input, textarea, select")) {
+        block.current?.scrollIntoView({ block: "nearest" });
+      }
+    };
     show();
     document.addEventListener("visibilitychange", show);
     return () => document.removeEventListener("visibilitychange", show);
-  }, [asking, tall]);
+  }, [asking, inView, tall]);
 
   const name = firstName(member);
   const badge = badgeFor(card);

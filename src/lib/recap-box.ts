@@ -21,6 +21,7 @@ export interface RecapBox {
   items: Item[]; // Save was tapped
   saving: boolean;
   problem: string | null;
+  refused: "no_call" | "no_member" | null; // the server's word that the call was undone, or the person removed
 }
 
 type OnData = (data: { callLogs: CallLogEntry[]; reminders: CallReminder[] }) => void;
@@ -32,7 +33,7 @@ const keyOf = (meId: string, callId: string) => `${meId}:${callId}`;
 /** Changes a box, making or removing it as needed, and redraws what shows it. */
 function change(meId: string, call: CallLogEntry, how: (box: RecapBox) => void): RecapBox {
   const key = keyOf(meId, call.id);
-  const box = boxes.get(key) ?? { meId, call, text: "", audio: null, items: [], saving: false, problem: null };
+  const box = boxes.get(key) ?? { meId, call, text: "", audio: null, items: [], saving: false, problem: null, refused: null };
   how(box);
   if (box.text || box.audio || box.items.length || box.saving) boxes.set(key, box);
   else boxes.delete(key);
@@ -84,11 +85,17 @@ export function removeRecording(meId: string, call: CallLogEntry): void {
   });
 }
 
-/** An answer can be lost after the recap was saved. Then it turns up in the family's calls by itself. */
+/**
+ * An answer can be lost after the recap was saved. Then it turns up in the family's calls by itself.
+ * And once a new call with them is there, nobody is told to tap We spoke any more.
+ */
 export function settleRecaps(callLogs: CallLogEntry[]): void {
   const saved = new Set(callLogs.flatMap((c) => c.recaps.map((r) => r.id)));
-  for (const { meId, call, items } of [...boxes.values()]) {
-    if (!items.some((i) => saved.has(i.id))) continue;
+  for (const { meId, call, items, refused } of [...boxes.values()]) {
+    const spokeAgain =
+      refused === "no_call" &&
+      callLogs.some((c) => c.id !== call.id && c.callerId === meId && c.memberId === call.memberId && c.outcome === "spoke");
+    if (!spokeAgain && !items.some((i) => saved.has(i.id))) continue;
     change(meId, call, (box) => {
       box.items = box.items.filter((i) => !saved.has(i.id));
       box.problem = null;
@@ -111,7 +118,7 @@ async function send(meId: string, call: CallLogEntry, item: Item) {
   try {
     const res = await fetchAs(meId, "/api/calls/recap", { method: "POST", body: form, signal: stop.signal });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Couldn't save. Please try again.");
+    if (!res.ok) throw Object.assign(new Error(data.error || "Couldn't save. Please try again."), { code: data.code });
     return data;
   } finally {
     clearTimeout(timer);
@@ -134,11 +141,14 @@ export async function saveRecap(meId: string, call: CallLogEntry, onData: OnData
       const data = await send(meId, call, item);
       change(meId, call, () => {
         box.items = box.items.filter((i) => i !== item);
+        box.refused = null;
       });
       onData(data);
     } catch (err) {
       if (!box.items.includes(item)) continue; // it turned up while we waited
       box.problem = whyFailed(err, "Couldn't save.");
+      const { code } = err as { code?: unknown };
+      if (code === "no_call" || code === "no_member") box.refused = code;
       break;
     }
   }

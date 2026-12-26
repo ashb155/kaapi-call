@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MADE_UP_NOTES } from "./radar-notes.fixture";
-import { decideRadar, splitSentences } from "./radar";
+import { callingFirst, decideRadar, splitSentences } from "./radar";
 import type { NoteReading, RadarInput, RadarNote } from "./radar";
 
 const NOW = new Date("2026-12-26T12:00:00.000Z");
@@ -278,6 +278,29 @@ test("sentences split in every script, and are never rewritten", () => {
     ["", []],
   ];
   for (const [text, expected] of cases) assert.deepEqual(splitSentences(text), expected);
+});
+
+test("the person being called goes first, but never above a worry or a note nobody has read", () => {
+  const card = (memberId: string, reading: NoteReading | null | undefined, status: RadarNote["status"] = "ready") =>
+    radar({ members: [member(memberId)], notes: reading === undefined ? [] : [note(memberId, reading, { status })] })[0];
+  const [now, past, wants, good, thatha] = [card("now", WORRY_NOW), card("past", WORRY_PAST), card("wants", WANTS_CALL), card("good", undefined), card("thatha", undefined)];
+  const [failed, listening, unjudged] = [card("failed", null, "failed"), card("listening", null, "processing"), card("unjudged", null)];
+  const ids = (cards: typeof now[], who: string | null = "thatha") => callingFirst(cards, who).map((c) => c.memberId).join(" ");
+
+  assert.equal(ids([wants, good, thatha]), "thatha wants good");
+  assert.equal(ids([now, past, wants, thatha, good]), "now past thatha wants good");
+  for (const unread of [failed, listening, unjudged]) {
+    assert.equal(ids([wants, unread, good, thatha]), `wants ${unread.memberId} thatha good`); // the rest keep their places
+  }
+  // A worry or an unread note of their own doesn't take them past somebody else's
+  assert.equal(ids([now, past, wants], "past"), "now past wants");
+  assert.equal(ids([wants, failed], "failed"), "failed wants");
+  // An unread note behind one that was read counts too
+  const both = { ...wants, more: [{ ...failed, noteId: "n" }] };
+  assert.equal(ids([both, thatha]), "wants thatha");
+  // Nobody, or somebody who isn't here
+  assert.equal(ids([wants, thatha], null), "wants thatha");
+  assert.equal(ids([wants, thatha], "gone"), "wants thatha");
 });
 
 test("the made-up notes cover what we need", () => {

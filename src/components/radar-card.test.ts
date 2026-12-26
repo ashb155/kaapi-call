@@ -3,11 +3,12 @@ import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { COUNTRIES } from "@/lib/countries";
-import { keepRecording, writeWords } from "@/lib/recap-box";
+import { boxOf, keepRecording, writeWords } from "@/lib/recap-box";
 import type { RadarCard as Card } from "@/lib/radar";
 import type { CallLogEntry, CallReminder, FamilyMember, SupportedLang, VoiceNote } from "@/lib/types";
 import { AfterCall } from "./AfterCall";
 import { RadarCard, recapSource } from "./RadarCard";
+import { TodayTab } from "./TodayTab";
 
 const KANNADA = "ನನಗೆ ಎದೆ ನೋವು ಇದೆ.";
 const card = (over: Partial<Card> = {}): Card => ({
@@ -29,7 +30,7 @@ function show({ note: only, notes, ...props }: { card?: Card; member?: FamilyMem
   const html = renderToStaticMarkup(
     createElement(RadarCard, {
       card: card(), member: member(), notes: notes ?? [only ?? note()], isSample: false, displayLang: "en-IN" as const, seniorMode: false,
-      asking: false, paused: false, onCall: none, onSkip: none, onLog: async () => {}, onRetryNote: none, onEditFamily: none, ...props,
+      asking: false, inView: false, paused: false, onCall: none, onSkip: none, onLog: async () => {}, onRetryNote: none, onEditFamily: none, ...props,
     })
   );
   return { html, text: html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ") };
@@ -179,4 +180,65 @@ test("the recap form shows what isn't saved, also when it is opened again", () =
   assert.doesNotMatch(open([recap], "ravi"), /And more/);
   keepRecording("me", call, new Blob(["x"]));
   assert.match(open([recap]), /Recording ready.*Remove/);
+});
+
+test("a refused recap says why, never that the call is saved, and its recordings can be heard", () => {
+  const call: CallLogEntry = { id: "gone", memberId: "ajji", callerId: "me", outcome: "spoke", calledAt: "2026-12-25T10:00:00.000Z", recaps: [] };
+  const open = (who?: FamilyMember) =>
+    renderToStaticMarkup(createElement(AfterCall, { meId: "me", call, member: who, onData: none, onClose: none, onKept: none }));
+  keepRecording("me", call, new Blob(["one"]));
+  keepRecording("me", call, new Blob(["two"]));
+  writeWords("me", call, "She is well.");
+  assert.match(open(member()), /Saved: you spoke with Ajji/);
+  assert.equal(open(member()).split("Listen to your recording").length, 3);
+
+  boxOf("me", "gone")!.refused = "no_call";
+  assert.match(open(member()), /Your call with Ajji was undone.*>Save</);
+  assert.doesNotMatch(open(member()), /Saved:|Undo</);
+
+  // Removed, whether the page knows it from the family or only from the server's answer
+  const answered = () => ((boxOf("me", "gone")!.refused = "no_member"), open(member()));
+  for (const html of [open(), answered()]) {
+    assert.match(html, /can&#x27;t be saved, because they were removed from your family/);
+    assert.match(html, /She is well\./);
+    assert.equal(html.split("Listen to your recording").length, 3);
+    assert.doesNotMatch(html, /Saved:|Someone|Undo<|Try again|>Save<|<textarea/);
+  }
+});
+
+function today(members: FamilyMember[], radar: Card[]) {
+  return renderToStaticMarkup(
+    createElement(TodayTab, {
+      session: { memberId: "me", kind: "family", features: {} } as never, members, radar, notes: [], callLogs: [], reminders: [], stats: null,
+      displayLang: "en-IN", seniorMode: false, onOpenDrop: none, onOpenFamily: none, onData: none, onDeleteNote: none, onRetryNote: none,
+      onRemindersChanged: none, onRecapKept: none,
+    })
+  );
+}
+
+test("Recent calls plays what isn't saved, and never says You and Someone", () => {
+  assert.match(today([member()], []), /You and.*Ajji.*isn&#x27;t saved yet.*Listen to your recording/);
+  const removed = today([], []);
+  assert.match(removed, /removed from your family.*Listen to your recording/);
+  assert.doesNotMatch(removed, /Someone|You and/);
+});
+
+test("a new worry goes above the person I'm calling, who keeps the question for 2 hours", () => {
+  const thatha = member({ id: "thatha", name: "Thatha" });
+  const cards = [card(), card({ memberId: "ravi", group: "wants_call", callNow: false }), card({ memberId: "thatha", group: "good", callNow: false, noteId: null, quote: null })];
+  const people = [member(), member({ id: "ravi", name: "Ravi" }), thatha];
+  const names = (html: string) => [...html.matchAll(/<article aria-label="(\w+)/g)].map((m) => m[1]);
+  const asked = (hours: number) => {
+    const saved = JSON.stringify({ meId: "me", memberId: "thatha", at: Date.now() - hours * 3600_000 });
+    Object.assign(globalThis, { sessionStorage: { getItem: () => saved } });
+    return today(people, cards);
+  };
+  try {
+    assert.deepEqual(names(asked(1.9)), ["Ajji", "Thatha", "Ravi"]);
+    assert.match(asked(1.9), /Call now: Ajji.*How did it go\?.*We spoke.*Call Ravi/);
+    assert.deepEqual(names(asked(2.1)), ["Ajji", "Ravi", "Thatha"]);
+    assert.doesNotMatch(asked(2.1), /How did it go/);
+  } finally {
+    Reflect.deleteProperty(globalThis, "sessionStorage");
+  }
 });
