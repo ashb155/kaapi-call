@@ -4,6 +4,7 @@ import { NextRequest } from "next/server";
 import { POST } from "../app/api/unlock/route";
 import {
   clientAddress,
+  isDemoPasswordShown,
   isLimited,
   isPublicPath,
   recordFailure,
@@ -39,6 +40,15 @@ test("spaces or a newline pasted around SITE_PASSWORD are ignored", async () => 
     await siteAccess({ password: ` ${password}\r\n`, production: true, cookie, pathname: "/" }),
     "allow"
   );
+});
+
+test("SHOW_DEMO_PASSWORD only enables the demo hint when explicitly true", () => {
+  for (const on of ["true", "TRUE", "1", "yes", " true\n"]) {
+    assert.equal(isDemoPasswordShown(on), true, JSON.stringify(on));
+  }
+  for (const off of [undefined, "", " ", "false", "0", "no", "maybe"]) {
+    assert.equal(isDemoPasswordShown(off), false, JSON.stringify(off));
+  }
 });
 
 test("no password in production is misconfigured", async () => {

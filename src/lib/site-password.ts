@@ -19,6 +19,11 @@ export function cleanPassword(value: string | undefined): string | undefined {
   return value?.trim() || undefined;
 }
 
+/** Opt-in flag to show the demo password and a one-click "Open demo" button on /unlock. */
+export function isDemoPasswordShown(value: string | undefined): boolean {
+  return /^(1|true|yes)$/i.test(value?.trim() ?? "");
+}
+
 const PUBLIC_PATHS = ["/unlock", "/api/unlock", "/api/status", "/icon.svg", "/manifest.json", "/sw.js"];
 
 export function isPublicPath(pathname: string): boolean {
