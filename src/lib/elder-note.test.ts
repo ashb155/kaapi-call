@@ -288,6 +288,27 @@ test("a part is never sent while its recording runs, here or in another tab, and
   }
 });
 
+test("a recording that ends just as another tab looks is sent whole", async () => {
+  const { me, notes } = elder();
+  useLocks(locks);
+  const first = openTab();
+  const done = first.talk(me);
+  await until(() => first.rec.state === "recording", "it never recorded");
+  for (const second of ["a", "b", "c", "d"]) await first.say(second);
+  const ask = async (name: string, options: { ifAvailable?: boolean }, work: (lock: object | null) => unknown) => {
+    net = "dead"; // the second tab has read the part. Now the first one ends, and can't send.
+    words = "z";
+    first.stop();
+    assert.equal(await done, "failed");
+    net = "ok";
+    return locks.request(name, options, work);
+  };
+  const second = openTab();
+  useLocks({ request: ask });
+  assert.equal((await second.open(me)).sent, "sent");
+  assert.deepEqual(notes().map(soundOf), ["abcdz"]);
+});
+
 test("without locks a part is sent once no recording can still be running", async () => {
   useLocks(undefined);
   const { me, notes } = elder();
