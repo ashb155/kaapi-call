@@ -4,7 +4,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Accessibility, Images, Loader2, MessageCircleHeart, PhoneCall, Radio, Users } from "lucide-react";
 import { stopSound } from "@/lib/audio";
 import { chooseEpisode } from "@/lib/choose-episode";
-import { fetchAs, onlyWhile } from "@/lib/drafts";
+import { fetchAs, onlyWhile, whyFailed } from "@/lib/drafts";
 import { canUse } from "@/lib/features";
 import { isSupportedLang, LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
 import { hasNotes, restoreNotes, settleNotes, waitingNotes } from "@/lib/note-box";
@@ -237,6 +237,10 @@ export function KaapiCallApp() {
         else if (input !== "/api/state") hydrateFromBackend(); // finds out for sure
       }
       if (res.status === 409) hydrateFromBackend(); // show the person whose link is open now
+      // A sample had its share. Every other form shows the server's words beside its button.
+      if (res.status === 429 && (input === "/api/tts" || input === "/api/translate")) {
+        sayNow((await res.clone().json().catch(() => null))?.error ?? "");
+      }
       return res;
     };
     return () => {
@@ -401,8 +405,8 @@ export function KaapiCallApp() {
       if (!res.ok) throw new Error(d.error);
       show(d);
       hydrateFromBackend();
-    } catch {
-      say("Could not try again. Please check your connection.");
+    } catch (err) {
+      say(whyFailed(err, "Could not try again."));
     }
   }
 

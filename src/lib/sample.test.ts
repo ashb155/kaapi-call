@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, afterEach, before, beforeEach, mock, test } from "node:test";
-import { call } from "./call-route.fixture";
+import { API, call } from "./call-route.fixture";
 import { splitSentences, type RadarCard } from "./radar";
 import { SEED_EPISODE, SEED_EPISODE_KN, SEED_FAMILY, SEED_MEMORIES, SEED_NOTES } from "./seed";
 import type { FamilyMember, VoiceNote } from "./types";
@@ -18,6 +18,8 @@ let db: typeof import("./db");
 let storage: typeof import("./storage");
 let sql: DatabaseSync;
 let spoken: string[]; // what Sarvam was asked to say
+let asked = 0; // of Sarvam, in any way
+let down = false;
 
 before(async () => {
   process.env.DATA_DIR = dataDir;
@@ -31,13 +33,17 @@ after(() => sql.close());
 
 beforeEach(() => {
   // Each test has the day's limits to itself
-  sql.exec("DELETE FROM sample_notes; DELETE FROM families WHERE id LIKE 'sample-%'");
+  sql.exec("DELETE FROM sample_costs; DELETE FROM families WHERE id LIKE 'sample-%'");
   delete process.env.SAMPLE_NOTES_A_DAY;
   mock.method(console, "error", () => {});
   mock.method(console, "warn", () => {});
   spoken = [];
+  asked = 0;
+  down = false;
   globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
     const u = String(url);
+    asked++;
+    if (down) return new Response("down", { status: 500 });
     if (u.endsWith("/speech-to-text")) return Response.json({ transcript: HEARD, language_code: "en-IN" });
     const body = JSON.parse(String(init?.body));
     if (u.endsWith("/chat/completions")) {
@@ -351,7 +357,7 @@ test("a note sent again after a lost answer is not a new one, even at the limit"
 });
 
 test("all samples together have a daily limit, 40 unless it is set, and real families don't share it", async () => {
-  const add = sql.prepare("INSERT INTO sample_notes (family_id, at) VALUES ('sample-other', ?)");
+  const add = sql.prepare("INSERT INTO sample_costs (family_id, at, what, amount) VALUES ('sample-other', ?, 'notes', 1)");
   const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3600_000).toISOString();
   for (let i = 0; i < 60; i++) add.run(hoursAgo(25)); // the day before
   for (let i = 0; i < 39; i++) add.run(hoursAgo(23));
@@ -468,4 +474,179 @@ test("nothing pre-made pretends: sample notes are marked, have no recording yet,
   // The one recording will be a file of the site, which nothing here can delete, whichever copy removes its note
   assert.equal(storage.resolveMediaUrl("/sample/ajji.wav"), null);
   assert.ok(SEED_MEMORIES.every((m) => m.illustrationKey && !m.imageUrl));
+});
+
+// What a sample may cost. Sarvam is faked, so `asked` is every request that would have been paid for.
+
+const MB = 1024 * 1024;
+const speak = (cookie: string, text: string, more = {}) => call("api/tts", { cookie, json: { text, ...more } });
+const translate = (cookie: string, text: string, sourceLang = "en-IN") =>
+  call("api/translate", { cookie, json: { text, sourceLang, targetLang: "hi-IN" } });
+const spend = (familyId: string, what: "notes" | "characters", amount: number) =>
+  sql.prepare("INSERT INTO sample_costs (family_id, at, what, amount) VALUES (?, ?, ?, ?)").run(familyId, new Date().toISOString(), what, amount);
+const saidNo = async (res: Response, words: RegExp, status = 429) => {
+  assert.equal(res.status, status);
+  assert.match((await res.json()).error, words);
+};
+
+test("every route that can cost credits is listed here, and a sample that had its share gets nothing out of any of them", async () => {
+  // A file that can reach Sarvam, or one that uses such a file
+  const lib = fs.readdirSync(__dirname).filter((f) => /\.ts$/.test(f) && !/\.(test|fixture)\.ts$/.test(f));
+  const paid = new Set(["sarvam"]);
+  const uses = (source: string) => [...paid].some((name) => new RegExp(`(\\./|@/lib/)${name}["']`).test(source));
+  for (let before = 0; before !== paid.size; ) {
+    before = paid.size;
+    for (const f of lib) {
+      const source = fs.readFileSync(path.join(__dirname, f), "utf8");
+      if (uses(source) || source.includes("api.sarvam.ai")) paid.add(f.replace(/\.ts$/, ""));
+    }
+  }
+  assert.deepEqual([...paid].sort(), ["process-note", "read-note", "sarvam"]);
+  const routes = (fs.readdirSync(API, { recursive: true }) as string[])
+    .map((f) => f.replaceAll("\\", "/"))
+    .filter((f) => /(^|\/)route\.tsx?$/.test(f))
+    .filter((f) => {
+      const source = fs.readFileSync(path.join(API, f), "utf8");
+      return uses(source) || source.includes("api.sarvam.ai");
+    })
+    .map((f) => f.replace(/\/route\.tsx?$/, ""));
+
+  const v = await busyVisitor();
+  sql.prepare("UPDATE voice_notes SET status = 'failed' WHERE id = ?").run(v.note.id);
+  sql.prepare("UPDATE recaps SET status = 'failed' WHERE id = ?").run(v.recap.id);
+  spend(v.familyId, "notes", 10);
+  spend(v.familyId, "characters", 8000);
+  const as = { cookie: v.cookie };
+  const SENDS: Record<string, [number, () => Promise<Response>]> = {
+    "voice-note": [429, () => send(v.cookie)],
+    "voice-note/[id]/retry": [429, () => call("api/voice-note/[id]/retry", { ...as, method: "POST", params: { id: v.note.id } })],
+    "calls/recap": [429, () => call("api/calls/recap", { ...as, form: { memberId: v.ajji, callId: v.callId, file: recording() } })],
+    "calls/recap/[id]/retry": [429, () => call("api/calls/recap/[id]/retry", { ...as, method: "POST", params: { id: v.recap.id } })],
+    tts: [429, () => speak(v.cookie, "Hello")],
+    translate: [429, () => translate(v.cookie, "Hello")],
+    // Closed to samples
+    ask: [403, () => call("api/ask", { ...as, json: { question: "x" } })],
+    episode: [403, () => call("api/episode", { ...as, json: {} })],
+    memory: [403, () => call("api/memory", { ...as, form: { file: recording(), title: "x" } })],
+    "memory-story": [403, () => call("api/memory-story", { ...as, form: { file: recording(), memoryId: "x" } })],
+    // They only say whether there is a key
+    state: [200, () => call("api/state", as)],
+    status: [200, () => call("api/status", as)],
+  };
+  assert.deepEqual(routes.sort(), Object.keys(SENDS).sort());
+  const files = fs.readdirSync(path.join(dataDir, "media"), { recursive: true }).length;
+  asked = 0;
+  for (const [route, [status, go]] of Object.entries(SENDS)) assert.equal((await go()).status, status, route);
+  assert.equal(asked, 0);
+  assert.equal(fs.readdirSync(path.join(dataDir, "media"), { recursive: true }).length, files);
+  // Both can still be tried again tomorrow
+  const state = await getState(v.cookie);
+  assert.equal(state.notes.find((n: VoiceNote) => n.id === v.note.id).status, "failed");
+  assert.equal(state.callLogs[0].recaps[0].status, "failed");
+  assert.equal((await getMedia(v.files[2], v.cookie)).status, 200); // what was made before still plays
+  assert.equal((await speak(v.cookie, "Private speech")).status, 200);
+  assert.equal(asked, 0);
+});
+
+test("notes, recaps and retries share one 10, and only what starts something counts", async () => {
+  const { cookie, id, familyId } = await visit();
+  const ajji = id("Ajji");
+  const left = () => 10 - Number(sql.prepare("SELECT SUM(amount) AS n FROM sample_costs WHERE family_id = ? AND what = 'notes'").get(familyId)!.n ?? 0);
+  down = true;
+  const { note } = await (await send(cookie, { memberId: ajji })).json();
+  const { callId } = await (await call("api/calls", { cookie, json: { memberId: ajji, outcome: "spoke" } })).json();
+  const recapId = "b".repeat(32);
+  const recap = () => call("api/calls/recap", { cookie, form: { id: recapId, memberId: ajji, callId, file: recording() } });
+  await recap();
+  assert.equal(left(), 8);
+  assert.equal((await recap()).status, 200); // the same one, after a lost answer
+  assert.equal(left(), 8);
+  const retryNote = () => call("api/voice-note/[id]/retry", { cookie, method: "POST", params: { id: note.id } });
+  const retryRecap = () => call("api/calls/recap/[id]/retry", { cookie, method: "POST", params: { id: recapId } });
+  await Promise.all([retryNote(), retryNote()]); // a double tap starts it once
+  assert.equal(left(), 7);
+  down = false;
+  await retryNote();
+  await retryRecap();
+  assert.equal(left(), 5);
+  await retryNote(); // both are read by now
+  await retryRecap();
+  assert.equal(left(), 5);
+  for (let i = 0; i < 5; i++) assert.equal((await send(cookie)).status, 200);
+  await saidNo(await call("api/calls/recap", { cookie, form: { memberId: ajji, callId, text: "One more" } }), /10 new notes.*still look around/);
+});
+
+test("reading aloud and translating count characters: 8,000 in a copy and 40,000 in all samples a day", async () => {
+  const [one, two] = [await visit(), await visit()];
+  const words = (letter: string) => letter.repeat(2000);
+  // All at the same moment, so none of them can slip past
+  const all = await Promise.all(["a", "b", "c", "d", "e", "f"].map((l, i) => (i % 2 ? translate(one.cookie, words(l)) : speak(one.cookie, words(l)))));
+  assert.deepEqual(all.map((r) => r.status).sort(), [200, 200, 200, 200, 429, 429]);
+  assert.equal(sql.prepare("SELECT SUM(amount) AS n FROM sample_costs WHERE family_id = ?").get(one.familyId)!.n, 8000);
+  const before = asked;
+  await saidNo(await translate(one.cookie, "x"), /still look around/);
+  assert.equal((await speak(one.cookie, words("a"))).status, 200); // already saved, so it costs nothing
+  assert.equal((await translate(one.cookie, "x", "hi-IN")).status, 200); // the same language
+  assert.equal(asked, before);
+
+  spend("sample-other", "characters", 40_000 - 8000 - 5);
+  assert.equal((await speak(two.cookie, "12345")).status, 200);
+  await saidNo(await speak(two.cookie, "x"), /for today.*still look around/);
+  assert.equal((await send(two.cookie)).status, 200); // notes are counted on their own
+
+  const real = await enter(await startFamily());
+  for (const letter of ["v", "w", "x", "y", "z"]) assert.equal((await speak(real.cookie, letter.repeat(2400))).status, 200);
+  assert.equal((await translate(real.cookie, "z".repeat(1000))).status, 200);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM sample_costs WHERE family_id = ?").get(real.familyId)!.n, 0);
+});
+
+test("one request of a sample can't be huge, and a real family's can be as big as before", async () => {
+  const v = await visit();
+  const real = await enter(await startFamily());
+  const { callId } = await (await call("api/calls", { cookie: v.cookie, json: { memberId: v.id("Ajji"), outcome: "spoke" } })).json();
+  const big = () => new Blob([new Uint8Array(3 * MB + 1)], { type: "audio/webm" });
+  const long = "x".repeat(2001);
+  const recap = (form: Record<string, string | Blob>) => call("api/calls/recap", { cookie: v.cookie, form: { memberId: v.id("Ajji"), callId, ...form } });
+  asked = 0;
+  for (const go of [
+    () => send(v.cookie, { file: big(), durationSec: "3" }), // whatever length it claims
+    () => send(v.cookie, { demoText: long }),
+    () => recap({ file: big() }),
+    () => recap({ text: long }),
+    () => speak(v.cookie, long),
+    () => translate(v.cookie, long),
+  ]) {
+    await saidNo(await go(), /In a sample/, 413);
+  }
+  assert.equal(asked, 0);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM sample_costs").get()!.n, 0);
+  assert.equal((await send(v.cookie, { file: new Blob([new Uint8Array(3 * MB)], { type: "audio/webm" }), demoText: "x".repeat(2000) })).status, 200);
+  assert.equal((await send(real.cookie, { file: big(), demoText: long })).status, 200);
+});
+
+test("only what the app itself plays is shared: anything else stays in its copy and goes with it", async () => {
+  const [a, b] = [await visit(), await visit()];
+  const shared = () => Number(sql.prepare("SELECT COUNT(*) AS n FROM tts_cache WHERE family_id = ?").get(db.SHARED_CLIPS)!.n);
+  const before = shared();
+  const kannada = SEED_NOTES.find((n) => n.memberId === "ajji")!.originalTranscript;
+  await speak(a.cookie, kannada, { language: "kn-IN", pace: 0.88, memberId: a.id("Ajji") });
+  assert.equal(shared(), before + 1);
+  for (const more of [
+    { language: "ta-IN" }, // not its own language
+    { language: "kn-IN", gender: "male" }, // not Ajji's voice
+    { language: "kn-IN", pace: 0.95 }, // no screen plays a note at this pace
+  ]) {
+    await speak(a.cookie, kannada, more);
+  }
+  assert.equal(shared(), before + 1);
+  assert.equal(rowsOf(a.familyId)[TABLES.indexOf("tts_cache")].length, 3);
+
+  // A pace the app never uses is the usual one, for everyone, so it makes no clip of its own
+  const real = await enter(await startFamily());
+  for (const { cookie } of [b, real]) {
+    const urls = new Set<string>();
+    for (const pace of [0.96, 0.961, 1.7, -3, 1e9, "0.88", null]) urls.add((await (await speak(cookie, "Same", { pace })).json()).audioUrl);
+    assert.equal(urls.size, 1);
+    assert.notEqual((await (await speak(cookie, "Same", { pace: 0.88 })).json()).audioUrl, [...urls][0]);
+  }
 });

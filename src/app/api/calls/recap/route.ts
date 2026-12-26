@@ -1,6 +1,7 @@
 import { after, NextResponse } from "next/server";
-import { callForRecap, getFullState, getMemberById } from "@/lib/db";
+import { callForRecap, getFullState, getMemberById, getRecap } from "@/lib/db";
 import { receiveRecap } from "@/lib/process-note";
+import { overBudget } from "@/lib/sample-budget";
 import { phoneId, privateRoute } from "@/lib/session";
 import { MAX_UPLOAD_BYTES, TOO_BIG } from "@/lib/types";
 
@@ -32,8 +33,15 @@ export const POST = privateRoute({ body: "form" }, async ({ session, body: form 
       );
     }
 
+    const id = phoneId(form.get("id"));
+    // One that arrived before and is sent again after a lost answer isn't new
+    if (!id || getRecap(session.familyId, id)?.callerId !== session.memberId) {
+      const over = overBudget(session, "notes", { words: typedText, audio });
+      if (over) return over;
+    }
+
     const { recap, done } = await receiveRecap(session.familyId, session.memberId, callId, {
-      id: phoneId(form.get("id")),
+      id,
       audio,
       filename: audio instanceof File ? audio.name : "recap.webm",
       typedText,

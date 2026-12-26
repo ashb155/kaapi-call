@@ -2,17 +2,19 @@ import { NextResponse } from "next/server";
 import { getCachedTtsUrl, getMemberById, setCachedTtsUrl, SHARED_CLIPS } from "@/lib/db";
 import { isSupportedLang } from "@/lib/languages";
 import { firstVoice, hasSarvamKey, synthesizeSpeechDetailed } from "@/lib/sarvam";
-import { SEED_WORDS } from "@/lib/seed";
+import { overBudget } from "@/lib/sample-budget";
+import { SEED_CLIPS, seedClip } from "@/lib/seed";
 import { hashTtsKey, saveCachedTtsWav } from "@/lib/storage";
 import { privateRoute } from "@/lib/session";
 
 const MAX_CHARS = 10_000; // over 10 minutes of speech
+const PACES = [0.88, 0.95, 0.96]; // the ones our screens ask for. Any other would only make one more clip.
 
 export const POST = privateRoute({ body: "json" }, async ({ session, body }) => {
   try {
     const { language = "en-IN", gender, memberId } = body as Record<string, string | undefined>;
     const text = typeof body.text === "string" ? body.text.trim() : "";
-    const pace = typeof body.pace === "number" ? body.pace : 0.96;
+    const pace = PACES.find((p) => p === (body.pace as unknown)) ?? 0.96;
     if (!text) return NextResponse.json({ error: "There is nothing to read aloud." }, { status: 400 });
     if (text.length > MAX_CHARS) {
       return NextResponse.json({ error: "This is too long to read aloud." }, { status: 400 });
@@ -30,8 +32,9 @@ export const POST = privateRoute({ body: "json" }, async ({ session, body }) => 
       gender === "male" || gender === "female" ? gender : member?.voiceGender || "female";
 
     const voice = firstVoice(language, resolvedGender);
-    // The sample's own words are the same in every copy, so they are made once. A visitor's words stay in theirs.
-    const owner = session.kind === "sample" && SEED_WORDS.has(text) ? SHARED_CLIPS : session.familyId;
+    // What the app itself plays of the sample is made once for every copy. Anything else stays in the visitor's own.
+    const isShared = session.kind === "sample" && SEED_CLIPS.has(seedClip(text, language, resolvedGender, pace));
+    const owner = isShared ? SHARED_CLIPS : session.familyId;
     const hash = hashTtsKey(owner, text, language, pace, voice);
     const cachedUrl = getCachedTtsUrl(owner, hash);
     if (cachedUrl) {
@@ -53,6 +56,8 @@ export const POST = privateRoute({ body: "json" }, async ({ session, body }) => 
       });
     }
 
+    const over = overBudget(session, "characters", { words: text });
+    if (over) return over;
     const spoken = await synthesizeSpeechDetailed(text, language, pace, resolvedGender);
     let audioUrl = `data:audio/wav;base64,${spoken.audio}`;
     // The backup voice is played but never saved, or it would be reused as if it were the real one

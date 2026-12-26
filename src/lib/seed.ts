@@ -410,9 +410,20 @@ export const SEED_MEMORIES: (Omit<MemoryItem, "createdAt"> & { hoursAgo: number 
   },
 ];
 
-/** Everything the sample can say aloud. Its AI speech is made once and shared: see /api/tts. */
-export const SEED_WORDS = new Set([
-  ...SEED_NOTES.flatMap((n) => [n.originalTranscript, ...Object.values(n.translations)]),
-  ...[SEED_EPISODE, SEED_EPISODE_KN].flatMap((show) => show.segments.map((part) => part.text)),
-  ...SEED_MEMORIES.flatMap((m) => [m.storyTranscript, ...Object.values(m.storyTranslations ?? {})]),
+/** One way of saying one text. */
+export const seedClip = (text: string, language: string, gender: string, pace: number) =>
+  [language, gender, pace, text.trim()].join("|");
+
+const clipsOf = (memberId: string | undefined, paces: number[], words: [language?: string, text?: string][]) => {
+  const gender = SEED_FAMILY.find((m) => m.id === memberId)?.voiceGender ?? "female";
+  return words.flatMap(([language, text]) => (language && text ? paces.map((pace) => seedClip(text, language, gender, pace)) : []));
+};
+
+/** Exactly what our screens play of the sample, normally and in Ajji View. It is made once and shared: see /api/tts. */
+export const SEED_CLIPS = new Set([
+  ...SEED_NOTES.flatMap((n) => clipsOf(n.memberId, [0.88, 0.96], [[n.language, n.originalTranscript], ...Object.entries(n.translations)])),
+  ...[SEED_EPISODE, SEED_EPISODE_KN].flatMap((show) =>
+    show.segments.flatMap((part) => clipsOf(part.memberId, [0.88, 0.96], [[show.language, part.text]]))
+  ),
+  ...SEED_MEMORIES.flatMap((m) => clipsOf(m.memberId, [0.88, 0.95], [[m.storyLanguage, m.storyTranscript], ...Object.entries(m.storyTranslations ?? {})])),
 ]);

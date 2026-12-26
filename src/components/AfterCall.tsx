@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Mic, Square } from "lucide-react";
-import { fetchAs, oneAtATime, useGone } from "@/lib/drafts";
+import { fetchAs, oneAtATime, useGone, whyFailed } from "@/lib/drafts";
 import { useUnsent } from "@/lib/phone-store";
 import {
   boxOf,
@@ -77,10 +77,10 @@ export function Recaps({
     try {
       const res = await fetchAs(meId, `/api/calls/recap/${id}/${how}`, { method: "POST" });
       const data = await res.json();
-      if (!res.ok) throw new Error();
+      if (!res.ok) throw new Error(data.error);
       onData(data);
-    } catch {
-      setError("That didn't work. Please try again.");
+    } catch (err) {
+      setError(whyFailed(err, "That didn't work."));
     }
   }
   return (

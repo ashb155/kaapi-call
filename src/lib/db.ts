@@ -35,8 +35,8 @@ const IS_COPY = `kind = 'sample' AND id GLOB '${COPY}*'`;
 const HOUR_MS = 3600_000;
 const COPY_MS = 24 * HOUR_MS; // how long a copy lasts
 const COPIES_A_DAY = 200;
-const NOTES_A_COPY = 10;
-const NOTES_A_DAY = 40; // in all samples together. SAMPLE_NOTES_A_DAY changes it.
+/** What samples may use of Sarvam in 24 hours: one copy, and all of them together. SAMPLE_NOTES_A_DAY changes the 40. */
+const SAMPLE_SHARE = { notes: { copy: 10, day: 40 }, characters: { copy: 8000, day: 40_000 } };
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 
 const SAMPLE_ZONE = "Asia/Kolkata"; // all of them live in India
@@ -232,10 +232,12 @@ function initSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL
     );
 
-    -- A row for each new note in a sample. It stays when the note or its family is deleted, because it was paid for.
-    CREATE TABLE IF NOT EXISTS sample_notes (
+    -- What samples used of Sarvam. A row stays when its note or its family is deleted, because it was paid for.
+    CREATE TABLE IF NOT EXISTS sample_costs (
       family_id TEXT NOT NULL,
-      at TEXT NOT NULL
+      at TEXT NOT NULL,
+      what TEXT NOT NULL, -- 'notes' or 'characters'
+      amount INTEGER NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS call_reminders (
@@ -846,17 +848,22 @@ export function createSampleCopy(): { familyId: string; memberId: string } | nul
   return { familyId, memberId: `${familyId}-diya` };
 }
 
-/** Counts a new note in a sample. If it is one too many it counts nothing, and says whose limit was reached. */
-export function countSampleNote(familyId: string): "copy" | "day" | null {
+/** Counts what a sample is about to use. If it is too much it counts nothing, and says whose share is used up. */
+export function spendInSample(familyId: string, what: keyof typeof SAMPLE_SHARE, amount: number): "copy" | "day" | null {
   const db = getDb();
-  db.prepare("DELETE FROM sample_notes WHERE at < ?").run(ago(24 * HOUR_MS));
-  const { total, mine } = db
-    .prepare("SELECT COUNT(*) AS total, COUNT(CASE WHEN family_id = ? THEN 1 END) AS mine FROM sample_notes")
-    .get(familyId) as { total: number; mine: number };
+  db.prepare("DELETE FROM sample_costs WHERE at < ?").run(ago(24 * HOUR_MS));
+  const used = db
+    .prepare(
+      `SELECT COALESCE(SUM(amount), 0) AS day, COALESCE(SUM(CASE WHEN family_id = ? THEN amount END), 0) AS copy
+       FROM sample_costs WHERE what = ?`
+    )
+    .get(familyId, what) as { day: number; copy: number };
+  const share = { ...SAMPLE_SHARE[what] };
   const set = process.env.SAMPLE_NOTES_A_DAY?.trim();
-  if (mine >= NOTES_A_COPY) return "copy";
-  if (total >= (set && Number(set) >= 0 ? Number(set) : NOTES_A_DAY)) return "day";
-  db.prepare("INSERT INTO sample_notes (family_id, at) VALUES (?, ?)").run(familyId, ago(0));
+  if (what === "notes" && set && Number(set) >= 0) share.day = Number(set);
+  if (used.copy + amount > share.copy) return "copy";
+  if (used.day + amount > share.day) return "day";
+  db.prepare("INSERT INTO sample_costs (family_id, at, what, amount) VALUES (?, ?, ?, ?)").run(familyId, ago(0), what, amount);
   return null;
 }
 
@@ -1078,10 +1085,11 @@ export function failVoiceNote(
   if (Number(failed.changes) > 0) emitLiveUpdate(familyId, "notes");
 }
 
-// Only a failed or stuck note can restart, so a double tap starts it once.
-export function restartVoiceNote(familyId: string, id: string): boolean {
+// Only a failed or stuck note can restart, so a double tap starts it once. `may` is asked only when it would.
+export function restartVoiceNote(familyId: string, id: string, may: () => boolean = () => true): boolean {
   const db = getDb();
   failStuck(db);
+  if (getVoiceNote(familyId, id)?.status !== "failed" || !may()) return false;
   const res = db
     .prepare(
       `UPDATE voice_notes SET status = 'processing', fail_reason = NULL, processing_started_at = ?
@@ -1207,10 +1215,11 @@ export function settleRecap(
   return true;
 }
 
-// Only a failed or stuck recap can restart, so a double tap starts it once
-export function restartRecap(familyId: string, id: string): boolean {
+// Only a failed or stuck recap can restart, so a double tap starts it once. `may` is asked only when it would.
+export function restartRecap(familyId: string, id: string, may: () => boolean = () => true): boolean {
   const db = getDb();
   failStuck(db);
+  if (getRecap(familyId, id)?.status !== "failed" || !may()) return false;
   const res = db
     .prepare(
       `UPDATE recaps SET status = 'processing', fail_reason = NULL, processing_started_at = ?
