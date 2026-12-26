@@ -616,13 +616,14 @@ test("one request of a sample can't be huge, and a real family's can be as big a
   const { callId } = await (await call("api/calls", { cookie: v.cookie, json: { memberId: v.id("Ajji"), outcome: "spoke" } })).json();
   const big = () => new Blob([new Uint8Array(2 * MB + 1)], { type: "audio/webm" });
   const long = "x".repeat(2001);
+  const typed = "x".repeat(301); // a note goes into every language of the family, so its words cost more
   const recap = (form: Record<string, string | Blob>) => call("api/calls/recap", { cookie: v.cookie, form: { memberId: v.id("Ajji"), callId, ...form } });
   asked = 0;
   for (const go of [
     () => send(v.cookie, { file: big(), durationSec: "3" }), // whatever length it claims
-    () => send(v.cookie, { demoText: long }),
+    () => send(v.cookie, { demoText: typed }),
     () => recap({ file: big() }),
-    () => recap({ text: long }),
+    () => recap({ text: typed }),
     () => speak(v.cookie, long),
     () => translate(v.cookie, long),
   ]) {
@@ -630,7 +631,7 @@ test("one request of a sample can't be huge, and a real family's can be as big a
   }
   assert.equal(asked, 0);
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM sample_costs").get()!.n, 0);
-  assert.equal((await send(v.cookie, { file: new Blob([new Uint8Array(2 * MB)], { type: "audio/webm" }), demoText: "x".repeat(2000) })).status, 200);
+  assert.equal((await send(v.cookie, { file: new Blob([new Uint8Array(2 * MB)], { type: "audio/webm" }), demoText: "x".repeat(300) })).status, 200);
   assert.equal((await send(real.cookie, { file: big(), demoText: long })).status, 200);
 });
 
@@ -661,7 +662,7 @@ test("a sample's recording over 30 seconds goes no further than Sarvam's own ref
   assert.deepEqual([(await recap()).status, (await recap()).text], ["ready", "Typed."]);
 
   // A second wall: more words than half a minute holds
-  heard = "x".repeat(2001);
+  heard = "x".repeat(801);
   urls = [];
   const wordy = (await (await send(v.cookie)).json()).note;
   assert.deepEqual([urls, (await note(wordy.id)).failReason], [[quick], "too_long"]);

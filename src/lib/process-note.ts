@@ -149,7 +149,7 @@ export async function processNote(familyId: string, noteId: string): Promise<voi
 }
 
 // More than anyone says in 30 seconds, so a sample's visitor can't have a whole book translated
-const SAMPLE_HEARD_MAX = 2000;
+const SAMPLE_HEARD_MAX = 800;
 
 /** Speech to text for a saved recording. In a sample it takes 30 seconds at most, or throws TooLong. */
 async function hear(familyId: string, audioUrl: string, language: SupportedLang | "unknown"): Promise<SttResult> {
