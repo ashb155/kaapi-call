@@ -1,6 +1,6 @@
 # Architecture
 
-How the app works at commit `61bbd84`, before the build plan starts. Known problems are in [STATUS.md](STATUS.md), and numbers like "gap 5" point there.
+How the app works on the local `build` branch at `e68518d` (26 December 2026). Flows 3 and 4 are for the sample family only and haven't changed since `61bbd84`. Known problems are in [STATUS.md](STATUS.md), and numbers like "gap 5" point there.
 
 ## Parts
 
@@ -10,6 +10,8 @@ One Next.js 15 server does everything. It needs a permanent disk and must run as
 |---|---|
 | Screens | `src/components/KaapiCallApp.tsx` holds the state, with one file per tab beside it |
 | Server routes | `src/app/api/` |
+| Who is asking, and which family | `src/lib/session.ts`. Every private route goes through `privateRoute`. |
+| Who to call | `src/lib/radar.ts` decides, with no AI and no database. `src/lib/read-note.ts` asks the AI about one note. |
 | Sarvam calls | `src/lib/sarvam.ts` |
 | Database | `src/lib/db.ts`, SQLite at `data/kaapi-and-call.db` |
 | Audio and photos | `src/lib/storage.ts`, files in `data/media/` |
@@ -18,15 +20,19 @@ One Next.js 15 server does everything. It needs a permanent disk and must run as
 
 ## Data
 
-Every table except `families` and `tts_cache` has a `family_id`, but the code always uses one fixed family.
+Every table except `families` and `tts_cache` has a `family_id`, and every query uses the one from the visitor's private link. A family is either `real` or the `sample`.
+
+A private link is `/f/<token>`. The database keeps only a hash of the token. Opening it sets a cookie that says who you are. The page also sends who it thinks it is, so an old open page can't act as someone else.
 
 | Table | Holds |
 |---|---|
-| `families` | Name and code |
-| `members` | People, phone, language, voice, how often to call, last call |
-| `voice_notes` | Words, translations, mood, audio link |
-| `call_nudges` | Radar cards |
-| `call_logs` | Calls and recaps |
+| `families` | Name, code and kind |
+| `links` | A hash of each working private link |
+| `members` | People, phone, country, time zone, language, voice, how often to call |
+| `voice_notes` | Words, translations, audio link, and what the AI read in it |
+| `call_logs` | Calls: who made it, to whom, and whether they spoke |
+| `recaps` | What was said about a call, with its recording |
+| `call_nudges` | Cards from the old Radar. No longer used. |
 | `call_reminders` | Follow-ups and reminders |
 | `episodes` | Sunday radio shows |
 | `memories` | Photos and their stories |
@@ -34,7 +40,7 @@ Every table except `families` and `tts_cache` has a `family_id`, but the code al
 
 ## Flow 1: a voice note becomes a Radar card
 
-`GroupChatTab.tsx` or `VoiceDropSheet.tsx`, then `src/app/api/voice-note/route.ts`
+`GroupChatTab.tsx` or `VoiceDropSheet.tsx`, then `src/app/api/voice-note/route.ts` and `src/lib/process-note.ts`
 
 ```mermaid
 sequenceDiagram
@@ -42,41 +48,48 @@ sequenceDiagram
   participant S as Server
   participant V as Sarvam
   U->>S: Audio
-  S->>S: Save the audio file
+  S->>S: Save the audio and an unread note
+  S-->>U: Saved
   S->>V: Speech to text
   V-->>S: Words
-  S->>V: Mood, urgency, reason, openers
-  S->>V: Translate to English, Hindi and Kannada
-  S->>S: Save the note and replace the card
-  S-->>U: New notes and cards
+  S->>V: Any worry? Is it over? Do they want a call? Which sentence?
+  V-->>S: Three scores and a sentence number
+  S->>V: Translate to English and the family's languages
+  S->>S: Save the reading
+  S-->>U: Live update
 ```
 
-| Failure | What happens now |
+Cards aren't stored. `decideRadar` works them out from the notes, calls and follow-ups each time, so Undo brings back exactly what was there. The quote is copied from the note by our code, so it can't be invented.
+
+| Failure | What happens |
 |---|---|
-| Network | Error shown. Group chat loses the recording. The other sheet keeps it. |
+| Network | The recording waits under "Not sent yet", until the page is reloaded |
 | Microphone | A clear message |
-| Speech to text | Error shown. The audio stays on disk, but no screen lists it. |
-| AI or translation | Generic or untranslated text is saved as real (gaps 5 and 6) |
+| Speech to text | The note says we couldn't read it, asks for a call, and offers Try again |
+| The AI's reading | The note still asks for a call, with its recording |
+| Translation | The original words are shown, and nothing pretends to be a translation |
 
 ## Flow 2: a call, its recap and the next reminder
 
-`TodayTab.tsx`, then `src/app/api/calls/route.ts` and `src/app/api/calls/recap/route.ts`
+`TodayTab.tsx`, `RadarCard.tsx` and `AfterCall.tsx`, then `src/app/api/calls/` and `src/lib/recap-box.ts`
 
 ```mermaid
 flowchart LR
   A[Tap Call] --> B[Phone dialler]
-  B --> C[Tap Called]
-  C --> D[Call is logged]
-  D --> E[Say or type a recap]
-  E --> F[AI suggests a follow-up]
-  F --> G[Card and reminder updated]
+  B --> C{How did it go?}
+  C -->|We spoke| D[Call is logged and the card clears]
+  C -->|No answer| E[The try is logged and the card stays]
+  D --> F[Say or type a recap]
+  F --> G[Saved, then read]
+  G --> H[A follow-up in their evening, if one was said]
 ```
 
-| Failure | What happens now |
+| Failure | What happens |
 |---|---|
-| Network or Sarvam | No message, and the recording is lost (gap 25) |
-| Microphone | No message. Typing still works. |
-| Nothing said | Invented text is saved (gap 7) |
+| Network | The recap waits on Radar and is sent once, until the page is reloaded |
+| Sarvam | The recording is kept, with Try again |
+| Nothing said | It says no words were heard. Nothing is made up. |
+| The call was undone meanwhile | The recap joins the latest call with that person |
 
 ## Flow 3: a Sunday radio show
 

@@ -20,9 +20,9 @@ export const COUNTRIES: { code: string; name: string; dial: string; emergency: s
   { code: "DE", name: "Germany", dial: "+49", emergency: "112" },
   // https://www.hkfsd.gov.hk/eng/source/safety/uambu.htm
   { code: "HK", name: "Hong Kong", dial: "+852", emergency: "999" },
-  // None: 112 is live everywhere, but the official page says ambulance "will be
-  // integrated". https://112.gov.in/about
-  { code: "IN", name: "India", dial: "+91", emergency: null },
+  // Live everywhere, but the official page says ambulance "will be integrated", so never
+  // call this an ambulance number. Aneesh chose to show it (D20). https://112.gov.in/about
+  { code: "IN", name: "India", dial: "+91", emergency: "112" },
   // https://digital-strategy.ec.europa.eu/en/policies/112
   { code: "IE", name: "Ireland", dial: "+353", emergency: "112" },
   // https://digital-strategy.ec.europa.eu/en/policies/112

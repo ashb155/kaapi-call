@@ -113,7 +113,7 @@ test("Indian-script digits are read as 0 to 9", () => {
 test("emergency numbers change only on purpose", () => {
   const expected = {
     AU: "000", BH: null, BD: "999", CA: null, FJ: null, FR: "112", DE: "112", HK: "999",
-    IN: null, IE: "112", IT: "112", JP: "119", KE: "922", KW: "112", MY: "999", MU: "114",
+    IN: "112", IE: "112", IT: "112", JP: "119", KE: "922", KW: "112", MY: "999", MU: "114",
     NP: null, NL: "112", NZ: "111", OM: "9999", QA: "999", SA: "997", SG: "995", ZA: null,
     KR: "119", ES: "112", LK: "1990", SE: "112", CH: "144", AE: "998", GB: "999", US: "911",
   };
