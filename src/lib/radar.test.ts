@@ -305,7 +305,7 @@ test("the person being called goes first, but never above a worry or a note nobo
 
 test("the made-up notes cover what we need", () => {
   const count = (kind: string) => MADE_UP_NOTES.filter((n) => n.kind === kind).length;
-  assert.equal(MADE_UP_NOTES.length, 20);
-  assert.ok(count("now") >= 4 && count("past") >= 4 && count("joke") >= 3 && count("call") >= 3 && count("ordinary") >= 6);
+  assert.equal(MADE_UP_NOTES.length, 26);
+  assert.ok(count("now") >= 4 && count("past") >= 4 && count("joke") >= 7 && count("call") >= 3 && count("ordinary") >= 8);
   assert.deepEqual([...new Set(MADE_UP_NOTES.map((n) => n.language))].sort(), ["en-IN", "hi-IN", "kn-IN", "ta-IN", "te-IN"]);
 });

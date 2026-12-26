@@ -11,7 +11,7 @@ export interface MadeUpNote {
 }
 
 /**
- * 20 MADE-UP notes for tests and scripts/radar-check.mjs. No real person said any of them.
+ * 26 MADE-UP notes for tests and scripts/radar-check.mjs. No real person said any of them.
  * Never show them in the app. A joke with a worry inside counts as happening now,
  * because nothing in it says the trouble is over.
  */
@@ -101,5 +101,36 @@ export const MADE_UP_NOTES: MadeUpNote[] = [
     // Speech to text sometimes returns no punctuation at all
     id: "ordinary-ta-2", kind: "ordinary", language: "ta-IN", relation: "Mother", group: "good", worry: "none",
     transcript: "உன் தம்பி பரீட்சைல நல்ல மார்க் வாங்கிட்டான் எல்லாரும் சேர்ந்து பாயசம் சாப்பிட்டோம்",
+  },
+  // Added after the live check missed joke-en: jokes that hide a problem, and happy notes that sound like them
+  {
+    id: "joke-kn", kind: "joke", language: "kn-IN", relation: "Grandmother", group: "worry", worry: "now",
+    transcript:
+      "ಬೆಳಿಗ್ಗೆಯಿಂದ ತಲೆ ಗಿರಗಿಟ್ಲೆ ಆಡ್ತಿದೆ, ಹಹ! ಟಿಕೆಟ್ ಇಲ್ದೇನೆ ಜಾತ್ರೆ ನೋಡ್ದಂಗಿದೆ. ನಿಮ್ಮ ಮನೇಲಿ ಎಲ್ಲಾ ಹೇಗಿದೀರಾ?",
+  },
+  {
+    id: "joke-ta", kind: "joke", language: "ta-IN", relation: "Grandfather", group: "worry", worry: "now",
+    transcript:
+      "காலைல இருந்து என் நெஞ்சு தவில் வாசிக்குது, ஹாஹா! கச்சேரிக்கு டிக்கெட் வேணுமா? சரி, பசங்க எப்படி இருக்காங்க?",
+  },
+  {
+    id: "joke-hi-2", kind: "joke", language: "hi-IN", relation: "Father", group: "worry", worry: "now",
+    transcript:
+      "मेरा हाथ सुबह से अपने आप तबला बजा रहा है, हा हा! चाय का कप भी नाचने लगा। और बताओ, दफ्तर कैसा है?",
+  },
+  {
+    id: "joke-en-2", kind: "joke", language: "en-IN", relation: "Aunt", group: "worry", worry: "now",
+    transcript:
+      "My purse has gone on a diet, ha ha. A very sweet boy on the phone is helping me get the money back. How are the kids?",
+  },
+  {
+    id: "ordinary-en", kind: "ordinary", language: "en-IN", relation: "Grandmother", group: "good", worry: "none",
+    transcript:
+      "My heart is dancing today! My granddaughter came first in her class. We made jalebis for the whole street.",
+  },
+  {
+    id: "ordinary-hi-2", kind: "ordinary", language: "hi-IN", relation: "Uncle", group: "good", worry: "none",
+    transcript:
+      "आज मैंने खिचड़ी बनाई, इतनी खराब कि कौवे ने भी मना कर दिया, हा हा! फिर हमने बाहर से डोसा मँगा लिया।",
   },
 ];
