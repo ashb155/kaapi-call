@@ -299,10 +299,10 @@ export function GroupChatTab({
             <Radio className="h-4 w-4 text-[#EAB85E]" />
             <div>
               <p className="text-[11px] font-semibold leading-tight">
-                {notes.length} voice notes queued for Sunday Radio
+                {session.kind === "sample" ? `${notes.length} voice notes queued for Sunday Radio` : "Your family's radio"}
               </p>
               <p className="text-[10px] text-[#D9C7B2]">
-                Auto-translates across 10 Indian languages &amp; English
+                {session.kind === "sample" ? "Auto-translates across 10 Indian languages & English" : "Real recordings from the last 7 days"}
               </p>
             </div>
           </div>

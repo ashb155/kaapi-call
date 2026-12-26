@@ -374,7 +374,7 @@ test("no recorder of its own, without the 25 seconds, can be reached in a sample
   // A button that records has a microphone on it
   const radio = (kind: "real" | "sample") =>
     drawn(RadioTab, {
-      session: { ...session, kind }, episode: SEED_EPISODE, episodes: [SEED_EPISODE], members: [ajji], notes: [], displayLang: "en-IN", seniorMode: false, appMode: "live",
+      session: { ...session, kind }, episode: SEED_EPISODE, episodes: [SEED_EPISODE], members: [ajji], notes: [], quiet: false, displayLang: "en-IN", seniorMode: false, appMode: "live",
       onChangeLang: none, onSelectEpisode: none, onEpisodeGenerated: none, onQuickReplySaved: none, onNotSent: none,
     });
   const memories = (canChange: boolean) =>

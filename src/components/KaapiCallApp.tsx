@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Accessibility, Images, Loader2, MessageCircleHeart, PhoneCall, Radio, Users } from "lucide-react";
 import { stopSound } from "@/lib/audio";
 import { chooseEpisode } from "@/lib/choose-episode";
 import { fetchAs, onlyWhile, whyFailed } from "@/lib/drafts";
+import { familyShow } from "@/lib/family-show";
 import { canUse } from "@/lib/features";
 import { isSupportedLang, LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
 import { hasNotes, restoreNotes, settleNotes, waitingNotes } from "@/lib/note-box";
@@ -140,6 +141,12 @@ export function KaapiCallApp() {
   const canRadio = session !== null && canUse(session, "radio", "view");
   const canMemories = session !== null && canUse(session, "memories", "view");
   const shownTab = (tab === "radio" && !canRadio) || (tab === "memories" && !canMemories) ? "today" : tab;
+  const ownShow = useMemo(
+    () => (isReal ? familyShow(notes, members, displayLang, new Date()) : null),
+    [isReal, notes, members, displayLang]
+  );
+  const shows = isReal ? (ownShow ? [ownShow] : []) : episodes;
+  const langInAddress = useRef(false);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [stats, setStats] = useState<BackendStats | null>(null);
   const [liveConnected, setLiveConnected] = useState(false);
@@ -192,6 +199,9 @@ export function KaapiCallApp() {
         const inSample = d.session.kind === "sample";
         if (inSample) markSample(d.session.memberId);
         forgetSamples(d.session.memberId, inSample);
+        // A real person starts in their own language, unless the address asks for one
+        const own = d.members?.find((m: FamilyMember) => m.id === d.session.memberId)?.preferredLang;
+        if (!inSample && !langInAddress.current && isSupportedLang(own)) setDisplayLang(own);
       }
       loadedFor.current = d.session.memberId;
       everLoaded.current = true;
@@ -320,6 +330,7 @@ export function KaapiCallApp() {
     if (t === "radar") setTab("today");
     else if (t === "today" || t === "group" || t === "radio" || t === "memories") setTab(t);
     if (isSupportedLang(l)) {
+      langInAddress.current = true;
       setDisplayLang(l);
       if (t === "radio") setPickedEpisode(l);
     }
@@ -523,7 +534,7 @@ export function KaapiCallApp() {
                 </p>
                 <p className="mt-1.5 text-[11px] font-medium text-[#6E5B4B]">Voice notes</p>
               </button>
-              {canRadio && (
+              {canRadio && !isReal && (
                 <button
                   type="button"
                   onClick={() => setTab("radio")}
@@ -542,7 +553,7 @@ export function KaapiCallApp() {
 
           {/* Quick Explore Actions */}
           <div className="mt-3.5 flex flex-wrap gap-2 border-t border-[#EFE6D8] pt-3.5">
-            {canRadio && (
+            {canRadio && !isReal && (
               <button
                 type="button"
                 onClick={() => {
@@ -773,13 +784,30 @@ export function KaapiCallApp() {
                 />
               )}
 
-              {shownTab === "radio" && episodes.length > 0 && (
+              {shownTab === "radio" && isReal && !ownShow && (
+                <div className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-5 text-center">
+                  <h2 className="font-display text-xl font-semibold text-[#231A14]">No show yet</h2>
+                  <p className="mt-2 text-sm leading-relaxed text-[#5B493B]">
+                    The radio plays your family&apos;s voice notes from the last 7 days, and there are none yet.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setDropOpen(true)}
+                    className="mt-4 min-h-11 rounded-xl bg-[#C2522D] px-4 text-sm font-semibold text-white hover:bg-[#AE4725] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231A14]"
+                  >
+                    Send a voice note
+                  </button>
+                </div>
+              )}
+
+              {shownTab === "radio" && shows.length > 0 && (
                 <RadioTab
                   session={session}
-                  episode={chooseEpisode(episodes, pickedEpisode)}
-                  episodes={episodes}
+                  episode={chooseEpisode(shows, pickedEpisode)}
+                  episodes={shows}
                   members={members}
                   notes={notes}
+                  quiet={dropOpen}
                   displayLang={displayLang}
                   seniorMode={seniorMode}
                   appMode={appMode}

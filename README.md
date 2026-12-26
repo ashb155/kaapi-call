@@ -13,11 +13,11 @@ Built for the Sarvam AI Year-End Hackathon 2026 (Resolution 06, Call Family More
 | **Group** (voice-note chat) | Open | Open |
 | **Radar** (who to call) | Open | Open |
 | **Elder page** (`/elder`, one big button) | Open | Not in the demo: it needs a private link |
-| **Radio** (Sunday show) | Off for now | Look only (sample show) |
+| **Radio** (Sunday show) | Open: the family's own recordings | Look only (made-up sample show) |
 | **Memories** (photo wall) | Off for now | Look only (sample cards) |
 | **Ask Your Family** | Off for now | Off |
 
-Radio, Memories and Ask are switched off for real families (`src/lib/features.ts`). Ask is off in the demo too. In the demo, Radio and Memories can only be looked at.
+Memories and Ask are switched off for real families (`src/lib/features.ts`). Ask is off in the demo too. In the demo, Radio and Memories can only be looked at. The demo's show is a made-up sample.
 
 ---
 
@@ -30,7 +30,7 @@ Many people stop calling family, not because they stop caring, but because of la
 - **Group.** A family chat of voice notes. Each note shows its text, translated into the family's languages, and plays as audio.
 - **Radar.** One card per person, with their own words and every worry since the last call. Buttons: **Listen**, **Call now**, **We spoke**, **No answer** and **Undo**. After a call, add a recap by voice or by typing it. Reminders come at each person's local time. Reminders can repeat once, daily or weekly, and can be snoozed for 3 hours.
 - **Elder page.** Each person has a private link to their family. The elder page has one big button. Tap it to start recording, and tap again to stop and send. What is said is kept on the phone while recording.
-- **Radio.** A weekly Sunday show built from the week's notes, read out by a host voice. Off for real families.
+- **Radio.** A real family's show plays their own recordings from the last 7 days, up to 3, with a few fixed lines between them. Where a note is in another language, its translation follows, labelled and read by the app. No AI writes a script, and the show is not stored. The demo's show is a made-up sample to look at.
 - **Memories.** An archive for old photos and letters. Off for real families.
 
 Every note is saved before it is read. If a Sarvam call fails, the app says so and offers **Try again**. It never shows made-up text.
@@ -45,9 +45,9 @@ The app works in 11 languages: English (with Hinglish), Hindi, Kannada, Tamil, T
 |---|---|---|---|
 | Speech-to-text | `saaras:v4` (`POST /speech-to-text`, `mode=codemix`) | Voice notes and recaps in mixed languages | Open |
 | Call triage | `sarvam-prism` (`POST /v2/systemone`) | Worry and call scores that order Radar | Open |
-| Chat | `sarvam-105b-conversations`, with `sarvam-105b` as backup (`POST /v2/chat/completions`) | Starting lines and follow-up plans for Radar. Also the Radio script and Ask. | Radar open. Radio and Ask off. |
+| Chat | `sarvam-105b-conversations`, with `sarvam-105b` as backup (`POST /v2/chat/completions`) | Starting lines and follow-up plans for Radar. Also the Radio script and Ask. | Radar open. Radio script and Ask off. |
 | Translation | `mayura:v1`, with `sarvam-translate:v1` as backup (`POST /translate`) | Translating notes and starting lines | Open |
-| Text-to-speech | `bulbul:v4-flash`, with `bulbul:v3` as backup (`POST /text-to-speech`) | Reading starting lines and notes aloud. Radio audio. | Open. Radio audio off. |
+| Text-to-speech | `bulbul:v4-flash`, with `bulbul:v3` as backup (`POST /text-to-speech`) | Reading starting lines and notes aloud. Radio audio. | Open. Radio reads only its fixed lines and translations. |
 | Document AI | Sarvam Vision (`POST /doc-ai/v1/job/parse`) | Reading text from photos and letters | Built, not open yet |
 
 ## Architecture
@@ -169,7 +169,7 @@ Phone browsers only allow the microphone on `https://` pages. Render gives you h
 | `GET/POST /api/reminders` · `PATCH/DELETE /api/reminders/[id]` | Reminders, with repeat and snooze | Open |
 | `POST /api/tts` · `POST /api/translate` | Read aloud and translate on request | Open |
 | `GET /api/media/[category]/[filename]` | Audio and photo files, with byte ranges | Open |
-| `POST /api/episode` | Build the Sunday Radio episode | Off for real families |
+| `POST /api/episode` | Build the Sunday Radio episode | Off |
 | `POST /api/ask` | Ask Your Family search | Off |
 | `POST /api/memory` · `DELETE /api/memory/[id]` | Photo or letter upload, with Vision reading | Off for real families. Vision not open yet. |
 | `POST /api/memory-story` | Voice story for a memory card | Off for real families |
@@ -188,7 +188,8 @@ Phone browsers only allow the microphone on `https://` pages. Render gives you h
 ## Known limits
 
 - The live site is on free hosting without a disk, so everything saved there is wiped at each restart. A real family needs the disk that `render.yaml` sets up.
-- Radio, Memories and Ask are not open to real families yet.
+- Memories and Ask are not open to real families yet.
+- The Radio show is made on the phone from the last 7 days, so there is no archive of past shows. Its fixed lines have not been checked by a reader of every language.
 - Real families have no spending limit yet. Only the demo has one.
 - Live updates work within one server process only. Run one server.
 - The app has not been tested widely on real phones.
