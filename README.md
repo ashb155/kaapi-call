@@ -23,11 +23,12 @@ Most people don't stop calling family because they don't care — they stop beca
 
 ---
 
-## Sarvam AI Stack (All 5 Core APIs)
+## Sarvam AI Stack (6 APIs)
 
 | Capability | Sarvam Model / Endpoint | Role in Kaapi & Call |
 |---|---|---|
 | **Speech-to-Text** | `saaras:v4` (`POST /speech-to-text`, `mode=codemix`) | Transcribes Hindi, Kannada, English & code-mixed WhatsApp `.ogg`/`.mp3`/`.wav`/`.webm` voice notes and recaps |
+| **Worry & Call Triage** | `sarvam-prism` (`POST /v2/systemone`) | Returns calibrated `noul` probabilities (`worry`, `over`, `call`) for every voice note to prioritize **Call Radar** safely without generative guesswork |
 | **Reasoning & Scripts** | `sarvam-105b-conversations` with `sarvam-105b` (`reasoning_effort: "none"`) fallback (`POST /v2/chat/completions`) | Mood/urgency extraction, non-awkward starters, post-call follow-up plans, weekly Sunday Radio scripts, photo interview prompts, and **"Ask Your Family"** grounded answers |
 | **Translation** | `mayura:v1` with `sarvam-translate:v1` fallback (`POST /translate`) | Bridges every voice note, starter, prompt, and memory story across `en-IN`, `hi-IN`, and `kn-IN` |
 | **Text-to-Speech** | `bulbul:v4-flash` with `bulbul:v3` fallback (`POST /text-to-speech`) | Warm Indian narration for Sunday Radio episodes, starters, group translations, and memory stories |
@@ -44,7 +45,7 @@ flowchart LR
   API["Next.js App Router APIs<br/>(/api/voice-note · /api/calls · /api/reminders<br/>/api/episode · /api/ask · /api/memory · /api/tts)"]
   DB["SQLite (node:sqlite)<br/>data/kaapi-and-call.db"]
   MEDIA["Local Media & WAV Cache<br/>data/media/ (HTTP 206 Ranges)"]
-  SARVAM["Sarvam AI APIs<br/>(Saaras v4 · 105B · Mayura · Bulbul · Vision)"]
+  SARVAM["Sarvam AI APIs<br/>(Saaras v4 · Prism · 105B · Mayura · Bulbul · Vision)"]
 
   UI -->|"Record / Upload / Ask / Log"| API
   API --> SARVAM
