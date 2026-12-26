@@ -270,6 +270,7 @@ function initSchema(db: DatabaseSync): void {
     "call_logs ADD COLUMN outcome TEXT NOT NULL DEFAULT 'spoke'",
     "call_logs ADD COLUMN caller_id TEXT NOT NULL DEFAULT ''",
     "call_reminders ADD COLUMN caller_id TEXT NOT NULL DEFAULT ''", // whose recap it came from
+    "voice_notes ADD COLUMN sender_id TEXT NOT NULL DEFAULT ''", // whose link sent it. member_id is who speaks.
   ]) {
     try {
       db.exec(`ALTER TABLE ${column};`);
@@ -937,11 +938,11 @@ export function getMemberById(familyId: string, memberId: string): FamilyMember 
   return r ? rowToMember(r as Record<string, unknown>) : null;
 }
 
-export function insertPendingNote(familyId: string, note: VoiceNote): void {
-  const db = getDb();
-  db.prepare(`
-    INSERT INTO voice_notes (id, family_id, member_id, created_at, duration_sec, language, original_transcript, english_summary, translations_json, mood, urgency, source_label, audio_url, source_mode, status, processing_started_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'processing', ?)
+/** False if the id is taken: this note was already saved, or it is somebody else's id. */
+export function insertPendingNote(familyId: string, note: VoiceNote, senderId = ""): boolean {
+  const added = getDb().prepare(`
+    INSERT INTO voice_notes (id, family_id, member_id, created_at, duration_sec, language, original_transcript, english_summary, translations_json, mood, urgency, source_label, audio_url, source_mode, status, processing_started_at, sender_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'processing', ?, ?) ON CONFLICT(id) DO NOTHING
   `).run(
     note.id,
     familyId,
@@ -957,9 +958,20 @@ export function insertPendingNote(familyId: string, note: VoiceNote): void {
     note.sourceLabel,
     note.audioUrl ?? null,
     note.sourceMode,
-    new Date().toISOString()
+    new Date().toISOString(),
+    senderId
   );
+  if (Number(added.changes) === 0) return false;
   emitLiveUpdate(familyId, "notes");
+  return true;
+}
+
+/** Only for the person who sent it. To anyone else it doesn't exist. */
+export function getNoteSentBy(familyId: string, senderId: string, id: string): VoiceNote | null {
+  const r = getDb()
+    .prepare("SELECT * FROM voice_notes WHERE family_id = ? AND sender_id = ? AND id = ?")
+    .get(familyId, senderId, id) as Record<string, unknown> | undefined;
+  return r ? rowToNote(r) : null;
 }
 
 export function getVoiceNote(familyId: string, id: string): VoiceNote | null {
@@ -1025,17 +1037,27 @@ export function restartVoiceNote(familyId: string, id: string): boolean {
   return true;
 }
 
-/** One tap, one call, by the person whose link is open. Returns its id, for undo and the recap. */
+/**
+ * One call, by the person whose link is open. Returns its id, for undo and the recap. `id` is made on the
+ * phone, so a second tap after a lost answer is the same call, with the button that was tapped last.
+ */
 export function logCall(
   familyId: string,
   callerId: string,
   memberId: string,
-  outcome: CallLogEntry["outcome"]
+  outcome: CallLogEntry["outcome"],
+  id: string = crypto.randomUUID()
 ): string {
-  const id = crypto.randomUUID();
-  getDb()
-    .prepare("INSERT INTO call_logs (id, family_id, member_id, called_at, outcome, caller_id) VALUES (?, ?, ?, ?, ?, ?)")
+  const saved = getDb()
+    .prepare(
+      `INSERT INTO call_logs (id, family_id, member_id, called_at, outcome, caller_id) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         -- One with a recap stays "spoke", or its recording could never be reached
+         outcome = CASE WHEN EXISTS (SELECT 1 FROM recaps r WHERE r.call_id = call_logs.id) THEN outcome ELSE excluded.outcome END
+       WHERE family_id = excluded.family_id AND member_id = excluded.member_id AND caller_id = excluded.caller_id`
+    )
     .run(id, familyId, memberId, new Date().toISOString(), outcome, callerId);
+  if (Number(saved.changes) === 0) return logCall(familyId, callerId, memberId, outcome); // somebody else's id
   emitLiveUpdate(familyId, "calls");
   return id;
 }

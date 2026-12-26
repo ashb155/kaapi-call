@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { MAX_UPLOAD_BYTES } from "./types";
 
 export type MediaCategory = "notes" | "recaps" | "memories" | "stories" | "tts";
 
@@ -69,9 +70,6 @@ export function inferExtension(blob: Blob, filename?: string): string {
   }
   return ".bin";
 }
-
-export const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
-export const TOO_BIG = "That recording is too big. Send one under 15 MB.";
 
 export async function saveUploadedMedia(
   category: Exclude<MediaCategory, "tts">,

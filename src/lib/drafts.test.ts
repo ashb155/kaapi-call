@@ -2,17 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import {
-  canSend,
-  draftOf,
-  fetchAs,
-  holdAudio,
-  oneAtATime,
-  onlyWhile,
-  saveDraft,
-  whyFailed,
-  type UnsentRecording,
-} from "./drafts";
+import { draftOf, fetchAs, oneAtATime, onlyWhile, saveDraft, whyFailed } from "./drafts";
 
 test("typed words stay with whoever typed them", () => {
   saveDraft("asha", "drop", "Amma fell yesterday");
@@ -21,13 +11,6 @@ test("typed words stay with whoever typed them", () => {
   assert.equal(draftOf("asha", "drop"), "Amma fell yesterday"); // still there when she comes back
   saveDraft("asha", "drop", "");
   assert.equal(draftOf("asha", "drop"), "");
-});
-
-test("a recording can be sent only by whoever made it", () => {
-  const recording = { meId: "asha", memberId: "amma" } as UnsentRecording;
-  assert.equal(canSend(recording, "asha"), true);
-  assert.equal(canSend(recording, "diya"), false);
-  assert.equal(canSend(recording, "amma"), false); // the speaker isn't the sender
 });
 
 test("a request says whose it is, and keeps its own headers", async () => {
@@ -53,49 +36,6 @@ test("a late reply is ignored once the person has changed, or their link has sto
   current = null;
   show("later");
   assert.deepEqual(shown, ["hers"]);
-});
-
-test("audio in the note sheet is kept exactly once if it wasn't sent, whichever comes first", () => {
-  type Hold = ReturnType<typeof holdAudio<string>>;
-  const kept = (...steps: ((hold: Hold) => void)[]) => {
-    const list: string[] = [];
-    const hold = holdAudio<string>((audio) => list.push(audio));
-    hold.enter();
-    hold.put("clip");
-    steps.forEach((step) => step(hold));
-    return list;
-  };
-  const start = (h: Hold) => h.sending();
-  const refused = (h: Hold) => h.sent(false);
-  const saved = (h: Hold) => h.sent(true);
-  const leave = (h: Hold) => h.leave();
-
-  assert.deepEqual(kept(leave), ["clip"], "never sent");
-  assert.deepEqual(kept(start, refused, leave), ["clip"], "refused, then the switch");
-  assert.deepEqual(kept(start, leave, refused), ["clip"], "the switch, then refused or the network failed");
-  assert.deepEqual(kept(start, saved, leave), [], "saved, then the switch");
-  assert.deepEqual(kept(start, leave, saved), [], "the switch, then saved");
-  assert.deepEqual(kept(start, leave), [], "still being sent");
-  assert.deepEqual(kept(start, refused), [], "the sheet is still open and shows it");
-  assert.deepEqual(kept(start, refused, start, saved, leave), [], "saved the second time");
-  assert.deepEqual(kept(leave, (h) => h.put("cut off")), ["clip", "cut off"], "a recording the switch cut off");
-  // React runs this pair once more in development
-  assert.deepEqual(kept((h) => h.put(null), leave, (h) => h.enter(), (h) => h.put("new")), []);
-});
-
-test("a recording in the note sheet is never replaced without being kept", () => {
-  const list: string[] = [];
-  const hold = holdAudio<string>((audio) => list.push(audio));
-  hold.enter();
-  hold.put("long story");
-  hold.put("long story"); // the same one is not a replacement
-  assert.deepEqual(list, []);
-  hold.put("one second"); // a stray recording, or a chosen file
-  assert.deepEqual(list, ["long story"]);
-  hold.put(null); // Remove was tapped
-  hold.put("next");
-  hold.leave();
-  assert.deepEqual(list, ["long story", "next"]);
 });
 
 test("a lost connection is said plainly, and the server's own words are kept", async () => {

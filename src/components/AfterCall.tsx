@@ -1,13 +1,25 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Mic, Square, Trash2 } from "lucide-react";
-import { askTwice } from "@/lib/ask-twice";
+import { Mic, Square } from "lucide-react";
 import { fetchAs, oneAtATime, useGone } from "@/lib/drafts";
-import { boxOf, keepRecording, removeRecording, saveRecap, useRecapBoxes, writeWords } from "@/lib/recap-box";
+import { useUnsent } from "@/lib/phone-store";
+import {
+  boxOf,
+  keepRecording,
+  removeRecording,
+  removeUnsaved,
+  savedWith,
+  saveRecap,
+  unsavedIn,
+  writeWords,
+  type RecapBox,
+} from "@/lib/recap-box";
 import type { CallLogEntry, CallRecap, CallReminder, FamilyMember } from "@/lib/types";
 import { clock, NOTE_SECONDS, recordClip, useRecorder, useRest, whyItStopped } from "@/lib/use-recorder";
+import { Problem } from "./Message";
 import { BUTTON, firstName, Listen, QUIET } from "./RadarCard";
+import { OnlyHere, RemoveButton } from "./RemoveButton";
 
 const FAILED: Record<NonNullable<CallRecap["failReason"]>, string> = {
   no_speech: "We couldn't hear any words. The recording is kept.",
@@ -28,6 +40,18 @@ export function ListenHere({ clip }: { clip: Blob }) {
 }
 
 export const REMOVED = "This can't be saved, because they were removed from your family.";
+
+/** What isn't saved yet: its words, its recording, and a way for its owner to remove it. */
+export function Unsaved({ box, items, next }: { box: RecapBox; items: RecapBox["items"]; next: () => HTMLElement | null }) {
+  return items.map(({ id, text, audio }) => (
+    <div key={id} className="flex flex-wrap items-center gap-2 text-sm text-[#231A14]">
+      {text && <p className="basis-full whitespace-pre-line break-words">{text}</p>}
+      {audio && <ListenHere clip={audio} />}
+      {audio && <OnlyHere id={id} />}
+      {!box.saving && <RemoveButton onRemove={() => removeUnsaved(box.meId, box.call, id)} next={next} />}
+    </div>
+  ));
+}
 
 /** The newest calls, and any older one whose recap still needs someone, or was read in the last hour. */
 export const callsToList = (calls: CallLogEntry[]) =>
@@ -82,11 +106,7 @@ export function Recaps({
           )}
         </div>
       ))}
-      {error && (
-        <p role="alert" className="text-sm font-semibold text-[#8A3416]">
-          {error}
-        </p>
-      )}
+      {error && <Problem>{error}</Problem>}
     </div>
   );
 }
@@ -97,27 +117,26 @@ interface AfterCallProps {
   member?: FamilyMember;
   onData: Parameters<typeof Recaps>[0]["onData"];
   onClose: () => void;
-  onKept: () => void; // a recording ended because this closed
+  onSay: (message: string) => void; // for what is said after this has closed
 }
 
 /** Shown once a call is logged, apart from the card, because the card may have gone by then. */
-export function AfterCall({ meId, call, member, onData, onClose, onKept }: AfterCallProps) {
-  useRecapBoxes();
-  const { text = "", audio = null, items = [], saving = false, problem = null, refused = null } = boxOf(meId, call.id) ?? {};
+export function AfterCall({ meId, call, member, onData, onClose, onSay }: AfterCallProps) {
+  useUnsent();
+  const box = boxOf(meId, call.id);
+  const { text = "", audio = null, audioId = "", items = [], saving = false, problem = null, refused = null } = box ?? {};
   const rec = useRecorder({ maxSeconds: NOTE_SECONDS });
   const recording = rec.state === "recording";
   const [resting, rest] = useRest();
   const [undoing, setUndoing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [, redraw] = useState(0);
-  const [removal] = useState(() => askTwice(() => removeRecording(meId, call), () => redraw((n) => n + 1)));
   const [guard] = useState(oneAtATime);
   const panel = useRef<HTMLElement | null>(null);
+  const recordButton = useRef<HTMLButtonElement | null>(null);
   const stopTapped = useRef(false);
   const gone = useGone();
   const name = firstName(member);
 
-  useEffect(() => () => removal.forget(), [removal, audio]);
   useEffect(() => {
     panel.current?.focus({ preventScroll: true }); // the button that was tapped may be gone
     panel.current?.scrollIntoView({ block: "center" });
@@ -130,13 +149,16 @@ export function AfterCall({ meId, call, member, onData, onClose, onKept }: After
     if (!clip) return;
     keepRecording(meId, call, clip.blob); // sent with Save, so words can still be typed beside it
     rest();
-    if (gone.current) onKept();
+    if (gone.current) onSay("Not saved yet. The recording is kept on Radar.");
     else if (!stopTapped.current) setError(whyItStopped(clip.seconds));
   }
 
   function save() {
     setError(items.length || text.trim() || audio ? null : "Record or type what you talked about first.");
-    saveRecap(meId, call, onData);
+    saveRecap(meId, call, (data, older) => {
+      onData(data);
+      if (older) onSay(savedWith(older));
+    });
   }
 
   const undo = () => guard(async () => {
@@ -162,7 +184,7 @@ export function AfterCall({ meId, call, member, onData, onClose, onKept }: After
   const showForm =
     recording || (!removed && spoke && (!hasRecap || saving || items.length > 0 || text !== "" || audio !== null));
   // With no form, what was in it is shown here
-  const notSaved = removed && !recording && more ? [...items, { id: "form", text, audio }] : items;
+  const notSaved = removed && !recording && box ? unsavedIn(box) : items;
   const shownError =
     error ??
     (!recording &&
@@ -179,7 +201,9 @@ export function AfterCall({ meId, call, member, onData, onClose, onKept }: After
       <div className="flex items-center justify-between gap-2">
         <p role="status" className="text-sm font-semibold text-[#225241]">
           {removed
-            ? REMOVED
+            ? notSaved.length > 0
+              ? REMOVED
+              : "This person was removed from your family."
             : refused
               ? `Your call with ${name} was undone.`
               : spoke
@@ -200,22 +224,13 @@ export function AfterCall({ meId, call, member, onData, onClose, onKept }: After
 
       {hasRecap && <Recaps meId={meId} call={call} onData={onData} />}
 
-      {notSaved.length > 0 && (
+      {box && notSaved.length > 0 && (
         <div className="space-y-1 rounded-2xl bg-[#FAF5EC] p-3 text-sm text-[#231A14]">
           <p role="status" className="font-semibold text-[#6B4212]">
             {saving ? "Saving this now:" : "Not saved yet:"}
           </p>
-          {notSaved.map((item) => (
-            <div key={item.id} className="space-y-1">
-              {item.text && <p className="whitespace-pre-line break-words">{item.text}</p>}
-              {item.audio && <ListenHere clip={item.audio} />}
-            </div>
-          ))}
-          {problem && !saving && !removed && (
-            <p role="alert" className="font-semibold text-[#8A3416]">
-              {problem}
-            </p>
-          )}
+          <Unsaved box={box} items={notSaved} next={() => recordButton.current ?? panel.current} />
+          {problem && !saving && !removed && <Problem>{problem}</Problem>}
         </div>
       )}
 
@@ -241,37 +256,32 @@ export function AfterCall({ meId, call, member, onData, onClose, onKept }: After
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm font-semibold text-[#225241]">Recording ready. Tap Save.</p>
               <ListenHere clip={audio} />
-              <button
-                type="button"
-                onClick={removal.tap}
-                className={removal.asking ? `${BUTTON} bg-[#9F3E1E] text-white` : QUIET}
-              >
-                <Trash2 className="h-4 w-4" />
-                {removal.asking ? "Remove?" : "Remove"}
-              </button>
+              <RemoveButton
+                key={audioId}
+                onRemove={() => removeRecording(meId, call)}
+                next={() => recordButton.current}
+              />
+              <OnlyHere id={audioId} />
             </div>
           ) : (
             <button
+              ref={recordButton}
               type="button"
               onClick={() => {
                 if (!recording) return record();
                 stopTapped.current = true;
                 rec.stop();
               }}
-              disabled={undoing || resting}
+              disabled={undoing || resting || rec.finishing}
               className={`${recording ? `${BUTTON} bg-[#9F3E1E] text-white` : QUIET} w-full`}
             >
               {recording ? <Square className="h-3.5 w-3.5 fill-current" /> : <Mic className="h-4 w-4" />}
-              {recording ? `Stop recording (${clock(rec.seconds)})` : "Say it instead"}
+              {rec.finishing ? "Finishing" : recording ? `Stop recording (${clock(rec.seconds)})` : "Say it instead"}
             </button>
           )}
         </>
       )}
-      {shownError && (
-        <p role="alert" className="text-sm font-semibold text-[#8A3416]">
-          {shownError}
-        </p>
-      )}
+      {shownError && <Problem>{shownError}</Problem>}
       <div className="flex flex-wrap gap-2">
         {showForm && (
           <button
@@ -280,7 +290,7 @@ export function AfterCall({ meId, call, member, onData, onClose, onKept }: After
             disabled={saving || undoing || recording}
             className={`${BUTTON} flex-1 bg-[#2F6B55] text-white`}
           >
-            {saving ? "Saving..." : items.length > 0 && !more ? "Try again" : "Save"}
+            {saving ? "Saving..." : problem && !more ? "Try again" : "Save"}
           </button>
         )}
         <button type="button" onClick={onClose} disabled={undoing} className={`${QUIET} flex-1`}>

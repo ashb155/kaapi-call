@@ -612,6 +612,10 @@ async function browser(f: Awaited<ReturnType<typeof family>>) {
     me: f.me,
     log,
     box: () => boxOf(f.me, callId),
+    /** A recap is stored on the phone first, so its request goes out a moment after Save. */
+    async asked() {
+      for (const n = page.sent.length; page.sent.length === n; ) await new Promise(setImmediate);
+    },
     answer: () => gates.shift()!(),
     type: (text: string) => writeWords(f.me, log, text),
     record: (words: string) => keepRecording(f.me, log, new Blob([words], { type: "audio/webm" })),
@@ -649,6 +653,7 @@ test("only one save of a recap is under way, whatever is tapped or opened", asyn
   p.net = "slow";
   const first = p.save();
   assert.deepEqual([p.box()!.saving, p.box()!.text, p.box()!.audio], [true, "", null]);
+  await p.asked();
   // The tab was changed and the form opened again: more is typed and recorded, and Save tapped twice
   p.type("She fell.");
   p.record("two");
@@ -673,7 +678,7 @@ test("a recording still being made when a lost save turns up is kept, and is the
   await p.save();
   let stop!: () => void;
   const rec: Recorder = {
-    state: "recording", seconds: 3, blob: null, error: null,
+    state: "recording", finishing: false, seconds: 3, blob: null, error: null,
     start: () => new Promise((done) => (stop = () => ((rec.blob = new Blob(["two"], { type: "audio/webm" })), done()))),
     stop: () => stop(),
     clear: () => (rec.blob = null),
@@ -694,6 +699,7 @@ test("words added after a save that worked are never dropped when the next save 
   p.type("Hello.");
   p.net = "slow";
   const first = p.save();
+  await p.asked();
   p.type("She fell.");
   p.answer();
   await first;
@@ -747,7 +753,7 @@ test("a save that never answers stops waiting, and goes out again with the same 
   mock.timers.enable({ apis: ["setTimeout"] });
   try {
     const saving = p.save();
-    await Promise.resolve();
+    await p.asked();
     mock.timers.tick(59_000);
     assert.equal(p.box()!.saving, true);
     mock.timers.tick(2_000);
@@ -832,9 +838,9 @@ test("the only call was undone: the recap waits, and We spoke then Try again sav
   await f.undo(p.log.id);
   p.net = "ok";
   await p.save();
-  assert.deepEqual([p.box()!.refused, p.box()!.problem], ["no_call", "Tap We spoke first, then add what you talked about."]);
+  assert.deepEqual([p.box()!.refused, p.box()!.problem], ["no_call", "Tap Call, then We spoke. Then try this again."]);
   await p.turnsUp();
-  assert.match(p.box()!.problem!, /We spoke first/);
+  assert.match(p.box()!.problem!, /then We spoke/);
   const { callId } = await f.spoke();
   await p.turnsUp();
   assert.equal(p.box()!.problem, null); // they did what it asked

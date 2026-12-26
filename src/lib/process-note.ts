@@ -7,6 +7,7 @@ import {
   finishVoiceNote,
   getMemberById,
   getMembers,
+  getNoteSentBy,
   getRecap,
   getVoiceNote,
   insertPendingNote,
@@ -35,8 +36,10 @@ const text = (value: unknown): string => (typeof value === "string" ? value.trim
 /**
  * Saves a note to disk and to the database, and only then starts reading it.
  * `done` settles when the reading ends and never rejects.
+ * `id` is made on the phone. If I already sent a note with it, that one is returned and nothing is added.
  */
-export async function receiveNote(familyId: string, input: {
+export async function receiveNote(familyId: string, senderId: string, input: {
+  id?: string;
   audio?: Blob;
   filename?: string;
   memberId: string;
@@ -45,8 +48,15 @@ export async function receiveNote(familyId: string, input: {
   typedText: string;
   sourceLabel: VoiceNote["sourceLabel"];
 }): Promise<{ note: VoiceNote; done: Promise<void> }> {
+  const saved = () => {
+    const note = input.id && getNoteSentBy(familyId, senderId, input.id);
+    return note ? { note, done: Promise.resolve() } : null;
+  };
+  const before = saved();
+  if (before) return before;
+
   const note: VoiceNote = {
-    id: crypto.randomUUID(),
+    id: input.id ?? crypto.randomUUID(),
     memberId: input.memberId,
     createdAt: new Date().toISOString(),
     durationSec: Number.isFinite(input.durationSec) ? Math.max(0, Math.round(input.durationSec)) : 0,
@@ -61,7 +71,15 @@ export async function receiveNote(familyId: string, input: {
     sourceMode: "live",
     status: "processing",
   };
-  insertPendingNote(familyId, note);
+  if (!insertPendingNote(familyId, note, senderId)) {
+    const meanwhile = saved(); // the same note, sent twice at once
+    if (meanwhile) {
+      deleteMediaByUrl(note.audioUrl);
+      return meanwhile;
+    }
+    note.id = crypto.randomUUID(); // somebody else's id
+    insertPendingNote(familyId, note, senderId);
+  }
   return { note, done: processNote(familyId, note.id) };
 }
 

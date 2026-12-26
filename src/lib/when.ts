@@ -87,6 +87,12 @@ export function reminderDate(value: unknown): Date | null {
   return days >= -365 && days <= 3653 ? date : null;
 }
 
+/** 0 morning, 1 afternoon, 2 evening, 3 night. By this phone's clock if we don't know the person's time zone. */
+export function partOfDay(now: Date, timeZone?: string): 0 | 1 | 2 | 3 {
+  const hour = isTimeZone(timeZone) ? wallClock(now, timeZone).hour : now.getHours();
+  return hour < 5 ? 3 : hour < 12 ? 0 : hour < 17 ? 1 : hour < 21 ? 2 : 3;
+}
+
 export function isSameLocalDay(a: Date, b: Date, timeZone: string): boolean {
   const x = wallClock(a, timeZone);
   const y = wallClock(b, timeZone);

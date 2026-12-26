@@ -27,6 +27,10 @@ export function setSessionCookie(res: NextResponse, token: string): void {
   });
 }
 
+/** An id made on the phone by newId, or undefined. */
+export const phoneId = (value: unknown): string | undefined =>
+  typeof value === "string" && /^[0-9a-f]{32}$/.test(value) ? value : undefined;
+
 export const NO_STORE = "private, no-store";
 
 function refuse(status: number, code: string, error: string): NextResponse {

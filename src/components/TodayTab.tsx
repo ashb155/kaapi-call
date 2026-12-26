@@ -3,13 +3,15 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { Bell, CalendarPlus, Check, Mic, Plus, Radio, Sparkles, Trash2 } from "lucide-react";
 import { getDaysUntilSundayLabel, LANGUAGES } from "@/lib/languages";
-import { fetchAs, useDraft } from "@/lib/drafts";
+import { fetchAs, newId, useDraft } from "@/lib/drafts";
 import { downloadReminderIcs, formatReminderWhen } from "@/lib/reminders";
 import { canUse } from "@/lib/features";
-import { othersWaiting, useRecapBoxes, waitingBoxes } from "@/lib/recap-box";
+import { useUnsent } from "@/lib/phone-store";
+import { othersWaiting, unsavedIn, waitingBoxes } from "@/lib/recap-box";
 import { eveningFor, formatBoth, isTimeZone } from "@/lib/when";
-import { AfterCall, callsToList, ListenHere, Recaps, REMOVED } from "./AfterCall";
+import { AfterCall, callsToList, Recaps, REMOVED, Unsaved } from "./AfterCall";
 import { AskFamilyBar } from "./AskFamilyBar";
+import { Problem } from "./Message";
 import { BUTTON, daysWords, firstName, QUIET, RadarCard, recapSource, whenWords } from "./RadarCard";
 import { callingFirst, type RadarCard as Card } from "@/lib/radar";
 import type { Session } from "@/lib/session";
@@ -49,8 +51,7 @@ interface TodayTabProps {
   onDeleteNote: (noteId: string) => void;
   onRetryNote: (noteId: string) => void;
   onRemindersChanged: (reminders: CallReminder[], msg: string) => void;
-  onRecapKept: () => void;
-  onError?: (msg: string) => void;
+  onSay: (msg: string) => void;
 }
 
 const FIELD = "min-h-11 rounded-xl border border-[#CDBBA2] bg-white px-3 text-sm text-[#231A14]";
@@ -63,6 +64,7 @@ interface Asked {
   memberId: string;
   at: number;
   top?: string; // whose card was first by then
+  callId?: string; // for the call this becomes, so two taps after a lost answer log one
 }
 function askedBefore(meId: string): Asked | null {
   try {
@@ -98,18 +100,18 @@ export function TodayTab({
   onDeleteNote,
   onRetryNote,
   onRemindersChanged,
-  onRecapKept,
-  onError,
+  onSay,
 }: TodayTabProps) {
   const meId = session.memberId;
   const [confirmNoteId, setConfirmNoteId] = useState<string | null>(null);
   const [openCallId, setOpenCallId] = useState<string | null>(null); // the call just logged, or one being added to
   const [asked, setAsked] = useState(() => askedBefore(meId));
   const askingId = asked && Date.now() - asked.at < ASKING_MS ? asked.memberId : null;
-  useRecapBoxes();
+  useUnsent();
+  const heading = useRef<HTMLHeadingElement | null>(null);
   function ask(memberId: string | null) {
     const next = memberId
-      ? { meId, memberId, at: Date.now(), top: callingFirst(people, memberId)[0]?.memberId }
+      ? { meId, memberId, at: Date.now(), callId: newId(), top: callingFirst(people, memberId)[0]?.memberId }
       : null;
     rememberAsking(next);
     if (!next) return setAsked(null);
@@ -204,7 +206,7 @@ export function TodayTab({
     const res = await fetchAs(meId, "/api/calls", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ memberId, outcome }),
+      body: JSON.stringify({ memberId, outcome, id: asked?.callId }),
     }).catch(() => null);
     const data = await res?.json().catch(() => null);
     if (!res?.ok || !data) throw new Error("That wasn't saved. Please try again.");
@@ -259,7 +261,7 @@ export function TodayTab({
         action === "delete" ? "Reminder removed" : action === "snooze" ? "Moved to 3 hours from now" : "Reminder done"
       );
     } catch {
-      onError?.("The reminder wasn't changed. Please try again.");
+      onSay("The reminder wasn't changed. Please try again.");
     }
   }
 
@@ -267,7 +269,7 @@ export function TodayTab({
     <div className="space-y-5 pb-6">
       {/* Radar: who needs a call, most urgent first */}
       <section className="space-y-3" aria-labelledby="radar-title">
-        <h2 id="radar-title" className="px-0.5 font-display text-2xl font-semibold leading-tight text-[#231A14]">
+        <h2 ref={heading} tabIndex={-1} id="radar-title" className="focus:outline-none px-0.5 font-display text-2xl font-semibold leading-tight text-[#231A14]">
           Who needs a call?
         </h2>
 
@@ -279,7 +281,7 @@ export function TodayTab({
             member={memberMap.get(openCall.memberId)}
             onData={onData}
             onClose={() => setOpenCallId(null)}
-            onKept={onRecapKept}
+            onSay={onSay}
           />
         )}
 
@@ -355,8 +357,7 @@ export function TodayTab({
       {/* Calls that were made, so a recap can be added, heard or tried again later */}
       {othersWaiting(meId) && (
         <p className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3 text-sm text-[#231A14]">
-          What someone else said about a call isn&apos;t saved yet. Open their link on this phone, then come back to
-          this tab to save it.
+          What someone else said about a call isn&apos;t saved yet. Open their link on this phone to save it.
         </p>
       )}
       {listedCalls.length > 0 && (
@@ -386,11 +387,7 @@ export function TodayTab({
                           ? REMOVED
                           : `${box.refused ? "This call was undone. " : ""}What you added isn't saved yet.`}
                     </p>
-                    <div className="flex flex-wrap gap-2 empty:hidden">
-                      {[...box.items, { id: "form", audio: box.audio }].map(
-                        ({ id, audio }) => audio && <ListenHere key={id} clip={audio} />
-                      )}
-                    </div>
+                    <Unsaved box={box} items={unsavedIn(box)} next={() => heading.current} />
                   </>
                 )}
                 {(box || (call.callerId === meId && !call.note && call.recaps.length === 0)) && (
@@ -488,9 +485,7 @@ export function TodayTab({
               </p>
             )}
             {remError && (
-              <p role="alert" className="text-sm font-semibold text-[#8A3416]">
-                {remError}
-              </p>
+              <Problem>{remError}</Problem>
             )}
             <button
               type="button"

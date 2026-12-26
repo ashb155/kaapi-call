@@ -25,6 +25,8 @@ export function clock(seconds: number): string {
 export interface Recorder {
   /** "recording" lasts until the audio is in hand, a moment after stop(). "stopped" without a blob means it was empty. */
   state: "idle" | "recording" | "stopped";
+  /** Stopped, and the last piece of the recording is still on its way. */
+  finishing: boolean;
   seconds: number;
   blob: Blob | null;
   error: "blocked" | "unsupported" | null;
@@ -56,6 +58,7 @@ export function createRecorder(maxSeconds: number, phone: Phone, changed: () => 
 
   const rec: Recorder = {
     state: "idle",
+    finishing: false,
     seconds: 0,
     blob: null,
     error: null,
@@ -92,6 +95,7 @@ export function createRecorder(maxSeconds: number, phone: Phone, changed: () => 
             // The last audio still arrives: Safari's makers do the same, https://webkit.org/blog/11353/mediarecorder-api/
             turnOff(stream);
             giveUp = setTimeout(finish, 10_000); // a slow phone may need a while for the last piece
+            if (!finished) set({ finishing: true });
           };
           const finish = () => {
             if (finished) return;
@@ -102,6 +106,7 @@ export function createRecorder(maxSeconds: number, phone: Phone, changed: () => 
             current = stopCurrent = null;
             set({
               state: "stopped",
+              finishing: false,
               seconds: chunks.length ? Math.max(1, Math.round(elapsed())) : 0,
               blob: chunks.length ? new Blob(chunks, { type: recorder.mimeType || chunks[0].type }) : null,
             });
