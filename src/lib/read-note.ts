@@ -3,8 +3,10 @@ import type { NoteReading } from "./radar";
 import { chatCompletionJson, getSarvamApiKey } from "./sarvam";
 
 const PRISM_URL = "https://api.sarvam.ai/v2/systemone";
-// Low on purpose: a missed worry is a failure, a false one is acceptable
-const YES_FROM = 0.4;
+// Low on purpose: a missed worry is a failure, a false one is acceptable. On 26 made-up notes read live on
+// 26 December, the weakest worry scored 0.45 on its better question and the strongest note without one 0.06.
+const WORRY_FROM = 0.25;
+const CALL_FROM = 0.4;
 const OVER_FROM = 0.8;
 
 const DATA_ONLY =
@@ -35,7 +37,7 @@ export async function readNote(input: {
 
   const answers = await askPrism(input);
   const chances = [probability(answers?.worry?.noul), probability(answers?.body?.noul)];
-  const worrying = chances.some((chance) => chance !== null && chance >= YES_FROM);
+  const worrying = chances.some((chance) => chance !== null && chance >= WORRY_FROM);
   if (!worrying && chances.includes(null)) return null;
 
   // If we can't tell whether it's over, it's happening now
@@ -44,7 +46,7 @@ export async function readNote(input: {
 
   const callChance = probability(answers?.call?.noul);
   if (worry === "none" && callChance === null) return null;
-  const wantsCall = (callChance ?? 0) >= YES_FROM;
+  const wantsCall = (callChance ?? 0) >= CALL_FROM;
 
   if (worry === "none" && !wantsCall) return { worry, wantsCall, quoteIndex: null };
   return { worry, wantsCall, quoteIndex: await pickSentence(sentences, worry !== "none") };

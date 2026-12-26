@@ -51,19 +51,19 @@ test("worry 0.45 and over 0.85 is past", async () => {
   assert.deepEqual(await readNote(INPUT), { worry: "past", wantsCall: false, quoteIndex: 1 });
 });
 
-test("the limits themselves: 0.40 is a worry and 0.80 is over", async () => {
-  prism = prismSays(0.4, 0.8, 0);
+test("the limits themselves: 0.25 is a worry and 0.80 is over", async () => {
+  prism = prismSays(0.25, 0.8, 0);
   assert.equal((await readNote(INPUT))?.worry, "past");
-  prism = prismSays(0.4, 0.79, 0);
+  prism = prismSays(0.25, 0.79, 0);
   assert.equal((await readNote(INPUT))?.worry, "now");
-  prism = prismSays(0.39, 0.99, 0);
+  prism = prismSays(0.24, 0.99, 0);
   assert.equal((await readNote(INPUT))?.worry, "none");
 });
 
 test("a joke about the body is a worry, even when the worry question misses it", async () => {
-  prism = prismSays(0.39, 0.1, 0.1, 0.4);
+  prism = prismSays(0.24, 0.1, 0.1, 0.25);
   assert.deepEqual(await readNote(INPUT), { worry: "now", wantsCall: false, quoteIndex: 1 });
-  prism = prismSays(0.39, 0.1, 0.1, 0.39);
+  prism = prismSays(0.24, 0.1, 0.1, 0.24);
   assert.equal((await readNote(INPUT))?.worry, "none");
   for (const junk of [undefined, null, "0.9", 45, -1]) {
     prism = prismSays(0.1, 0.1, 0.9, junk);
