@@ -78,7 +78,7 @@ test("We spoke sends the id made when Call was tapped", async () => {
   }
 });
 
-test("Memories: a blocked or missing microphone, or no key, says so and sends nothing", async () => {
+test("Memories: a blocked or missing microphone says so and sends nothing", async () => {
   const said: string[] = [];
   let sent = 0;
   let asked = 0;
@@ -89,9 +89,9 @@ test("Memories: a blocked or missing microphone, or no key, says so and sends no
       configurable: true,
       value: { getUserMedia: async () => { asked++; throw new DOMException("no", name); } },
     });
-  const tapRecord = (appMode: "live" | "demo") =>
+  const tapRecord = () =>
     drawn(MemoriesTab, {
-      meId: "me", canChange: true, members: [ajji], displayLang: "kn-IN", seniorMode: false, appMode,
+      meId: "me", canChange: true, members: [ajji], displayLang: "kn-IN", seniorMode: false,
       memories: [{ id: "m", title: "Photo", memberId: "ajji", yearLabel: "", placeLabel: "", interviewPrompt: { "en-IN": "Who?" }, createdAt: "", sourceMode: "live" }],
       onMemoriesUpdated: () => said.push("SAVED"), onDeleteMemory: none, onError: (msg: string) => said.push(msg),
     } as unknown as Parameters<typeof MemoriesTab>[0])
@@ -99,11 +99,9 @@ test("Memories: a blocked or missing microphone, or no key, says so and sends no
       .props.onClick();
   try {
     refuse("NotAllowedError");
-    await tapRecord("live");
+    await tapRecord();
     refuse("NotFoundError");
-    await tapRecord("live");
-    assert.equal(asked, 2);
-    await tapRecord("demo"); // no key
+    await tapRecord();
   } finally {
     globalThis.fetch = before;
     Reflect.deleteProperty(navigator, "mediaDevices");
@@ -111,8 +109,7 @@ test("Memories: a blocked or missing microphone, or no key, says so and sends no
   assert.deepEqual([asked, sent], [2, 0]);
   assert.match(said[0], /microphone is blocked.*Nothing was saved/);
   assert.match(said[1], /No microphone is working.*Nothing was saved/);
-  assert.match(said[2], /can't be recorded/);
-  assert.equal(said.length, 3);
+  assert.equal(said.length, 2);
 });
 
 test("a held key on Remove is one tap", () => {
@@ -320,7 +317,7 @@ test("everything pre-made says Sample, and an AI voice is never called somebody'
   for (const offer of [/<input/, /Edit Ajji/, /Delete Ajji/, /Add Family Member/]) assert.match(people("real"), offer);
 
   const photos = html(MemoriesTab, {
-    meId: "me", canChange: false, members: [ajji], displayLang: "en-IN", seniorMode: false, appMode: "live", onMemoriesUpdated: none, onDeleteMemory: none,
+    meId: "me", canChange: false, members: [ajji], displayLang: "en-IN", seniorMode: false, onMemoriesUpdated: none, onDeleteMemory: none,
     memories: SEED_MEMORIES.map((m) => ({ ...m, createdAt: "" })),
   });
   assert.equal(photos.match(/>Sample photo, made by AI</g)?.length, SEED_MEMORIES.length);
@@ -362,7 +359,7 @@ test("no recorder of its own, without the 25 seconds, can be reached in a sample
   const own = (fs.readdirSync(src, { recursive: true }) as string[])
     .filter((f) => /\.tsx?$/.test(f) && !/\.(test|fixture)\.|use-recorder/.test(f) && fs.readFileSync(path.join(src, f), "utf8").includes("new MediaRecorder"))
     .map((f) => path.basename(f, ".tsx"));
-  assert.deepEqual(own.sort(), ["AskFamilyBar", "MemoriesTab", "RadioTab"]);
+  assert.deepEqual(own.sort(), ["AskFamilyBar", "RadioTab"]);
 
   const sample = { ...session, kind: "sample" as const };
   const today = drawn(TodayTab, {
@@ -379,7 +376,7 @@ test("no recorder of its own, without the 25 seconds, can be reached in a sample
     });
   const memories = (canChange: boolean) =>
     drawn(MemoriesTab, {
-      meId: "me", canChange, members: [ajji], displayLang: "en-IN", seniorMode: false, appMode: "live", onMemoriesUpdated: none, onDeleteMemory: none,
+      meId: "me", canChange, members: [ajji], displayLang: "en-IN", seniorMode: false, onMemoriesUpdated: none, onDeleteMemory: none,
       memories: SEED_MEMORIES.map((m) => ({ ...m, createdAt: "" })),
     });
   const mic = (all: { type: unknown }[]) => all.some((e) => e.type === Mic);
