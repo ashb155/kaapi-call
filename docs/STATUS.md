@@ -63,6 +63,6 @@ Closed on the local branch and removed from this list: 1, 2, 4 to 10, 13, 15 to 
 
 Live checks to ask Aneesh for: 20 made-up notes through Radar's reading (20 to 60 calls), one 40 to 60 second note, and one note that shows which model answered.
 
-Waiting on Aneesh: a Render account, whether to show 112 for India, and native readers for the made-up Kannada, Hindi, Telugu and Tamil notes.
+Waiting on Aneesh: a Render account, two phones, and native readers for the made-up Kannada, Hindi, Telugu and Tamil notes.
 
 Before private links go live: use made-up notes only on the stage 1 site, because everything saved there becomes the sample family. Check whether Render's logs keep web addresses, because a private link is part of one.
