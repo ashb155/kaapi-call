@@ -1,7 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isSampleToken, sessionForToken } from "@/lib/db";
+import { SESSION_COOKIE } from "@/lib/session";
 import { SITE_COOKIE, siteAccess } from "@/lib/site-password";
 
-// No matcher on purpose: every request passes through here, so a new route is locked by default.
+export const config = { runtime: "nodejs" }; // so that it can look a private link up in the database
+
+// A private link alone doesn't open these. Someone could start a family there, and stay after their link is reset.
+const PASSWORD_ONLY = /^\/(start|try|api\/families)(\/|$)/;
+
+// No matcher on purpose: every request passes through here, so a new route is locked by default. A private link
+// does open it, so use privateRoute, or add it to PASSWORD_ONLY.
 export async function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
   const access = await siteAccess({
@@ -11,6 +19,13 @@ export async function middleware(req: NextRequest) {
     pathname,
   });
   if (access === "allow") return NextResponse.next();
+
+  // A real family's link that works counts too: an elder can't be asked for a password in English.
+  // Looked up each time, so a reset works at once.
+  const link = req.cookies.get(SESSION_COOKIE)?.value;
+  const mine = access === "locked" && link ? sessionForToken(link) : null;
+  if (mine?.kind === "real" && !PASSWORD_ONLY.test(pathname)) return NextResponse.next();
+  const badLink = Boolean(link) && !mine && !isSampleToken(link!); // a sample has no family to ask for a new one
 
   const headers = { "Cache-Control": "no-store" };
   const isApi = pathname.startsWith("/api/");
@@ -23,11 +38,13 @@ export async function middleware(req: NextRequest) {
   }
 
   if (isApi) {
-    return NextResponse.json({ error: "Enter the site password first." }, { status: 401, headers });
+    // The code tells an open page that its link was reset
+    const body = badLink ? { error: "Open your private family link first.", code: "no_session" } : { error: "Enter the site password first." };
+    return NextResponse.json(body, { status: 401, headers });
   }
   // Behind a proxy, req.url holds the server's own address, so use the one the visitor opened
   const site = `${req.nextUrl.protocol}//${req.headers.get("host")}`;
   const unlock = new URL("/unlock", req.headers.has("host") && URL.canParse(site) ? site : req.url);
-  unlock.searchParams.set("next", pathname + search);
+  unlock.searchParams.set("next", badLink ? "/start?error=link" : pathname + search);
   return NextResponse.redirect(unlock, { status: 303, headers });
 }

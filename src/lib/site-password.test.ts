@@ -79,6 +79,7 @@ test("the unlock page and app shell files are public", () => {
     "/icon.svg",
     "/manifest.json",
     "/sw.js",
+    "/f/aB-_9", // the link itself is checked by its route, which gives nothing for a bad one
   ]) {
     assert.equal(isPublicPath(pathname), true, pathname);
   }
@@ -93,6 +94,14 @@ test("/api/statusx, /unlockme and /api/media/notes/a.webm are not public", () =>
     "/api/status/x",
     "/_next/staticx",
     "/_next/image",
+    "/f",
+    "/f/",
+    "/f/a/b",
+    "/f/../api/state",
+    "/f/%2e%2e",
+    "/f/a.b",
+    "/family",
+    "/elder",
   ]) {
     assert.equal(isPublicPath(pathname), false, pathname);
   }

@@ -1,6 +1,6 @@
 export const SITE_COOKIE = "kc_site";
 
-/** SHA-256 as hex. Web Crypto, because middleware runs on the Edge runtime. */
+/** SHA-256 as hex. Only ever given to someone who typed the password. */
 export async function siteToken(password: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(password));
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -22,7 +22,8 @@ export function cleanPassword(value: string | undefined): string | undefined {
 const PUBLIC_PATHS = ["/unlock", "/api/unlock", "/api/status", "/icon.svg", "/manifest.json", "/sw.js"];
 
 export function isPublicPath(pathname: string): boolean {
-  return PUBLIC_PATHS.includes(pathname) || pathname.startsWith("/_next/static/");
+  // A private link is let through to its own route, which checks it and gives nothing for a bad one
+  return PUBLIC_PATHS.includes(pathname) || pathname.startsWith("/_next/static/") || /^\/f\/[\w-]+$/.test(pathname);
 }
 
 export async function siteAccess(input: {

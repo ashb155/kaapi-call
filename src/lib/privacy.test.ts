@@ -6,6 +6,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, before, beforeEach, mock, test } from "node:test";
 import { API, call, load } from "./call-route.fixture";
+import { siteToken } from "./site-password";
 import type { MemoryItem } from "./types";
 
 // Two real families, used only through the route handlers, as two strangers' phones would.
@@ -379,6 +380,62 @@ test("opening a link twice changes nothing in the database", async () => {
   // Tokens are never stored, only their SHA-256
   for (const token of [a.cookie, caller, elder]) assert.ok(!before.includes(token));
   assert.ok(before.includes(crypto.createHash("sha256").update(caller).digest("hex")));
+});
+
+test("a private link that works opens its own family without the site password, and nothing else", async (t) => {
+  const { a } = await twoFamilies();
+  const { NextRequest } = await import("next/server");
+  const { middleware } = await import("../middleware");
+  const before = process.env.SITE_PASSWORD;
+  process.env.SITE_PASSWORD = "made-up-password-1";
+  t.after(() => (before === undefined ? delete process.env.SITE_PASSWORD : (process.env.SITE_PASSWORD = before)));
+  const go = (path: string, cookie?: string) =>
+    middleware(new NextRequest(`http://localhost:3000${path}`, { headers: { host: "localhost:3000", ...(cookie && { cookie }) } }));
+  const passes = async (path: string, cookie?: string) => (await go(path, cookie)).headers.get("x-middleware-next") === "1";
+  const OWN = ["/", "/elder", "/api/state", "/api/elder", "/api/voice-note", "/api/media/notes/a.webm"];
+  // These would let someone stay after their link is reset, or spend without a family
+  const LOCKED = ["/start", "/start/", "/try", "/api/families", "/api/families/"];
+
+  const ajji = await addMember(a.cookie, "Another Ajji", "elder");
+  const old = await linkFor(a.cookie, ajji);
+  assert.ok(await passes(`/f/${old}`)); // a new phone, with no cookie at all
+  const opened = await call("f/[token]", { params: { token: old } });
+  assert.equal(opened.headers.getSetCookie().length, 1); // its own cookie only: never anything made from the password
+  assert.ok(!opened.headers.get("set-cookie")!.includes(await siteToken("made-up-password-1")));
+  for (const token of [a.cookie, old]) {
+    for (const path of OWN) assert.ok(await passes(path, `kc_session=${token}`), path);
+    for (const path of LOCKED) assert.ok(!(await passes(path, `kc_session=${token}`)), path);
+  }
+
+  const now = await linkFor(a.cookie, ajji, true);
+  assert.ok(await passes("/elder", `kc_session=${now}`));
+  const sample = cookieFrom(await call("api/families", { json: { sample: true } }));
+  for (const token of [old, "x", crypto.randomBytes(32).toString("base64url"), sample]) {
+    for (const path of [...OWN, ...LOCKED]) assert.ok(!(await passes(path, `kc_session=${token}`)), path);
+  }
+  for (const path of OWN) assert.ok(!(await passes(path)), path);
+
+  // An open page can tell that its link was reset, and a closed one says so
+  const api = await go("/api/voice-note", `kc_session=${old}`);
+  assert.deepEqual([api.status, (await api.json()).code], [401, "no_session"]);
+  assert.equal((await go("/elder", `kc_session=${old}`)).headers.get("location"), "http://localhost:3000/unlock?next=%2Fstart%3Ferror%3Dlink");
+  // Someone whose sample ended has no family to ask, so they get the plain password page
+  const back = await go("/try", `kc_session=${sample}`);
+  assert.equal(back.headers.get("location"), "http://localhost:3000/unlock?next=%2Ftry");
+  assert.equal((await (await go("/api/state", `kc_session=${sample}`)).json()).code, undefined);
+  // The right password still opens everything
+  const pass = `kc_site=${await siteToken("made-up-password-1")}`;
+  for (const path of [...OWN, ...LOCKED]) assert.ok(await passes(path, pass), path);
+
+  // A live site that lost its password stays shut, whatever link someone has
+  const env = process.env as Record<string, string | undefined>;
+  const mode = env.NODE_ENV;
+  delete env.SITE_PASSWORD;
+  env.NODE_ENV = "production";
+  const shut = await go("/elder", `kc_session=${now}`);
+  if (mode === undefined) delete env.NODE_ENV;
+  else env.NODE_ENV = mode;
+  assert.equal(shut.status, 503);
 });
 
 test("a bad link goes to /start and leaves the session alone", async () => {
