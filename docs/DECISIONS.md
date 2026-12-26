@@ -4,10 +4,14 @@ Newest first. One row per decision. Don't delete a row: mark it **Replaced** and
 
 ## Agreed
 
-Aneesh made these on 25 December as the only developer. Teammates now test rather than build.
+Aneesh made D1 to D15 on 25 December as the only developer. D16 to D19 were settled while building on 25 and 26 December, and he can change them. Teammates now test rather than build.
 
 | # | Decision | Why |
 |---|---|---|
+| D19 | The person being called stays near the top until you say how it went, for 2 hours at most, but never above a worry or an unread note | You need "We spoke" when you come back, and a new worry matters more |
+| D18 | A card lists every worry since the last call, each with its own words and Listen, and says how many above the Call button | One "We spoke" clears them all, so none may be hidden |
+| D17 | Worried is a low bar: 40% sure is enough. "It's over" needs 80%. | A missed worry is a failure. A false one is acceptable. |
+| D16 | We show an emergency number only when official sources agree on one. Otherwise we show none. India is waiting for Aneesh's choice on 112. | A wrong number is worse than none |
 | D15 | We have 1,000 Sarvam credits in total. Tests fake Sarvam's replies. Live test runs are small and asked for first. The site gets a daily limit. | Families and judges need the credits |
 | D14 | Build in stages. Each stage must work on the live site before the next one starts. | There is always something to show |
 | D13 | Radio, Memories and Ask come back for real families last, in that order. The server refuses each one until it passes the same privacy test. | They are 17 of the 47 database calls that private links must convert |
