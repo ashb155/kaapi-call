@@ -7,6 +7,9 @@ export const NOTE_SECONDS = 120;
 /** How long Record rests after a recording ends. A late second tap on Stop lands on the same button. */
 const REST_MS = 1000;
 
+/** Gets all that was recorded so far, about every 3 seconds while it runs, for whoever wants to keep it. */
+export type OnPart = (soFar: Blob, seconds: number) => void;
+
 /** What to tell someone, for each `error`. */
 export const RECORDER_ERRORS = {
   blocked: "Allow the microphone in your browser settings, then tap record again.",
@@ -36,7 +39,7 @@ export interface Recorder {
    * Settles once the recording has ended and is in `blob`, or couldn't start. Does nothing if one is running or
    * waiting, or in the second after one ends (see useRest).
    */
-  start(): Promise<void>;
+  start(onPart?: OnPart): Promise<void>;
   stop(): void;
   clear(): void;
 }
@@ -66,7 +69,7 @@ export function createRecorder(maxSeconds: number, phone: Phone, changed: () => 
     blob: null,
     error: null,
 
-    async start() {
+    async start(onPart) {
       if (current || rec.blob || Math.abs(Date.now() - finishedAt) < REST_MS) return;
       const mine = (current = {});
       set({ state: "idle", seconds: 0, error: null });
@@ -84,15 +87,19 @@ export function createRecorder(maxSeconds: number, phone: Phone, changed: () => 
         const recorder = phone.newRecorder(stream);
         await new Promise<void>((done) => {
           const chunks: Blob[] = [];
-          const startedAt = Date.now();
+          const startedAt = performance.now(); // not the clock, which can be changed meanwhile
           let endedAt = 0;
+          let partAt = -Infinity;
           let finished = false;
           let giveUp: ReturnType<typeof setTimeout>;
-          const elapsed = () => ((endedAt || Date.now()) - startedAt) / 1000;
+          const elapsed = () => ((endedAt || performance.now()) - startedAt) / 1000;
+
+          const length = () => Math.max(1, Math.round(elapsed()));
+          const sound = () => new Blob(chunks, { type: recorder.mimeType || chunks[0].type });
 
           const stop = () => {
             if (endedAt) return;
-            endedAt = Date.now();
+            endedAt = performance.now();
             clearInterval(timer);
             if (recorder.state !== "inactive") recorder.stop();
             // The last audio still arrives: Safari's makers do the same, https://webkit.org/blog/11353/mediarecorder-api/
@@ -110,14 +117,18 @@ export function createRecorder(maxSeconds: number, phone: Phone, changed: () => 
             set({
               state: "stopped",
               finishing: false,
-              seconds: chunks.length ? Math.max(1, Math.round(elapsed())) : 0,
+              seconds: chunks.length ? length() : 0,
               brief: elapsed() < 1,
-              blob: chunks.length ? new Blob(chunks, { type: recorder.mimeType || chunks[0].type }) : null,
+              blob: chunks.length ? sound() : null,
             });
             done();
           };
           recorder.ondataavailable = (ev) => {
             if (ev.data.size > 0) chunks.push(ev.data);
+            // Pieces come every second. After Stop the whole recording is next, so there are no more parts.
+            if (!onPart || endedAt || !chunks.length || elapsed() < 1 || elapsed() - partAt < 2.5) return;
+            partAt = elapsed();
+            onPart(sound(), length());
           };
           recorder.onstop = finish;
 
@@ -156,8 +167,11 @@ export function createRecorder(maxSeconds: number, phone: Phone, changed: () => 
 }
 
 /** Records once and takes the finished recording, or gives null. Works after the screen has gone too. */
-export async function recordClip(rec: Recorder): Promise<{ blob: Blob; seconds: number; brief: boolean } | null> {
-  await rec.start();
+export async function recordClip(
+  rec: Recorder,
+  onPart?: OnPart
+): Promise<{ blob: Blob; seconds: number; brief: boolean } | null> {
+  await rec.start(onPart);
   const { blob, seconds, brief } = rec;
   if (!blob) return null;
   rec.clear(); // so nobody else can take it

@@ -195,14 +195,17 @@ export function settleRecaps(callLogs: CallLogEntry[], mine: string): CallLogEnt
   return older;
 }
 
-function send(meId: string, call: CallLogEntry, item: Item): Promise<Data> {
+async function send(meId: string, call: CallLogEntry, item: Item): Promise<Data> {
   const form = new FormData();
   form.append("memberId", call.memberId);
   form.append("callId", call.id);
   form.append("id", item.id);
   if (item.text) form.append("text", item.text);
   if (item.audio) form.append("file", item.audio, "recap.webm");
-  return sendForm(meId, "/api/calls/recap", form, item.audio);
+  const answer = await sendForm(meId, "/api/calls/recap", form, item.audio);
+  const id: unknown = answer?.recap?.id; // as in note-box.ts
+  if (typeof id !== "string" || !id || !Array.isArray(answer.callLogs)) throw new Error("That wasn't saved. Please try again.");
+  return answer;
 }
 
 /** Saves what is in the form and anything that didn't arrive before. Does nothing while a save is under way. */

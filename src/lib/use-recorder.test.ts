@@ -77,6 +77,8 @@ beforeEach(() => {
   ending = "normal";
   mock.timers.reset();
   mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"] });
+  const began = Date.now();
+  mock.method(performance, "now", () => Date.now() - began); // it goes with the faked time
 });
 
 test("a recording is kept with its true length until it is cleared", async () => {
@@ -326,4 +328,34 @@ test("a slow phone's last piece is waited for, and Send stays off until then", a
   mock.timers.tick(100);
   const got = await clip;
   assert.deepEqual([await got?.blob.text(), got?.seconds], ["bit bit hello", 2]);
+});
+
+test("the length is right when the phone's clock is changed meanwhile", async () => {
+  const { rec } = phone();
+  let now = 0;
+  mock.method(performance, "now", () => now);
+  const clip = recordClip(rec);
+  await settle();
+  mock.method(Date, "now", () => -3_600_000); // an hour back
+  now = 5000;
+  rec.stop();
+  const got = await clip;
+  assert.deepEqual([got?.seconds, got?.brief], [5, false]);
+});
+
+test("whoever asks gets what was recorded so far, about every 3 seconds, and nothing after Stop", async () => {
+  ending = "cut";
+  const { rec } = phone();
+  const parts: [string, number][] = [];
+  const reading: Promise<unknown>[] = [];
+  const clip = recordClip(rec, (audio, seconds) => reading.push(audio.text().then((text) => parts.push([text, seconds]))));
+  await settle();
+  mock.timers.tick(900);
+  assert.equal(reading.length, 0); // not a slip of the finger
+  mock.timers.tick(100);
+  for (let i = 0; i < 6; i++) mock.timers.tick(1000);
+  rec.stop();
+  await clip;
+  await Promise.all(reading);
+  assert.deepEqual(parts, [["bit ", 1], ["bit bit bit bit ", 4], ["bit bit bit bit bit bit bit ", 7]]);
 });

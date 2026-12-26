@@ -1,5 +1,6 @@
 import { newId } from "./drafts";
-import { keepNote, sendNote, waitingNotes } from "./note-box";
+import { dropNote, keepNote, sendNote, waitingNotes, type UnsentRecording } from "./note-box";
+import { onlyHere, startTalking, store } from "./phone-store";
 import { recordClip, type Recorder } from "./use-recorder";
 
 /** `link`: this phone has someone else's link open now, or this one was reset. */
@@ -20,13 +21,32 @@ export async function sendWaiting(meId: string): Promise<Sent | null> {
   }
 }
 
+/** Not in the first second: a second tap that comes so soon is a double tap, and she has only begun. */
+export const canStop = (rec: Recorder) => rec.seconds >= 1;
+
 /** Records until it stops, however that happens, and sends it. Null when it didn't record: `rec.error` says why. */
 export async function recordAndSend(rec: Recorder, meId: string): Promise<Sent | "short" | null> {
-  const clip = await recordClip(rec);
-  if (!clip) return rec.state === "stopped" ? "short" : null;
-  if (clip.brief) return "short";
-  keepNote({
-    id: newId(), meId, memberId: meId, audioBlob: clip.blob, filename: "voice-note.webm", sourceLabel: "mic", durationSec: clip.seconds,
+  const id = newId();
+  const noteOf = (audioBlob: Blob, durationSec: number): UnsentRecording => ({
+    id, meId, memberId: meId, audioBlob, filename: "voice-note.webm", sourceLabel: "mic", durationSec,
   });
+  // What she has said so far is on the phone too, or a page that closes while she talks would lose it
+  const talking = startTalking(id);
+  let parts = 0;
+  let storing = false; // a slow phone skips one
+  const clip = await recordClip(rec, async (soFar, seconds) => {
+    if (storing) return;
+    storing = true;
+    parts++;
+    await store([{ id, meId, kind: "note", note: noteOf(soFar, seconds), talking: talking.now() }]);
+    storing = false;
+  });
+  if (!clip || clip.brief) {
+    if (parts) dropNote(id);
+    talking.over();
+    return clip || rec.state === "stopped" ? "short" : null;
+  }
+  // If the end can't be stored, no other tab may send the part that is: this page still has all of it
+  keepNote(noteOf(clip.blob, clip.seconds)).then(() => onlyHere(id) || talking.over());
   return sendWaiting(meId);
 }
