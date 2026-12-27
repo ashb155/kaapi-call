@@ -168,6 +168,9 @@ export function StartForm({
       )}
       {!sampleFirst && problem}
       {!sampleFirst && sample}
+      <p className="mt-8 text-sm text-[#6E5B4B]">
+        What your family records or types is sent to Sarvam AI, which writes it down, translates it and reads it aloud.
+      </p>
     </>
   );
 }
