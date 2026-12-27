@@ -9,6 +9,7 @@ import type { RadarCard as Card } from "@/lib/radar";
 import type { CallLogEntry, CallReminder, FamilyMember, SupportedLang, VoiceNote } from "@/lib/types";
 import { AfterCall } from "./AfterCall";
 import { RadarCard, recapSource } from "./RadarCard";
+import { StartForm } from "./StartForm";
 import { TodayTab } from "./TodayTab";
 
 const KANNADA = "ನನಗೆ ಎದೆ ನೋವು ಇದೆ.";
@@ -257,4 +258,11 @@ test("a judge's own copy of the sample has its portraits, and a real person neve
   assert.match(html("ajji"), /avatar-ajji\.jpg/);
   assert.match(html("sample-3f0c9a52-0b1e-4c55-9d1e-2f6a7b8c9d0e-ajji"), /avatar-ajji\.jpg/);
   assert.doesNotMatch(html("3f0c9a52-0b1e-4c55-9d1e-2f6a7b8c9d0e"), /<img/);
+});
+
+test("the setup screen says where recordings go, before a family or a sample is opened", () => {
+  for (const mayStart of [true, false]) {
+    const html = renderToStaticMarkup(createElement(StartForm, { signedIn: false, sampleFirst: !mayStart, mayStart, openedAs: null, sampleOver: false }));
+    assert.match(html, /is sent to Sarvam AI/);
+  }
 });
