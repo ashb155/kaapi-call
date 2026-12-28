@@ -67,6 +67,7 @@ export interface VoiceNote {
   failReason?: "no_key" | "no_speech" | "too_long" | "service" | "interrupted";
   processingStartedAt?: string; // ISO string; also tells one try from the next
   quoteTranslations?: Partial<Record<SupportedLang, string>>; // of the one sentence Radar quotes
+  heardBy?: string[]; // member IDs who tapped "Heard"
 }
 
 // The phone uses these two too, so they can't live in storage.ts

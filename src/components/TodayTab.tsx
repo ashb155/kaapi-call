@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useLayoutEffect, useRef, useState } from "react";
-import { Bell, CalendarPlus, Check, Mic, Pencil, Plus, Radio, Trash2, X } from "lucide-react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Bell, CalendarPlus, Check, ChevronDown, Mic, Pencil, Plus, Radio, RotateCcw, Trash2, X } from "lucide-react";
 import { getDaysUntilSundayLabel, LANGUAGES } from "@/lib/languages";
 import { fetchAs, newId, useDraft } from "@/lib/drafts";
 import { downloadFamilyScheduleIcs, downloadReminderIcs, formatReminderWhen } from "@/lib/reminders";
@@ -54,6 +54,8 @@ interface TodayTabProps {
   onRetryNote: (noteId: string) => void;
   onRemindersChanged: (reminders: CallReminder[], msg: string) => void;
   onSay: (msg: string) => void;
+  prefillReminder?: { memberId: string; title: string; key: number } | null;
+  onClearPrefillReminder?: () => void;
 }
 
 const FIELD = "min-h-11 rounded-xl border border-[#CDBBA2] bg-white px-3 text-sm text-[#231A14]";
@@ -103,6 +105,8 @@ export function TodayTab({
   onRetryNote,
   onRemindersChanged,
   onSay,
+  prefillReminder,
+  onClearPrefillReminder,
 }: TodayTabProps) {
   const meId = session.memberId;
   const isSample = session.kind === "sample";
@@ -134,6 +138,16 @@ export function TodayTab({
   const [remRecurrence, setRemRecurrence] = useState<CallReminder["recurrence"]>("once");
   const [savingRem, setSavingRem] = useState(false);
   const [remError, setRemError, tries] = useProblem();
+  const [showCompleted, setShowCompleted] = useState(false);
+
+  useEffect(() => {
+    if (!prefillReminder) return;
+    setShowAddRem(true);
+    setRemMemberId(prefillReminder.memberId);
+    setRemTitle(prefillReminder.title.slice(0, 140));
+    setRemError(null);
+    onClearPrefillReminder?.();
+  }, [prefillReminder, onClearPrefillReminder, setRemError, setRemTitle]);
 
   // Inline reminder edit state
   const [editingRemId, setEditingRemId] = useState<string | null>(null);
@@ -197,6 +211,7 @@ export function TodayTab({
   const totalMembers = stats?.totalMembers ?? others.length;
   const rhythmPct = Math.round((reached / Math.max(1, totalMembers)) * 100);
   const pendingReminders = reminders.filter((r) => r.status !== "done");
+  const doneReminders = reminders.filter((r) => r.status === "done");
   const openCall =
     callLogs.find((c) => c.id === openCallId) ?? waitingBoxes(meId).find((box) => box.call.id === openCallId)?.call;
   const notSaved = waitingBoxes(meId).filter((box) => box.call.id !== openCallId);
@@ -300,7 +315,7 @@ export function TodayTab({
     }
   }
 
-  async function handleReminderAction(id: string, action: "done" | "snooze" | "delete") {
+  async function handleReminderAction(id: string, action: "done" | "reopen" | "snooze" | "delete") {
     try {
       const res = await fetchAs(meId, `/api/reminders/${id}`, {
         method: action === "delete" ? "DELETE" : "PATCH",
@@ -308,13 +323,25 @@ export function TodayTab({
         body:
           action === "delete"
             ? undefined
-            : JSON.stringify(action === "snooze" ? { status: "pending", snoozeHours: 3 } : { status: "done" }),
+            : JSON.stringify(
+                action === "snooze"
+                  ? { status: "pending", snoozeHours: 3 }
+                  : action === "reopen"
+                    ? { status: "pending" }
+                    : { status: "done" }
+              ),
       });
       const d = await res.json();
       if (!res.ok || !Array.isArray(d.reminders)) throw new Error();
       onRemindersChanged(
         d.reminders,
-        action === "delete" ? "Reminder removed" : action === "snooze" ? "Moved to 3 hours from now" : "Reminder done"
+        action === "delete"
+          ? "Reminder removed"
+          : action === "snooze"
+            ? "Moved to 3 hours from now"
+            : action === "reopen"
+              ? "Reminder reopened"
+              : "Reminder done"
       );
     } catch {
       onSay("The reminder wasn't changed. Please try again.");
@@ -703,6 +730,63 @@ export function TodayTab({
             </div>
           );
         })}
+
+        {doneReminders.length > 0 && (
+          <div className="pt-1">
+            <button
+              type="button"
+              aria-expanded={showCompleted}
+              onClick={() => setShowCompleted((v) => !v)}
+              className="flex min-h-11 w-full items-center justify-between rounded-xl px-2 text-xs font-semibold text-[#6E5B4B] hover:bg-[#E8DCCA]/40"
+            >
+              <span>Completed ({doneReminders.length})</span>
+              <ChevronDown
+                className={`h-4 w-4 transition-transform ${showCompleted ? "rotate-180" : ""}`}
+              />
+            </button>
+            {showCompleted && (
+              <div className="mt-1.5 space-y-2">
+                {doneReminders.map((rem) => {
+                  const member = memberMap.get(rem.memberId);
+                  return (
+                    <div
+                      key={rem.id}
+                      className="flex items-center justify-between gap-2 rounded-2xl border border-[#E8DCCA]/80 bg-[#FAF6EE] px-3 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-medium text-[#6E5B4B]">
+                          {firstName(member)} · {reminderWhen(rem)}
+                        </p>
+                        <p className="break-words text-sm text-[#6E5B4B] line-through">{rem.title}</p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleReminderAction(rem.id, "reopen")}
+                          aria-label="Reopen reminder"
+                          title="Reopen reminder"
+                          className={QUIET}
+                        >
+                          <RotateCcw className="h-4 w-4" />
+                          Reopen
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleReminderAction(rem.id, "delete")}
+                          aria-label="Delete completed reminder"
+                          title="Delete reminder"
+                          className={QUIET}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {others.length > 0 && (

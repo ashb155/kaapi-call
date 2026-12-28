@@ -7,6 +7,8 @@ import {
   ImagePlus,
   Loader2,
   Mic,
+  Pencil,
+  Printer,
   Square,
   Volume2,
   X,
@@ -83,9 +85,82 @@ export function MemoriesTab({
   const [creatingMemory, setCreatingMemory] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
+  // Filter + inline edit + printable keepsake state
+  const [searchMem, setSearchMem] = useState("");
+  const [filterMemPerson, setFilterMemPerson] = useState("");
+  const [editingMemId, setEditingMemId] = useState<string | null>(null);
+  const [editMemTitle, setEditMemTitle] = useState("");
+  const [editMemYear, setEditMemYear] = useState("");
+  const [editMemPlace, setEditMemPlace] = useState("");
+  const [editMemMemberId, setEditMemMemberId] = useState("");
+  const [savingMemEdit, setSavingMemEdit] = useState(false);
+  const [editMemError, setEditMemError] = useState<string | null>(null);
+  const [printMemId, setPrintMemId] = useState<string | null>(null);
+
   const memberMap = new Map(members.map((m) => [m.id, m]));
   const waiting = waitingStories(meId);
   const orphans = waiting.filter((s) => !memories.some((m) => m.id === s.memoryId));
+  const filteredMemories = memories.filter((mem) => {
+    if (filterMemPerson && mem.memberId !== filterMemPerson) return false;
+    const q = searchMem.trim().toLowerCase();
+    if (!q) return true;
+    const name = memberMap.get(mem.memberId)?.name.toLowerCase() ?? "";
+    return (
+      mem.title.toLowerCase().includes(q) ||
+      (mem.yearLabel || "").toLowerCase().includes(q) ||
+      (mem.placeLabel || "").toLowerCase().includes(q) ||
+      (mem.extractedText || "").toLowerCase().includes(q) ||
+      (mem.storyTranscript || "").toLowerCase().includes(q) ||
+      name.includes(q)
+    );
+  });
+
+  function startEditMemory(mem: MemoryItem) {
+    setEditingMemId(mem.id);
+    setEditMemTitle(mem.title);
+    setEditMemYear(mem.yearLabel || "");
+    setEditMemPlace(mem.placeLabel || "");
+    setEditMemMemberId(mem.memberId);
+    setEditMemError(null);
+  }
+
+  async function saveEditMemory(id: string) {
+    if (!editMemTitle.trim()) return setEditMemError("Give this memory a title.");
+    setSavingMemEdit(true);
+    setEditMemError(null);
+    try {
+      const res = await fetchAs(meId, `/api/memory/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: editMemTitle.trim(),
+          yearLabel: editMemYear.trim(),
+          placeLabel: editMemPlace.trim(),
+          memberId: editMemMemberId,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok || !Array.isArray(d.memories)) throw new Error(d.error || "Could not update memory.");
+      onMemoriesUpdated(d.memories, "Memory updated");
+      setEditingMemId(null);
+    } catch (err) {
+      setEditMemError(err instanceof Error ? err.message : "The memory wasn't updated. Please try again.");
+    } finally {
+      setSavingMemEdit(false);
+    }
+  }
+
+  function printKeepsake(id: string) {
+    setPrintMemId(id);
+    document.body.classList.add("printing-memory");
+    const cleanup = () => {
+      document.body.classList.remove("printing-memory");
+      setPrintMemId(null);
+      window.removeEventListener("afterprint", cleanup);
+    };
+    window.addEventListener("afterprint", cleanup);
+    window.setTimeout(() => window.print(), 60);
+  }
 
   // The sample's cards were written in three languages only. A real family's question is in all of them, and
   // its story is shown as it was said when there is no translation.
@@ -290,9 +365,40 @@ export function MemoriesTab({
         </p>
       )}
 
+      {memories.length > 1 && (
+        <div className="flex gap-2">
+          <input
+            value={searchMem}
+            onChange={(e) => setSearchMem(e.target.value)}
+            placeholder="Search title, year, place, or text..."
+            aria-label="Search memories"
+            className={`${FIELD} flex-1`}
+          />
+          <select
+            value={filterMemPerson}
+            onChange={(e) => setFilterMemPerson(e.target.value)}
+            aria-label="Filter memories by person"
+            className="min-h-11 rounded-xl border border-[#E8DCCA] bg-[#FFFBF4] px-2.5 text-xs font-medium text-[#231A14]"
+          >
+            <option value="">All</option>
+            {members.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name.split(" ")[0]}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {memories.length > 0 && filteredMemories.length === 0 && (
+        <p className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-4 text-center text-xs text-[#6E5B4B]">
+          No memories match this filter.
+        </p>
+      )}
+
       {/* Polaroid Memory Cards */}
       <div className="space-y-4">
-        {memories.map((mem) => {
+        {filteredMemories.map((mem) => {
           const member = memberMap.get(mem.memberId);
           const name = member?.name.split(" ")[0];
           const sample = Boolean(mem.illustrationKey);
@@ -323,6 +429,7 @@ export function MemoriesTab({
           return (
             <article
               key={mem.id}
+              data-print-memory={printMemId === mem.id ? "true" : undefined}
               className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3.5"
             >
               {/* Photo or vintage illustration */}
@@ -368,6 +475,26 @@ export function MemoriesTab({
                         Photo
                       </span>
                     ) : null}
+                    <button
+                      type="button"
+                      onClick={() => printKeepsake(mem.id)}
+                      aria-label="Print keepsake postcard"
+                      title="Print or save keepsake postcard"
+                      className="print-hide flex h-11 w-11 items-center justify-center rounded-xl text-[#6E5B4B] hover:bg-[#E8DCCA]/50 hover:text-[#231A14]"
+                    >
+                      <Printer className="h-3.5 w-3.5" />
+                    </button>
+                    {canChange && (
+                      <button
+                        type="button"
+                        onClick={() => startEditMemory(mem)}
+                        aria-label="Edit memory details"
+                        title="Edit memory"
+                        className="print-hide flex h-11 w-11 items-center justify-center rounded-xl text-[#6E5B4B] hover:bg-[#E8DCCA]/50 hover:text-[#231A14]"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                     {!canChange ? null : confirmMemId === mem.id ? (
                       <button
                         type="button"
@@ -375,7 +502,7 @@ export function MemoriesTab({
                           setConfirmMemId(null);
                           onDeleteMemory(mem.id);
                         }}
-                        className="min-h-11 rounded-xl bg-[#C2522D] px-3 text-xs font-bold text-white"
+                        className="print-hide min-h-11 rounded-xl bg-[#C2522D] px-3 text-xs font-bold text-white"
                       >
                         Delete?
                       </button>
@@ -384,13 +511,75 @@ export function MemoriesTab({
                         type="button"
                         onClick={() => setConfirmMemId(mem.id)}
                         aria-label="Delete memory"
-                        className="flex h-11 w-11 items-center justify-center rounded-xl text-[#6E5B4B] hover:bg-[#C2522D]/10 hover:text-[#9F3E1E]"
+                        className="print-hide flex h-11 w-11 items-center justify-center rounded-xl text-[#6E5B4B] hover:bg-[#C2522D]/10 hover:text-[#9F3E1E]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     )}
                   </div>
                 </div>
+
+                {/* Inline Edit Memory form */}
+                {editingMemId === mem.id && (
+                  <div className="print-hide space-y-2 rounded-xl border border-[#DFC9A6] bg-[#FAF6EE] p-3">
+                    <input
+                      value={editMemTitle}
+                      onChange={(e) => setEditMemTitle(e.target.value)}
+                      maxLength={120}
+                      placeholder="Memory title"
+                      aria-label="Memory title"
+                      className={FIELD}
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        value={editMemYear}
+                        onChange={(e) => setEditMemYear(e.target.value)}
+                        maxLength={40}
+                        placeholder="Year (e.g. 1998)"
+                        aria-label="Year"
+                        className={FIELD}
+                      />
+                      <input
+                        value={editMemPlace}
+                        onChange={(e) => setEditMemPlace(e.target.value)}
+                        maxLength={80}
+                        placeholder="Place"
+                        aria-label="Place"
+                        className={FIELD}
+                      />
+                    </div>
+                    <select
+                      value={editMemMemberId}
+                      onChange={(e) => setEditMemMemberId(e.target.value)}
+                      aria-label="Person in memory"
+                      className={FIELD}
+                    >
+                      {members.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
+                    {editMemError && <p className="text-xs font-semibold text-[#9F3E1E]">{editMemError}</p>}
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => saveEditMemory(mem.id)}
+                        disabled={savingMemEdit}
+                        className={`${SMALL} flex-1 justify-center bg-[#2F6B55] text-white`}
+                      >
+                        {savingMemEdit ? "Saving..." : "Save"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingMemId(null)}
+                        className={`${SMALL} bg-[#E8DCCA]/70 text-[#231A14]`}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* OCR text read from card/letter */}
                 {mem.extractedText && (

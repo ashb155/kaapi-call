@@ -2,14 +2,18 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  BellPlus,
+  CheckCheck,
   Loader2,
   Mic,
   Paperclip,
   Radio,
+  Search,
   Send,
   Square,
   Trash2,
   Volume2,
+  X,
 } from "lucide-react";
 import { LANGUAGES } from "@/lib/languages";
 import { playAudioUrl, speakFallback } from "@/lib/audio";
@@ -49,6 +53,8 @@ interface GroupChatTabProps {
   onNotSent: () => void; // a recording is kept, and this tab can't say so because it has closed
   onOpenDrop: () => void;
   onJumpToRadio?: () => void; // left out when there is no radio
+  onNotesUpdated?: (notes: VoiceNote[]) => void;
+  onRemindFromNote?: (note: VoiceNote) => void;
 }
 
 const MOOD_STYLE: Record<string, string> = {
@@ -88,6 +94,8 @@ export function GroupChatTab({
   onNotSent,
   onOpenDrop,
   onJumpToRadio,
+  onNotesUpdated,
+  onRemindFromNote,
 }: GroupChatTabProps) {
   const meId = session.memberId;
   useUnsent();
@@ -108,6 +116,11 @@ export function GroupChatTab({
   }
   const [dynamicTranslations, setDynamicTranslations] = useState<Record<string, string>>({});
   const [notTranslated, setNotTranslated] = useState<Record<string, boolean>>({});
+  const [showFilters, setShowFilters] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterMemberId, setFilterMemberId] = useState("");
+  const [filterMood, setFilterMood] = useState("");
+  const [togglingHeardId, setTogglingHeardId] = useState<string | null>(null);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const composer = useRef<HTMLDivElement | null>(null);
@@ -118,9 +131,40 @@ export function GroupChatTab({
   const audioElRef = useRef<HTMLAudioElement | null>(null);
 
   const memberMap = useMemo(() => new Map(members.map((m) => [m.id, m])), [members]);
+  const hasActiveFilter = Boolean(searchQuery.trim() || filterMemberId || filterMood);
   // Show chat oldest -> newest
-  const chronological = useMemo(() => [...notes].reverse(), [notes]);
+  const chronological = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return [...notes].reverse().filter((n) => {
+      if (filterMemberId && n.memberId !== filterMemberId) return false;
+      if (filterMood && n.mood !== filterMood) return false;
+      if (!q) return true;
+      const name = memberMap.get(n.memberId)?.name.toLowerCase() ?? "";
+      const tr = Object.values(n.translations ?? {}).join(" ").toLowerCase();
+      return (
+        n.originalTranscript.toLowerCase().includes(q) ||
+        n.englishSummary.toLowerCase().includes(q) ||
+        name.includes(q) ||
+        tr.includes(q)
+      );
+    });
+  }, [notes, searchQuery, filterMemberId, filterMood, memberMap]);
   const sender = memberMap.get(senderId) || members[0];
+
+  async function handleToggleHeard(noteId: string) {
+    if (togglingHeardId === noteId) return;
+    setTogglingHeardId(noteId);
+    try {
+      const res = await fetchAs(senderId, `/api/voice-note/${noteId}/heard`, { method: "POST" });
+      const d = await res.json();
+      if (!res.ok || !Array.isArray(d.notes)) throw new Error();
+      onNotesUpdated?.(d.notes);
+    } catch {
+      problemWith("Couldn't update that right now. Please try again.");
+    } finally {
+      setTogglingHeardId(null);
+    }
+  }
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -312,10 +356,87 @@ export function GroupChatTab({
         </button>
       )}
 
+      {/* Compact search & filter controls */}
+      {notes.length > 0 && (
+        <div className="mb-2.5 shrink-0 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setShowFilters((v) => !v)}
+              aria-expanded={showFilters}
+              className={`inline-flex min-h-9 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold transition ${
+                hasActiveFilter || showFilters
+                  ? "border-[#231A14] bg-[#231A14] text-[#FAF5EC]"
+                  : "border-[#E8DCCA] bg-[#FFFBF4] text-[#6E5B4B]"
+              }`}
+            >
+              <Search className="h-3.5 w-3.5" />
+              {hasActiveFilter ? `Filtered (${chronological.length})` : "Filter notes"}
+            </button>
+            {hasActiveFilter && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery("");
+                  setFilterMemberId("");
+                  setFilterMood("");
+                }}
+                className="inline-flex min-h-9 items-center gap-1 rounded-xl px-2 text-[11px] font-semibold text-[#9F3E1E]"
+              >
+                <X className="h-3 w-3" />
+                Clear
+              </button>
+            )}
+          </div>
+          {showFilters && (
+            <div className="space-y-2 rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-2.5">
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search notes, names, or translations..."
+                aria-label="Search voice notes"
+                className="min-h-10 w-full rounded-xl border border-[#E8DCCA] bg-[#FAF6EE] px-3 text-xs text-[#231A14] focus:border-[#2F6B55] focus:outline-none"
+              />
+              <div className="flex flex-wrap gap-1.5">
+                <select
+                  value={filterMemberId}
+                  onChange={(e) => setFilterMemberId(e.target.value)}
+                  aria-label="Filter by family member"
+                  className="min-h-9 rounded-xl border border-[#E8DCCA] bg-[#FAF6EE] px-2.5 text-[11px] font-medium text-[#231A14]"
+                >
+                  <option value="">Everyone</option>
+                  {members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name.split(" ")[0]}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={filterMood}
+                  onChange={(e) => setFilterMood(e.target.value)}
+                  aria-label="Filter by mood"
+                  className="min-h-9 rounded-xl border border-[#E8DCCA] bg-[#FAF6EE] px-2.5 text-[11px] font-medium text-[#231A14]"
+                >
+                  <option value="">All moods</option>
+                  <option value="warm">Warm</option>
+                  <option value="worried">Worried</option>
+                  <option value="tired">Tired</option>
+                  <option value="celebrating">Celebrating</option>
+                  <option value="nostalgic">Nostalgic</option>
+                </select>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Scrollable Chat Thread */}
       <div className="no-scrollbar flex-1 space-y-3 overflow-y-auto pb-4 pr-0.5">
         {notes.length === 0 && (
           <p className="pt-10 text-center text-sm text-[#6E5B4B]">No notes yet. Send the first one below.</p>
+        )}
+        {notes.length > 0 && chronological.length === 0 && (
+          <p className="pt-8 text-center text-xs text-[#6E5B4B]">No notes match this filter.</p>
         )}
         {chronological.map((note) => {
           const member = memberMap.get(note.memberId);
@@ -508,6 +629,41 @@ export function GroupChatTab({
                     </div>
                     <span className="text-[9px] text-[#6E5B4B]">{formatTime(note.createdAt)}</span>
                   </div>
+
+                  {/* Quiet actions: Heard acknowledgment + 1-tap Remind */}
+                  {note.status === "ready" && (
+                    <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 border-t border-[#E8DCCA]/60 pt-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleHeard(note.id)}
+                        disabled={togglingHeardId === note.id}
+                        aria-pressed={(note.heardBy ?? []).includes(senderId)}
+                        className={`inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition ${
+                          (note.heardBy ?? []).includes(senderId)
+                            ? "bg-[#2F6B55]/12 text-[#225241]"
+                            : "text-[#6E5B4B] hover:bg-[#E8DCCA]/50"
+                        }`}
+                      >
+                        <CheckCheck className="h-3.5 w-3.5" />
+                        {(note.heardBy ?? []).length > 0
+                          ? `Heard by ${(note.heardBy ?? [])
+                              .map((id) => memberMap.get(id)?.name.split(" ")[0])
+                              .filter(Boolean)
+                              .join(", ")}`
+                          : "Mark heard"}
+                      </button>
+                      {onRemindFromNote && !isMine && (
+                        <button
+                          type="button"
+                          onClick={() => onRemindFromNote(note)}
+                          className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-[#6E5B4B] hover:bg-[#E8DCCA]/50 hover:text-[#231A14]"
+                        >
+                          <BellPlus className="h-3.5 w-3.5" />
+                          Remind
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             </React.Fragment>

@@ -119,6 +119,11 @@ export function KaapiCallApp() {
   const [appMode, setAppMode] = useState<"live" | "demo">("demo");
   const [dropOpen, setDropOpen] = useState(false);
   const [familyOpen, setFamilyOpen] = useState(false);
+  const [prefillReminder, setPrefillReminder] = useState<{
+    memberId: string;
+    title: string;
+    key: number;
+  } | null>(null);
 
   const [loading, setLoading] = useState(true); // until the family's real data has arrived once
   const [loadFailed, setLoadFailed] = useState(false);
@@ -760,6 +765,8 @@ export function KaapiCallApp() {
                   onDeleteNote={handleDeleteNote}
                   onRetryNote={handleRetryNote}
                   onSay={say}
+                  prefillReminder={prefillReminder}
+                  onClearPrefillReminder={() => setPrefillReminder(null)}
                   onRemindersChanged={mine((updated, msg) => {
                     setReminders(updated);
                     hydrateFromBackend();
@@ -785,6 +792,16 @@ export function KaapiCallApp() {
                   onRetryNote={handleRetryNote}
                   onOpenDrop={() => setDropOpen(true)}
                   onJumpToRadio={canRadio ? () => setTab("radio") : undefined}
+                  onNotesUpdated={mine((updatedNotes) => setNotes(updatedNotes))}
+                  onRemindFromNote={(note) => {
+                    const summary = (note.englishSummary || note.originalTranscript || "").trim();
+                    setPrefillReminder({
+                      memberId: note.memberId,
+                      title: summary ? `Follow up: ${summary}`.slice(0, 140) : "Check in",
+                      key: Date.now(),
+                    });
+                    setTab("today");
+                  }}
                 />
               )}
 

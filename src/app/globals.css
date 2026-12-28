@@ -117,3 +117,29 @@ body {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* Printable Memory Keepsake postcard */
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+  body.printing-memory * {
+    visibility: hidden;
+  }
+  body.printing-memory [data-print-memory="true"],
+  body.printing-memory [data-print-memory="true"] * {
+    visibility: visible;
+  }
+  body.printing-memory [data-print-memory="true"] {
+    position: fixed;
+    inset: 24px;
+    height: fit-content;
+    border: 1px solid #d5c3a8 !important;
+    background: #fffbf4 !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+  body.printing-memory [data-print-memory="true"] .print-hide {
+    display: none !important;
+  }
+}

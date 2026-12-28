@@ -297,6 +297,7 @@ function initSchema(db: DatabaseSync): void {
     "call_logs ADD COLUMN caller_id TEXT NOT NULL DEFAULT ''",
     "call_reminders ADD COLUMN caller_id TEXT NOT NULL DEFAULT ''", // whose recap it came from
     "voice_notes ADD COLUMN sender_id TEXT NOT NULL DEFAULT ''", // whose link sent it. member_id is who speaks.
+    "voice_notes ADD COLUMN heard_by_json TEXT NOT NULL DEFAULT '[]'", // member IDs who tapped Heard
     "memories ADD COLUMN story_id TEXT", // made on the phone, so a story sent twice is saved once
   ]) {
     try {
@@ -516,6 +517,14 @@ function rowToNote(r: Record<string, unknown>): VoiceNote {
     failReason: r.fail_reason ? (String(r.fail_reason) as VoiceNote["failReason"]) : undefined,
     processingStartedAt: r.processing_started_at ? String(r.processing_started_at) : undefined,
     quoteTranslations: readingOf(r)?.quoteTranslations ?? {},
+    heardBy: (() => {
+      try {
+        const parsed = JSON.parse(String(r.heard_by_json || "[]"));
+        return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+      } catch {
+        return [];
+      }
+    })(),
   };
 }
 
@@ -1457,6 +1466,66 @@ export function deleteVoiceNote(familyId: string, noteId: string): { deleted: bo
   db.prepare("DELETE FROM voice_notes WHERE family_id = ? AND id = ?").run(familyId, noteId);
   emitLiveUpdate(familyId, "notes");
   return { deleted: true, urls: note.audioUrl ? [note.audioUrl, ...clips] : clips };
+}
+
+export function toggleNoteHeard(
+  familyId: string,
+  noteId: string,
+  memberId: string
+): string[] | null {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT heard_by_json FROM voice_notes WHERE family_id = ? AND id = ?")
+    .get(familyId, noteId) as { heard_by_json?: string } | undefined;
+  if (!row) return null;
+
+  let current: string[] = [];
+  try {
+    const parsed = JSON.parse(String(row.heard_by_json || "[]"));
+    if (Array.isArray(parsed)) current = parsed.filter((x): x is string => typeof x === "string");
+  } catch {
+    current = [];
+  }
+  const next = current.includes(memberId)
+    ? current.filter((id) => id !== memberId)
+    : [...current, memberId];
+  db.prepare("UPDATE voice_notes SET heard_by_json = ? WHERE family_id = ? AND id = ?").run(
+    JSON.stringify(next),
+    familyId,
+    noteId
+  );
+  emitLiveUpdate(familyId, "notes");
+  return next;
+}
+
+export function updateMemory(
+  familyId: string,
+  memoryId: string,
+  patch: { title?: string; yearLabel?: string; placeLabel?: string; memberId?: string }
+): MemoryItem | null {
+  const existing = getMemory(familyId, memoryId);
+  if (!existing) return null;
+
+  const title =
+    typeof patch.title === "string" && patch.title.trim()
+      ? patch.title.trim().slice(0, 120)
+      : existing.title;
+  const yearLabel =
+    patch.yearLabel !== undefined ? patch.yearLabel.trim().slice(0, 40) : existing.yearLabel;
+  const placeLabel =
+    patch.placeLabel !== undefined ? patch.placeLabel.trim().slice(0, 80) : existing.placeLabel;
+  const memberId =
+    typeof patch.memberId === "string" && patch.memberId.trim()
+      ? patch.memberId.trim()
+      : existing.memberId;
+
+  getDb()
+    .prepare(
+      "UPDATE memories SET title = ?, year_label = ?, place_label = ?, member_id = ? WHERE family_id = ? AND id = ?"
+    )
+    .run(title, yearLabel, placeLabel, memberId, familyId, memoryId);
+  emitLiveUpdate(familyId, "memories");
+  return getMemory(familyId, memoryId);
 }
 
 /** Deletes a card and everything made from it. The files at `urls` are the caller's to delete. */
