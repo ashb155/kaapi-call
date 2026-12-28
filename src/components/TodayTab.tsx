@@ -4,7 +4,7 @@ import React, { useLayoutEffect, useRef, useState } from "react";
 import { Bell, CalendarPlus, Check, Mic, Plus, Radio, Trash2 } from "lucide-react";
 import { getDaysUntilSundayLabel, LANGUAGES } from "@/lib/languages";
 import { fetchAs, newId, useDraft } from "@/lib/drafts";
-import { downloadReminderIcs, formatReminderWhen } from "@/lib/reminders";
+import { downloadFamilyScheduleIcs, downloadReminderIcs, formatReminderWhen } from "@/lib/reminders";
 import { canUse } from "@/lib/features";
 import { TOO_LONG } from "@/lib/note-length";
 import { useUnsent } from "@/lib/phone-store";
@@ -419,15 +419,27 @@ export function TodayTab({
             Reminders
           </h2>
           {others.length > 0 && (
-            <button
-              type="button"
-              aria-expanded={showAddRem}
-              onClick={() => setShowAddRem((v) => !v)}
-              className={`${BUTTON} bg-[#231A14] text-[#FAF5EC]`}
-            >
-              <Plus className="h-4 w-4" />
-              Add
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => downloadFamilyScheduleIcs(members, meId)}
+                aria-label="Export family call schedule to calendar"
+                title="Add recurring call schedule & Sunday Radio to phone calendar"
+                className={QUIET}
+              >
+                <CalendarPlus className="h-4 w-4" />
+                Calendar
+              </button>
+              <button
+                type="button"
+                aria-expanded={showAddRem}
+                onClick={() => setShowAddRem((v) => !v)}
+                className={`${BUTTON} bg-[#231A14] text-[#FAF5EC]`}
+              >
+                <Plus className="h-4 w-4" />
+                Add
+              </button>
+            </div>
           )}
         </div>
 
