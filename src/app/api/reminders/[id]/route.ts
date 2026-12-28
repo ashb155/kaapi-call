@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { deleteReminder, getFullState, updateReminder } from "@/lib/db";
+import { deleteReminder, getFullState, getMemberById, updateReminder } from "@/lib/db";
 import { privateRoute } from "@/lib/session";
 import type { CallReminder } from "@/lib/types";
 import { reminderDate } from "@/lib/when";
@@ -10,6 +10,9 @@ export const PATCH = privateRoute({ body: "json" }, async ({ session, params: { 
       status?: CallReminder["status"];
       snoozeHours?: number;
       dueAt?: string;
+      title?: string;
+      recurrence?: CallReminder["recurrence"];
+      memberId?: string;
     };
 
     const moveTo =
@@ -22,7 +25,23 @@ export const PATCH = privateRoute({ body: "json" }, async ({ session, params: { 
     if (body.status && !["pending", "done"].includes(body.status)) {
       return NextResponse.json({ error: "A reminder is either waiting or done." }, { status: 400 });
     }
-    const updated = updateReminder(session.familyId, id, { status: body.status, dueAt: due?.toISOString() });
+    if (body.recurrence && !["once", "daily", "weekly"].includes(body.recurrence)) {
+      return NextResponse.json({ error: "Choose once, daily or weekly." }, { status: 400 });
+    }
+    if (body.title !== undefined && !String(body.title).trim()) {
+      return NextResponse.json({ error: "Reminder title is required." }, { status: 400 });
+    }
+    if (body.memberId !== undefined && !getMemberById(session.familyId, String(body.memberId))) {
+      return NextResponse.json({ error: "Family member not found" }, { status: 404 });
+    }
+
+    const updated = updateReminder(session.familyId, id, {
+      status: body.status,
+      dueAt: due?.toISOString(),
+      title: body.title,
+      recurrence: body.recurrence,
+      memberId: body.memberId,
+    });
     if (!updated) {
       return NextResponse.json({ error: "Reminder not found" }, { status: 404 });
     }

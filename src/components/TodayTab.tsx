@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useLayoutEffect, useRef, useState } from "react";
-import { Bell, CalendarPlus, Check, Mic, Plus, Radio, Trash2 } from "lucide-react";
+import { Bell, CalendarPlus, Check, Mic, Pencil, Plus, Radio, Trash2, X } from "lucide-react";
 import { getDaysUntilSundayLabel, LANGUAGES } from "@/lib/languages";
 import { fetchAs, newId, useDraft } from "@/lib/drafts";
 import { downloadFamilyScheduleIcs, downloadReminderIcs, formatReminderWhen } from "@/lib/reminders";
@@ -134,6 +134,59 @@ export function TodayTab({
   const [remRecurrence, setRemRecurrence] = useState<CallReminder["recurrence"]>("once");
   const [savingRem, setSavingRem] = useState(false);
   const [remError, setRemError, tries] = useProblem();
+
+  // Inline reminder edit state
+  const [editingRemId, setEditingRemId] = useState<string | null>(null);
+  const [editMemberId, setEditMemberId] = useState("");
+  const [editTitle, setEditTitle] = useState("");
+  const [editWhen, setEditWhen] = useState("");
+  const [editRecurrence, setEditRecurrence] = useState<CallReminder["recurrence"]>("once");
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError, editTries] = useProblem();
+
+  function toLocalInput(iso: string): string {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function startEditReminder(rem: CallReminder) {
+    setEditingRemId(rem.id);
+    setEditMemberId(rem.memberId);
+    setEditTitle(rem.title);
+    setEditWhen(toLocalInput(rem.dueAt));
+    setEditRecurrence(rem.recurrence);
+    setEditError(null);
+  }
+
+  async function handleSaveEditReminder(id: string) {
+    if (!editTitle.trim()) return setEditError("Write what to ask about first.");
+    const parsed = new Date(editWhen);
+    if (!editWhen || Number.isNaN(parsed.getTime())) return setEditError("Pick a valid date and time.");
+    setSavingEdit(true);
+    setEditError(null);
+    try {
+      const res = await fetchAs(meId, `/api/reminders/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          memberId: editMemberId,
+          title: editTitle.trim(),
+          dueAt: parsed.toISOString(),
+          recurrence: editRecurrence,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok || !Array.isArray(d.reminders)) throw new Error(d.error || "Could not update reminder.");
+      onRemindersChanged(d.reminders, "Reminder updated");
+      setEditingRemId(null);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : "The reminder wasn't updated. Please try again.");
+    } finally {
+      setSavingEdit(false);
+    }
+  }
 
   const memberMap = new Map(members.map((m) => [m.id, m]));
   const others = members.filter((m) => m.id !== meId); // I never need to call myself
@@ -528,6 +581,76 @@ export function TodayTab({
         {pendingReminders.map((rem) => {
           const member = memberMap.get(rem.memberId);
           const from = recapSource(rem, meId, members);
+          if (editingRemId === rem.id) {
+            return (
+              <div key={rem.id} className="space-y-2.5 rounded-2xl border border-[#DFC9A6] bg-[#FFFBF4] p-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold text-[#2F6B55]">Edit reminder</p>
+                  <button
+                    type="button"
+                    onClick={() => setEditingRemId(null)}
+                    aria-label="Cancel editing reminder"
+                    className={QUIET}
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    value={editMemberId}
+                    onChange={(e) => setEditMemberId(e.target.value)}
+                    aria-label="Who to call"
+                    className={FIELD}
+                  >
+                    {others.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={editRecurrence}
+                    onChange={(e) => setEditRecurrence(e.target.value as CallReminder["recurrence"])}
+                    aria-label="How often"
+                    className={FIELD}
+                  >
+                    <option value="once">Once</option>
+                    <option value="daily">Daily</option>
+                    <option value="weekly">Weekly</option>
+                  </select>
+                </div>
+                <input
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  maxLength={140}
+                  placeholder="What to ask about"
+                  aria-label="Reminder title"
+                  className={`${FIELD} w-full`}
+                />
+                <input
+                  type="datetime-local"
+                  value={editWhen}
+                  onChange={(e) => setEditWhen(e.target.value)}
+                  aria-label="Date and time, in your own time"
+                  className={`${FIELD} w-full`}
+                />
+                {editError && <Problem key={editTries}>{editError}</Problem>}
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSaveEditReminder(rem.id)}
+                    disabled={savingEdit}
+                    className={`${BUTTON} flex-1 bg-[#2F6B55] text-white`}
+                  >
+                    {savingEdit ? "Saving..." : "Save"}
+                  </button>
+                  <button type="button" onClick={() => setEditingRemId(null)} className={QUIET}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            );
+          }
           return (
             <div key={rem.id} className="rounded-2xl border border-[#E8DCCA] bg-[#FFFBF4] p-3">
               <p className="text-xs font-semibold text-[#2F6B55]">
@@ -548,6 +671,15 @@ export function TodayTab({
                 </button>
                 <button type="button" onClick={() => handleReminderAction(rem.id, "snooze")} className={QUIET}>
                   In 3 hours
+                </button>
+                <button
+                  type="button"
+                  onClick={() => startEditReminder(rem)}
+                  aria-label="Edit reminder"
+                  title="Edit reminder"
+                  className={QUIET}
+                >
+                  <Pencil className="h-4 w-4" />
                 </button>
                 <button
                   type="button"

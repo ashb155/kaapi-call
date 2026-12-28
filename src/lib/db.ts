@@ -1544,7 +1544,13 @@ export function createReminder(familyId: string, input: {
 export function updateReminder(
   familyId: string,
   id: string,
-  patch: { status?: CallReminder["status"]; dueAt?: string }
+  patch: {
+    status?: CallReminder["status"];
+    dueAt?: string;
+    title?: string;
+    recurrence?: CallReminder["recurrence"];
+    memberId?: string;
+  }
 ): CallReminder | null {
   const db = getDb();
   const existing = db
@@ -1554,12 +1560,23 @@ export function updateReminder(
 
   const status = patch.status || (String(existing.status) as CallReminder["status"]);
   let dueAt = patch.dueAt || String(existing.due_at);
+  const title =
+    typeof patch.title === "string" && patch.title.trim()
+      ? patch.title.trim().slice(0, 140)
+      : String(existing.title);
+  const memberId =
+    typeof patch.memberId === "string" && patch.memberId.trim()
+      ? patch.memberId.trim()
+      : String(existing.member_id);
 
   // If a recurring reminder is marked done, roll it forward automatically
-  const recurrence = String(existing.recurrence) as CallReminder["recurrence"];
+  const recurrence: CallReminder["recurrence"] =
+    patch.recurrence && ["once", "daily", "weekly"].includes(patch.recurrence)
+      ? patch.recurrence
+      : (String(existing.recurrence) as CallReminder["recurrence"]);
   let finalStatus = status;
   if (status === "done" && recurrence !== "once") {
-    const zone = getMemberById(familyId, String(existing.member_id))?.timezone;
+    const zone = getMemberById(familyId, memberId)?.timezone;
     const due = new Date(dueAt);
     const now = new Date();
     // With a date nobody can read, it counts as due now
@@ -1568,18 +1585,15 @@ export function updateReminder(
     finalStatus = "pending";
   }
 
-  db.prepare("UPDATE call_reminders SET status = ?, due_at = ? WHERE family_id = ? AND id = ?").run(
-    finalStatus,
-    dueAt,
-    familyId,
-    id
-  );
+  db.prepare(
+    "UPDATE call_reminders SET status = ?, due_at = ?, title = ?, recurrence = ?, member_id = ? WHERE family_id = ? AND id = ?"
+  ).run(finalStatus, dueAt, title, recurrence, memberId, familyId, id);
   emitLiveUpdate(familyId, "reminders");
 
   return {
     id: String(existing.id),
-    memberId: String(existing.member_id),
-    title: String(existing.title),
+    memberId,
+    title,
     dueAt,
     recurrence,
     status: finalStatus,

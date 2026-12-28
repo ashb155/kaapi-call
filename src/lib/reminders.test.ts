@@ -1,6 +1,26 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
 import { buildFamilyScheduleIcs } from "./reminders";
+
+let tmpDir = "";
+let db: typeof import("./db");
+
+before(async () => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kaapi-reminders-"));
+  process.env.DATA_DIR = tmpDir;
+  db = await import("./db");
+});
+
+after(() => {
+  try {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  } catch {
+    // Windows SQLite handle cleanup
+  }
+});
 
 const NOW = new Date("2026-12-28T10:00:00.000Z"); // 15:30 IST on Monday
 
@@ -49,4 +69,42 @@ test("buildFamilyScheduleIcs moves past evening to tomorrow and handles empty ot
   const solo = buildFamilyScheduleIcs([], "me", late);
   assert.ok(solo.includes("UID:sunday-radio@kaapiandcall.local"));
   assert.ok(!solo.includes("UID:schedule-"));
+});
+
+test("updateReminder edits title, recurrence, memberId, and dueAt safely inside one family", () => {
+  const sample = db.createSampleCopy();
+  assert.ok(sample);
+  const members = db.getMembers(sample.familyId);
+  const ajji = members.find((m) => m.name.toLowerCase().includes("ajji")) ?? members[0];
+  const papa = members.find((m) => m.name.toLowerCase().includes("papa")) ?? members[1];
+
+  const created = db.createReminder(sample.familyId, {
+    memberId: ajji.id,
+    title: "Ask about knee pain",
+    dueAt: "2026-12-29T13:00:00.000Z",
+    recurrence: "once",
+    source: "manual",
+  });
+
+  const edited = db.updateReminder(sample.familyId, created.id, {
+    title: "  Ask about the clinic visit  ",
+    recurrence: "weekly",
+    memberId: papa.id,
+    dueAt: "2026-12-30T14:00:00.000Z",
+  });
+  assert.ok(edited);
+  assert.equal(edited.title, "Ask about the clinic visit");
+  assert.equal(edited.recurrence, "weekly");
+  assert.equal(edited.memberId, papa.id);
+  assert.equal(edited.dueAt, "2026-12-30T14:00:00.000Z");
+
+  // Cannot edit a reminder belonging to another family
+  assert.equal(db.updateReminder("other-family", created.id, { title: "Nope" }), null);
+
+  // Marking the edited weekly reminder done rolls it forward and keeps it pending
+  const done = db.updateReminder(sample.familyId, created.id, { status: "done" });
+  assert.ok(done);
+  assert.equal(done.status, "pending");
+  assert.equal(done.title, "Ask about the clinic visit");
+  assert.ok(new Date(done.dueAt).getTime() > new Date("2026-12-30T14:00:00.000Z").getTime());
 });
