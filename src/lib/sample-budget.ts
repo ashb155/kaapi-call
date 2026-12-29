@@ -31,15 +31,22 @@ export function overBudget(
   what: "notes" | "characters" | "memories" | "questions",
   { words = "", audio }: { words?: string; audio?: Blob } = {}
 ): NextResponse | null {
-  // Memories are the one thing real families have a share of. A sample's cards are only looked at.
   if (what === "memories") {
-    if (session.kind === "sample") return NextResponse.json({ error: "A sample's memories can only be looked at." }, { status: 403 });
+    if (session.kind === "sample") {
+      return spendInSample(session.familyId, "sample_memories", 1)
+        ? NextResponse.json({ error: "This demo has used its 5 memory readings. You can still look around." }, { status: 429 })
+        : null;
+    }
     return spendInSample(session.familyId, what, 1)
       ? NextResponse.json({ error: "Your family has used its 20 readings for today. Try again tomorrow." }, { status: 429 })
       : null;
   }
   if (what === "questions") {
-    if (session.kind === "sample") return NextResponse.json({ error: "Ask isn't open in the sample." }, { status: 403 });
+    if (session.kind === "sample") {
+      return spendInSample(session.familyId, "sample_questions", 1)
+        ? NextResponse.json({ error: "This demo has asked its 5 questions. You can still look around." }, { status: 429 })
+        : null;
+    }
     return spendInSample(session.familyId, what, 1)
       ? NextResponse.json({ error: "Your family has asked its 20 questions for today. Try again tomorrow." }, { status: 429 })
       : null;

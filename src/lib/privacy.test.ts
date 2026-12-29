@@ -257,12 +257,15 @@ test("a live stream ends once its link is reset, or its person is removed", asyn
   assert.equal((await call("api/state", { cookie: second })).status, 401);
 });
 
-test("real family gets 403 from episode, and a sample gets 403 from ask", async () => {
+test("real family gets 403 from episode, and a sample is capped at 5 Ask questions", async () => {
   const { a } = await twoFamilies();
   const sample = cookieFrom(await call("api/families", { json: { sample: true } }));
   sarvamCalls = [];
   assert.equal((await call("api/episode", { cookie: a.cookie, json: { language: "en-IN" } })).status, 403);
-  assert.equal((await call("api/ask", { cookie: sample, form: { question: "How is Ajji?" } })).status, 403);
+  assert.deepEqual(sarvamCalls, []);
+  const sampleSession = db.sessionForToken(sample.replace(/^kc_session=/, ""))!;
+  for (let i = 0; i < 5; i++) assert.equal(db.spendInSample(sampleSession.familyId, "sample_questions", 1), null);
+  assert.equal((await call("api/ask", { cookie: sample, form: { question: "How is Ajji?" } })).status, 429);
   assert.deepEqual(sarvamCalls, []);
 });
 

@@ -10,14 +10,14 @@ Built for the Sarvam AI Year-End Hackathon 2026 (Resolution 06, Call Family More
 
 | Part | Real family | Open demo |
 |---|---|---|
-| **Group** (voice-note chat) | Open | Open |
+| **Group** (voice-note chat) | Open | Open (10 notes/demo) |
 | **Radar** (who to call) | Open | Open |
-| **Elder page** (`/elder`, one big button) | Open | Not in the demo: it needs a private link |
-| **Radio** (Sunday show) | Open: the family's own recordings | Look only (made-up sample show) |
-| **Memories** (photo wall) | Open: your own photos, letters and spoken stories | Look only (sample cards) |
-| **Ask Your Family** | Open: answers from your family's own notes, with sources | Off |
+| **Elder page** (`/elder`, one big button) | Open | Needs a private link |
+| **Radio** (Sunday show) | Open: the family's own recordings | Sample show preview |
+| **Memories** (photo wall + OCR + stories) | Open (20 readings/day) | Open (5 readings/demo) |
+| **Ask Your Family** | Open (20 questions/day) | Open (5 questions/demo) |
 
-Ask is switched off in the demo (`src/lib/features.ts`). In the demo, Radio and Memories can only be looked at. The demo's show is a made-up sample.
+Each **Open demo** visitor gets an isolated 24-hour family with strict per-demo and daily caps so Sarvam credits stay protected with zero sign-up or password needed.
 
 ---
 
@@ -27,12 +27,12 @@ Many people stop calling family, not because they stop caring, but because of la
 
 ## What the app does
 
-- **Group.** A family chat of voice notes. Each note shows its text, translated into the family's languages, and plays as audio.
-- **Radar.** One card per person, with their own words and every worry since the last call. Buttons: **Listen**, **Call now**, **We spoke**, **No answer** and **Undo**. After a call, add a recap by voice or by typing it. Reminders come at each person's local time. Reminders can repeat once, daily or weekly, and can be snoozed for 3 hours.
+- **Group.** A family chat of voice notes. Each note shows its text, translated into the family's languages, and plays as audio. Includes search/filters (keyword, person, mood), quiet **Mark heard** acknowledgments synced live, and a 1-tap **Remind** shortcut to Radar.
+- **Radar.** One card per person, with their own words and every worry since the last call. Buttons: **Listen**, **Call now**, **We spoke**, **No answer** and **Undo**. After a call, add a recap by voice or by typing it. Reminders come at each person's local time, support inline **Edit**, **Completed / Reopen**, **Once / Daily / Weekly** rollover, 3-hour snooze, and a **Calendar** `.ics` export for the whole family's recurring call schedule + Sunday Radio ritual.
 - **Elder page.** Each person has a private link to their family. The elder page has one big button. Tap it to start recording, and tap again to stop and send. What is said is kept on the phone while recording.
 - **Radio.** A real family's show plays their own recordings from the last 7 days, up to 3, with a few fixed lines between them. Where a note is in another language, its translation follows, labelled and read by the app. No AI writes a script, and the show is not stored. The demo's show is a made-up sample to look at.
-- **Memories.** An archive for old photos and letters, each with a story in the person's own voice. The recording is saved before it is read, and the question on a card is a fixed line. Writing on a photo is read only if you tick **It has writing on it**. Each family gets 20 readings (photos' writing and stories together) in 24 hours.
-- **Ask.** Type or say a question about your family. The answer is written by AI only from your family's people, Radar, notes, recaps, reminders and memories, and shows up to 3 of them with the saved words. If they don't say, it says it doesn't know. Questions and answers are not saved. Each family gets 20 questions in 24 hours.
+- **Memories.** An archive for old photos and letters, each with a story in the person's own voice. Includes search/person filtering, inline **Edit**, and a **Print Keepsake** postcard view. The recording is saved before it is read, and the question on a card is a fixed line. Writing on a photo is read only if you tick **It has writing on it**. Each real family gets 20 readings a day (Open demo gets 5).
+- **Ask.** Type or say a question about your family. The answer is written by AI only from your family's people, Radar, notes, recaps, reminders and memories, and shows up to 3 of them with the saved words. If they don't say, it says it doesn't know. Questions and answers are not saved. Each real family gets 20 questions a day (Open demo gets 5).
 
 Every note is saved before it is read. If a Sarvam call fails, the app says so and offers **Try again**. It never shows made-up text.
 

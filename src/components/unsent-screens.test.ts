@@ -366,7 +366,8 @@ test("no recorder of its own, without the 25 seconds, can be reached in a sample
     session: sample, members: [ajji], radar: [], notes: [], callLogs: [], reminders: [], stats: null, displayLang: "en-IN", seniorMode: false,
     onOpenDrop: none, onOpenFamily: none, onData: none, onDeleteNote: none, onRetryNote: none, onRemindersChanged: none, onSay: none,
   });
-  assert.equal(today.some((e) => e.type === AskFamilyBar), false);
+  // Ask is now open in the sample (capped at 5/demo) and uses useRecorder, not a raw MediaRecorder
+  assert.equal(today.some((e) => e.type === AskFamilyBar), true);
 
   // A button that records has a microphone on it
   const radio = (kind: "real" | "sample") =>
@@ -381,5 +382,5 @@ test("no recorder of its own, without the 25 seconds, can be reached in a sample
     });
   const mic = (all: { type: unknown }[]) => all.some((e) => e.type === Mic);
   assert.deepEqual([mic(radio("real")), mic(radio("sample"))], [true, false]);
-  assert.deepEqual([mic(memories(true)), mic(memories(canUse(sample, "memories", "change")))], [true, false]);
+  assert.deepEqual([mic(memories(true)), mic(memories(canUse(sample, "memories", "change")))], [true, true]);
 });

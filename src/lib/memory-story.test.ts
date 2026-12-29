@@ -176,7 +176,10 @@ test("20 readings a day for each family, and the recording is kept after that", 
   const { overBudget } = await import("./sample-budget");
   assert.equal(overBudget(session, "memories")?.status, 429);
   assert.equal(overBudget(session, "notes"), null);
-  assert.equal(overBudget({ ...session, kind: "sample" }, "memories")?.status, 403);
+  // Sample demo now allows up to 5 memory readings before returning 429
+  const sampleSession = { ...session, familyId: `sample-${familyId}`, kind: "sample" as const };
+  for (let i = 0; i < 5; i++) assert.equal(overBudget(sampleSession, "memories"), null);
+  assert.equal(overBudget(sampleSession, "memories")?.status, 429);
 });
 
 test("deleting a card, or its person, takes the photo, recording and clips", async () => {

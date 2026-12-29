@@ -36,9 +36,14 @@ const HOUR_MS = 3600_000;
 const COPY_MS = 24 * HOUR_MS; // how long a copy lasts
 const COPIES_A_DAY = 200;
 /** What samples may use of Sarvam in 24 hours: one copy, and all of them together. SAMPLE_NOTES_A_DAY changes the 40. */
-const SAMPLE_SHARE = { notes: { copy: 10, day: 40 }, characters: { copy: 8000, day: 40_000 },
-  // Real families only: each family's own count, and no total for all of them
-  memories: { copy: 20, day: Infinity }, questions: { copy: 20, day: Infinity } };
+const SAMPLE_SHARE = {
+  notes: { copy: 10, day: 40 },
+  characters: { copy: 8000, day: 40_000 },
+  memories: { copy: 20, day: Infinity },
+  questions: { copy: 20, day: Infinity },
+  sample_memories: { copy: 5, day: 20 },
+  sample_questions: { copy: 5, day: 20 },
+};
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 
 const SAMPLE_ZONE = "Asia/Kolkata"; // all of them live in India

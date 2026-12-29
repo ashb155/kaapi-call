@@ -217,13 +217,10 @@ test("one copy's live updates never reach another", async () => {
   assert.doesNotMatch(heard[b.cookie], /"topic":"notes"/);
 });
 
-test("a sample can't make a show, add a photo or give out links", async () => {
+test("a sample can't make a show or give out links", async () => {
   const { cookie, id } = await visit();
   for (const answer of [
     call("api/episode", { cookie, json: {} }),
-    call("api/memory", { cookie, form: { title: "x" } }),
-    call("api/memory-story", { cookie, form: { memoryId: "x" } }),
-    call("api/ask", { cookie, json: { question: "x" } }),
     call("api/links", { cookie, json: { memberId: id("Ajji") } }),
     call("api/members/[id]", { cookie, method: "PATCH", json: { role: "elder" }, params: { id: id("Ajji") } }),
   ]) {
@@ -541,7 +538,11 @@ const MB = 1024 * 1024;
 const speak = (cookie: string, text: string, more = {}) => call("api/tts", { cookie, json: { text, ...more } });
 const translate = (cookie: string, text: string, sourceLang = "en-IN") =>
   call("api/translate", { cookie, json: { text, sourceLang, targetLang: "hi-IN" } });
-const spend = (familyId: string, what: "notes" | "characters", amount: number) =>
+const spend = (
+  familyId: string,
+  what: "notes" | "characters" | "sample_memories" | "sample_questions",
+  amount: number
+) =>
   sql.prepare("INSERT INTO sample_costs (family_id, at, what, amount) VALUES (?, ?, ?, ?)").run(familyId, new Date().toISOString(), what, amount);
 const saidNo = async (res: Response, words: RegExp, status = 429) => {
   assert.equal(res.status, status);
@@ -575,6 +576,8 @@ test("every route that can cost credits is listed here, and a sample that had it
   sql.prepare("UPDATE recaps SET status = 'failed' WHERE id = ?").run(v.recap.id);
   spend(v.familyId, "notes", 10);
   spend(v.familyId, "characters", 8000);
+  spend(v.familyId, "sample_memories", 5);
+  spend(v.familyId, "sample_questions", 5);
   const as = { cookie: v.cookie };
   const SENDS: Record<string, [number, () => Promise<Response>]> = {
     "voice-note": [429, () => send(v.cookie)],
@@ -583,11 +586,10 @@ test("every route that can cost credits is listed here, and a sample that had it
     "calls/recap/[id]/retry": [429, () => call("api/calls/recap/[id]/retry", { ...as, method: "POST", params: { id: v.recap.id } })],
     tts: [429, () => speak(v.cookie, "Hello")],
     translate: [429, () => translate(v.cookie, "Hello")],
-    // Closed to samples
-    ask: [403, () => call("api/ask", { ...as, json: { question: "x" } })],
+    ask: [429, () => call("api/ask", { ...as, form: { question: "x" } })],
     episode: [403, () => call("api/episode", { ...as, json: {} })],
-    memory: [403, () => call("api/memory", { ...as, form: { file: recording(), title: "x" } })],
-    "memory-story": [403, () => call("api/memory-story", { ...as, form: { file: recording(), memoryId: "x" } })],
+    memory: [404, () => call("api/memory", { ...as, form: { title: "x" } })],
+    "memory-story": [404, () => call("api/memory-story", { ...as, form: { file: recording(), memoryId: "missing" } })],
     // They only say whether there is a key
     state: [200, () => call("api/state", as)],
     status: [200, () => call("api/status", as)],
