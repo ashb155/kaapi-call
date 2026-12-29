@@ -6,6 +6,8 @@ Built for the Sarvam AI Year-End Hackathon 2026 (Resolution 06, Call Family More
 
 **Live site:** [https://kaapi-call.onrender.com](https://kaapi-call.onrender.com). Click **Open demo**. No password or sign-up is needed. You get a made-up family of your own, which lasts up to 24 hours and has room for 10 new notes. It runs on free hosting: the first visit can take a minute to wake up, and everything saved there is wiped at each restart.
 
+![Kaapi & Call — Call Radar powered by Sarvam Prism with hand-painted portraits and Sunday Radio kaapi cover art](docs/screenshots/kaapi-and-call-radar.jpg)
+
 ## What is open
 
 | Part | Real family | Open demo |
