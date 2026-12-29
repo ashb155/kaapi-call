@@ -79,7 +79,7 @@ function useButtonInView(page: RefObject<HTMLDivElement | null>, main: string): 
 }
 
 /** One button for someone who has never used the app: tap, talk, tap, and the family has it. */
-export function ElderPage({ home }: { home: ElderHome }) {
+export function ElderPage({ home, backHref }: { home: ElderHome; backHref?: string }) {
   const [me, setMe] = useState(home);
   const words = ELDER_TEXT[me.language];
   const rec = useRecorder({ maxSeconds: NOTE_SECONDS });
@@ -220,9 +220,19 @@ export function ElderPage({ home }: { home: ElderHome }) {
           longest language still fits. */}
       <div ref={page} className={`mx-auto flex ${tight ? "min-h-dvh" : "h-dvh"} w-full max-w-[430px] flex-col py-[12px] wrap-anywhere`}>
         <header className="flex min-h-[48px] items-center justify-between gap-3 px-[16px]">
-          <p className="min-w-0 truncate text-[max(20px,min(1.25rem,3.1dvh))] text-[#6E5B4B]">
-            <strong className="font-semibold text-[#231A14]">{me.name}</strong> {me.family}
-          </p>
+          <div className="min-w-0">
+            {backHref && (
+              <a
+                href={backHref}
+                className="mb-0.5 block text-xs font-semibold text-[#2F6B55] hover:underline"
+              >
+                ← Back to demo
+              </a>
+            )}
+            <p className="min-w-0 truncate text-[max(20px,min(1.25rem,3.1dvh))] text-[#6E5B4B]">
+              <strong className="font-semibold text-[#231A14]">{me.name}</strong> {me.family}
+            </p>
+          </div>
           {canListen && !quiet && (
             <button
               type="button"

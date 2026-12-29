@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { stillWhole, familyShow, SHOW_TEXT } from "./family-show";
+import { appendVisitorNotesToShow, stillWhole, familyShow, SHOW_TEXT } from "./family-show";
 import { LANGUAGE_LIST } from "./languages";
 import type { FamilyMember, VoiceNote } from "./types";
 
@@ -104,4 +104,39 @@ test("every line is there in all 11 languages", () => {
     }
     assert.ok(words.next.includes("{name}"), lang);
   }
+});
+
+test("appendVisitorNotesToShow keeps the pre-made show and appends new recordings with translations", () => {
+  const base = {
+    id: "seed-en",
+    editionLabel: "Sample",
+    title: "Sunday Edition",
+    subtitle: "Sample episode",
+    dateLabel: "Sunday",
+    language: "en-IN" as const,
+    hostName: "Ananya",
+    sourceMode: "demo" as const,
+    createdAt: NOW.toISOString(),
+    segments: [
+      { id: "s1", role: "host" as const, speakerLabel: "Host", text: "Welcome!", englishCaption: "Welcome!", durationHintSec: 5 },
+      { id: "s2", role: "outro" as const, speakerLabel: "Host", text: "Bye!", englishCaption: "Bye!", durationHintSec: 4 },
+    ],
+  };
+
+  // Pre-made notes without audioUrl are ignored — base stays untouched
+  assert.equal(appendVisitorNotesToShow(base, [note("seed-note", "a", 1, { audioUrl: undefined })], family, "en-IN"), base);
+
+  // Visitor note with real audioUrl is appended right before outro, keeping s1 intact
+  const mine = note("my-1", "a", 0, {
+    language: "hi-IN",
+    audioUrl: "/api/media/notes/my-1.webm",
+    originalTranscript: "नमस्ते सब लोग",
+    translations: { "en-IN": "Hello everyone" },
+  });
+  const merged = appendVisitorNotesToShow(base, [mine], family, "en-IN");
+  assert.equal(merged.segments[0].id, "s1");
+  assert.equal(merged.segments[merged.segments.length - 1].id, "s2");
+  assert.ok(merged.segments.some((s) => s.recording && s.audioUrl === "/api/media/notes/my-1.webm"));
+  assert.ok(merged.segments.some((s) => s.translation && s.text === "Hello everyone"));
+  assert.match(merged.subtitle, /\+1 new recording from you/);
 });

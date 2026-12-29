@@ -21,5 +21,5 @@ export function elderHome({ familyId, memberId }: Session): ElderHome {
 export function elderPage(token: string | undefined): ElderHome | "/" | "/start" {
   const session = token ? sessionForToken(token) : null;
   if (!session) return "/start";
-  return session.role === "elder" ? elderHome(session) : "/";
+  return session.role === "elder" || session.kind === "sample" ? elderHome(session) : "/";
 }

@@ -190,3 +190,88 @@ export function familyShow(
     createdAt: clips[clips.length - 1].createdAt,
   };
 }
+
+/**
+ * Keeps the pre-made demo Sunday Radio segments untouched and appends any real voice notes
+ * the visitor recorded or uploaded in this sample (with their real audio + labelled translation).
+ */
+export function appendVisitorNotesToShow(
+  base: WeeklyEpisode,
+  notes: VoiceNote[],
+  members: FamilyMember[],
+  lang: SupportedLang
+): WeeklyEpisode {
+  const names = new Map(members.map((m) => [m.id, m.name]));
+  const own = notes
+    .filter((n) => n.status === "ready" && Boolean(n.audioUrl) && names.has(n.memberId))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .slice(-5);
+  if (!own.length) return base;
+
+  const words = SHOW_TEXT[lang];
+  const english = SHOW_TEXT["en-IN"];
+  const hostName = LANGUAGES[lang].hostName;
+  const added: EpisodeSegment[] = [];
+
+  for (const note of own) {
+    const name = names.get(note.memberId)!;
+    added.push({
+      id: `${note.id}-next`,
+      role: "host",
+      speakerLabel: hostName,
+      text: words.next.replace("{name}", () => name),
+      englishCaption: english.next.replace("{name}", () => name),
+      durationHintSec: 4,
+    });
+    let text: string | undefined;
+    let language = lang;
+    if (note.language !== lang) {
+      text = note.translations[lang];
+      if (!text && note.language !== "en-IN") {
+        text = note.translations["en-IN"];
+        language = "en-IN";
+      }
+    }
+    const missing = note.language !== lang && !text;
+    added.push({
+      id: `${note.id}-rec`,
+      role: "update",
+      memberId: note.memberId,
+      recording: true,
+      speakerLabel: `${words.recording}: ${name}${missing ? ` · ${words.noTranslation}` : ""}`,
+      text: note.originalTranscript,
+      englishCaption: `Your recording (${name})${missing ? ". No translation yet." : ""}`,
+      durationHintSec: note.durationSec || 6,
+      audioUrl: note.audioUrl,
+    });
+    if (text) {
+      added.push({
+        id: `${note.id}-tr`,
+        role: "update",
+        memberId: note.memberId,
+        translation: true,
+        language,
+        speakerLabel: `${words.translation}: ${name}`,
+        text,
+        englishCaption: `${english.translation}: ${name}`,
+        durationHintSec: Math.max(3, Math.round(text.length / 14)),
+      });
+    }
+  }
+
+  const last = base.segments[base.segments.length - 1];
+  const segments =
+    last?.role === "outro"
+      ? [...base.segments.slice(0, -1), ...added, last]
+      : [...base.segments, ...added];
+
+  let hash = 5381;
+  for (const c of own.map((n) => n.id).join(",")) hash = (Math.imul(hash, 33) + c.charCodeAt(0)) | 0;
+
+  return {
+    ...base,
+    id: `${base.id}-plus-${(hash >>> 0).toString(36)}`,
+    subtitle: `${base.subtitle} · +${own.length} new ${own.length === 1 ? "recording" : "recordings"} from you`,
+    segments,
+  };
+}

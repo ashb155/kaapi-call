@@ -660,8 +660,8 @@ export function RadioTab({
           </button>
         )}
 
-        {/* Share with Ajji + One-tap Reply */}
-        <div className={`mt-2.5 grid gap-2 ${canReply ? "grid-cols-2" : ""}`}>
+        {/* Share with Ajji + One-tap Reply (or Try Elder Page in sample demo) */}
+        <div className={`mt-2.5 grid gap-2 ${canReply || !isReal ? "grid-cols-2" : ""}`}>
           <button
             type="button"
             onClick={handleShareWithFamily}
@@ -670,6 +670,14 @@ export function RadioTab({
             <Share2 className="h-3.5 w-3.5" />
             Share Link
           </button>
+          {!isReal && !canReply && (
+            <a
+              href="/elder"
+              className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[#2F6B55]/40 bg-[#2F6B55]/10 px-3 py-2.5 text-xs font-semibold text-[#225241] hover:bg-[#2F6B55]/20"
+            >
+              Try Elder Page
+            </a>
+          )}
           {canReply && (
             <button
               type="button"

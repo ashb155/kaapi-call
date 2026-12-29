@@ -5,7 +5,7 @@ import { Accessibility, Images, Loader2, MessageCircleHeart, PhoneCall, Radio, U
 import { stopSound } from "@/lib/audio";
 import { chooseEpisode } from "@/lib/choose-episode";
 import { fetchAs, onlyWhile, whyFailed } from "@/lib/drafts";
-import { familyShow } from "@/lib/family-show";
+import { appendVisitorNotesToShow, familyShow } from "@/lib/family-show";
 import { canUse } from "@/lib/features";
 import { isSupportedLang, LANGUAGE_LIST, LANGUAGES } from "@/lib/languages";
 import { hasNotes, restoreNotes, settleNotes, waitingNotes } from "@/lib/note-box";
@@ -151,7 +151,15 @@ export function KaapiCallApp() {
     () => (isReal ? familyShow(notes, members, displayLang, new Date()) : null),
     [isReal, notes, members, displayLang]
   );
-  const shows = isReal ? (ownShow ? [ownShow] : []) : episodes;
+  const shows = useMemo(
+    () =>
+      isReal
+        ? ownShow
+          ? [ownShow]
+          : []
+        : episodes.map((ep) => appendVisitorNotesToShow(ep, notes, members, ep.language)),
+    [isReal, ownShow, episodes, notes, members]
+  );
   const langInAddress = useRef(false);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [stats, setStats] = useState<BackendStats | null>(null);
@@ -563,19 +571,27 @@ export function KaapiCallApp() {
           {/* Quick Explore Actions */}
           <div className="mt-3.5 flex flex-wrap gap-2 border-t border-[#EFE6D8] pt-3.5">
             {canRadio && !isReal && (
-              <button
-                type="button"
-                onClick={() => {
-                  setTab("radio");
-                  setDisplayLang("kn-IN");
-                  setSeniorMode(true);
-                  setPickedEpisode("kn-IN");
-                  sayNow("Previewing Ajji's Kannada Senior view");
-                }}
-                className="min-h-11 rounded-xl bg-[#231A14] px-3 text-[11px] font-semibold text-[#FAF5EC] transition hover:bg-[#3A281E]"
-              >
-                Try Ajji View · ಕನ್ನಡ
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab("radio");
+                    setDisplayLang("kn-IN");
+                    setSeniorMode(true);
+                    setPickedEpisode("kn-IN");
+                    sayNow("Previewing Ajji's Kannada Senior view");
+                  }}
+                  className="min-h-11 rounded-xl bg-[#231A14] px-3 text-[11px] font-semibold text-[#FAF5EC] transition hover:bg-[#3A281E]"
+                >
+                  Try Ajji View · ಕನ್ನಡ
+                </button>
+                <a
+                  href="/elder"
+                  className="inline-flex min-h-11 items-center rounded-xl border border-[#2F6B55]/40 bg-[#2F6B55]/10 px-3 text-[11px] font-semibold text-[#225241] transition hover:bg-[#2F6B55]/20"
+                >
+                  Try Elder Page
+                </a>
+              </>
             )}
             <button
               type="button"
