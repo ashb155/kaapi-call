@@ -13,7 +13,7 @@ Built for the Sarvam AI Year-End Hackathon 2026 (Resolution 06, Call Family More
 | **Group** (voice-note chat) | Open | Open (10 notes/demo) |
 | **Radar** (who to call) | Open | Open |
 | **Elder page** (`/elder`, one big button) | Open | Open (preview via **Try Elder Page**) |
-| **Radio** (Sunday show) | Open: the family's own recordings | Sample show + appends your new recordings |
+| **Radio** (Sunday show) | Open: the family's own recordings | Sample show + host-narrated updates from your new notes |
 | **Memories** (photo wall + OCR + stories) | Open (20 readings/day) | Open (5 readings/demo) |
 | **Ask Your Family** | Open (20 questions/day) | Open (5 questions/demo) |
 

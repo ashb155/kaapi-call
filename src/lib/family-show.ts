@@ -192,8 +192,8 @@ export function familyShow(
 }
 
 /**
- * Keeps the pre-made demo Sunday Radio segments untouched and appends any real voice notes
- * the visitor recorded or uploaded in this sample (with their real audio + labelled translation).
+ * Keeps the pre-made demo Sunday Radio segments untouched and weaves in a host-narrated
+ * update about every new ready voice note or typed note the visitor added in this sample.
  */
 export function appendVisitorNotesToShow(
   base: WeeklyEpisode,
@@ -201,62 +201,42 @@ export function appendVisitorNotesToShow(
   members: FamilyMember[],
   lang: SupportedLang
 ): WeeklyEpisode {
-  const names = new Map(members.map((m) => [m.id, m.name]));
+  const memberMap = new Map(members.map((m) => [m.id, m]));
   const own = notes
-    .filter((n) => n.status === "ready" && Boolean(n.audioUrl) && names.has(n.memberId))
+    .filter((n) => n.status === "ready" && (Boolean(n.audioUrl) || n.sourceMode === "live") && memberMap.has(n.memberId))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     .slice(-5);
   if (!own.length) return base;
 
-  const words = SHOW_TEXT[lang];
-  const english = SHOW_TEXT["en-IN"];
-  const hostName = LANGUAGES[lang].hostName;
   const added: EpisodeSegment[] = [];
 
   for (const note of own) {
-    const name = names.get(note.memberId)!;
+    const member = memberMap.get(note.memberId)!;
+    const name = member.name.split(" ")[0];
+    const city = member.city ? member.city : "";
+    const info =
+      lang === "en-IN"
+        ? note.englishSummary || note.translations["en-IN"] || note.originalTranscript
+        : note.language === lang
+          ? note.originalTranscript
+          : note.translations[lang] || note.englishSummary || note.originalTranscript;
+
+    const spokenText =
+      lang === "hi-IN"
+        ? `${name}${city ? ` (${city})` : ""} का नया अपडेट: ${info}`
+        : lang === "kn-IN"
+          ? `${name}${city ? ` (${city})` : ""} ಅವರಿಂದ ಹೊಸ ಅಪ್‌ಡೇಟ್: ${info}`
+          : `New update from ${name}${city ? ` in ${city}` : ""}: ${info}`;
+
     added.push({
-      id: `${note.id}-next`,
-      role: "host",
-      speakerLabel: hostName,
-      text: words.next.replace("{name}", () => name),
-      englishCaption: english.next.replace("{name}", () => name),
-      durationHintSec: 4,
-    });
-    let text: string | undefined;
-    let language = lang;
-    if (note.language !== lang) {
-      text = note.translations[lang];
-      if (!text && note.language !== "en-IN") {
-        text = note.translations["en-IN"];
-        language = "en-IN";
-      }
-    }
-    const missing = note.language !== lang && !text;
-    added.push({
-      id: `${note.id}-rec`,
+      id: `${note.id}-update`,
       role: "update",
       memberId: note.memberId,
-      recording: true,
-      speakerLabel: `${words.recording}: ${name}${missing ? ` · ${words.noTranslation}` : ""}`,
-      text: note.originalTranscript,
-      englishCaption: `Your recording (${name})${missing ? ". No translation yet." : ""}`,
-      durationHintSec: note.durationSec || 6,
-      audioUrl: note.audioUrl,
+      speakerLabel: `${name}${city ? ` · ${city}` : ""} (New)`,
+      text: spokenText,
+      englishCaption: note.englishSummary || note.originalTranscript,
+      durationHintSec: Math.max(5, Math.round(spokenText.length / 13)),
     });
-    if (text) {
-      added.push({
-        id: `${note.id}-tr`,
-        role: "update",
-        memberId: note.memberId,
-        translation: true,
-        language,
-        speakerLabel: `${words.translation}: ${name}`,
-        text,
-        englishCaption: `${english.translation}: ${name}`,
-        durationHintSec: Math.max(3, Math.round(text.length / 14)),
-      });
-    }
   }
 
   const last = base.segments[base.segments.length - 1];
@@ -266,12 +246,14 @@ export function appendVisitorNotesToShow(
       : [...base.segments, ...added];
 
   let hash = 5381;
-  for (const c of own.map((n) => n.id).join(",")) hash = (Math.imul(hash, 33) + c.charCodeAt(0)) | 0;
+  for (const c of own.map((n) => `${n.id}:${n.englishSummary}:${n.translations[lang] ?? ""}`).join(",")) {
+    hash = (Math.imul(hash, 33) + c.charCodeAt(0)) | 0;
+  }
 
   return {
     ...base,
     id: `${base.id}-plus-${(hash >>> 0).toString(36)}`,
-    subtitle: `${base.subtitle} · +${own.length} new ${own.length === 1 ? "recording" : "recordings"} from you`,
+    subtitle: `${base.subtitle} · +${own.length} new ${own.length === 1 ? "update" : "updates"}`,
     segments,
   };
 }

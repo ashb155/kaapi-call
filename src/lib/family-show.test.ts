@@ -106,7 +106,7 @@ test("every line is there in all 11 languages", () => {
   }
 });
 
-test("appendVisitorNotesToShow keeps the pre-made show and appends new recordings with translations", () => {
+test("appendVisitorNotesToShow keeps the pre-made show and adds host-narrated info about new notes", () => {
   const base = {
     id: "seed-en",
     editionLabel: "Sample",
@@ -123,20 +123,26 @@ test("appendVisitorNotesToShow keeps the pre-made show and appends new recording
     ],
   };
 
-  // Pre-made notes without audioUrl are ignored — base stays untouched
-  assert.equal(appendVisitorNotesToShow(base, [note("seed-note", "a", 1, { audioUrl: undefined })], family, "en-IN"), base);
+  // Pre-made demo notes without audioUrl are ignored — base stays untouched
+  assert.equal(
+    appendVisitorNotesToShow(base, [note("seed-note", "a", 1, { audioUrl: undefined, sourceMode: "demo" })], family, "en-IN"),
+    base
+  );
 
-  // Visitor note with real audioUrl is appended right before outro, keeping s1 intact
+  // Visitor note adds a host-narrated update segment with the summary (not raw audioUrl) right before outro
   const mine = note("my-1", "a", 0, {
     language: "hi-IN",
     audioUrl: "/api/media/notes/my-1.webm",
-    originalTranscript: "नमस्ते सब लोग",
-    translations: { "en-IN": "Hello everyone" },
+    originalTranscript: "नमस्ते सब लोग, कल मैं मैसूर जा रही हूँ।",
+    englishSummary: "Going to Mysuru tomorrow.",
+    translations: { "en-IN": "Hello everyone, I am going to Mysuru tomorrow." },
   });
   const merged = appendVisitorNotesToShow(base, [mine], family, "en-IN");
   assert.equal(merged.segments[0].id, "s1");
   assert.equal(merged.segments[merged.segments.length - 1].id, "s2");
-  assert.ok(merged.segments.some((s) => s.recording && s.audioUrl === "/api/media/notes/my-1.webm"));
-  assert.ok(merged.segments.some((s) => s.translation && s.text === "Hello everyone"));
-  assert.match(merged.subtitle, /\+1 new recording from you/);
+  const added = merged.segments[1];
+  assert.equal(added.audioUrl, undefined);
+  assert.equal(added.recording, undefined);
+  assert.match(added.text, /Going to Mysuru tomorrow\./);
+  assert.match(merged.subtitle, /\+1 new update/);
 });
